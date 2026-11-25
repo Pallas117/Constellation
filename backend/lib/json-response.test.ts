@@ -139,3 +139,20 @@ test("sendJsonCompressed: br or gzip as the client asks, identity without Accept
     assert.equal(bad.status, 500, "an unserialisable body is a 500, not a hung request");
   });
 });
+
+test("encodedReply: one compressed copy per encoding and slot, so alternating frames don't re-compress (review of #347)", () => {
+  const big = JSON.stringify({ grid: Array.from({ length: 2000 }, (_, i) => i) });
+  const gsm = { body: big, etag: '"gsm-1"' };
+  const geo = { body: big.replace("grid", "grix"), etag: '"geo-1"' };
+  const first = encodedReply(gsm, "gzip", "gsm");
+  encodedReply(geo, "gzip", "geo");
+  const again = encodedReply(gsm, "gzip", "gsm");
+  assert.equal(again.body, first.body, "the gsm copy survived a geo request (same Buffer, not re-compressed)");
+  assert.notEqual(encodedReply(geo, "br", "geo").etag, encodedReply(geo, "gzip", "geo").etag);
+});
+
+test("aurora map body has no requested timestamp, so a client cannot force a new compression per ts (review of #347)", () => {
+  const map = { timestamp: "2026-11-04T00:00:00.000Z", grid: [1, 2, 3] };
+  const a = auroraMapReply(map, "gsm", null);
+  assert.equal(encodedReply(a, "gzip", "gsm").etag, encodedReply(auroraMapReply(map, "gsm", null), "gzip", "gsm").etag);
+});

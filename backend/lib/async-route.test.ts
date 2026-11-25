@@ -91,3 +91,18 @@ test("async routes: a rejection after the answer started closes that connection 
   }, "a half-sent answer is cut off, never completed as if it were whole");
   assert.equal((await fetch(`${base}/ok`)).status, 200);
 });
+
+test("async routes: a falsy rejection still reaches the error handler as a 500 (review of #347)", async (t) => {
+  const { server, base } = appWith((app) => {
+    app.get(
+      "/falsy",
+      asyncRoute(async () => {
+        throw undefined;
+      }),
+    );
+    app.get("/falsy", (_req, res) => res.status(418).json({ fellThrough: true }));
+  });
+  t.after(() => server.close());
+  const r = await fetch(`${base}/falsy`);
+  assert.equal(r.status, 500);
+});

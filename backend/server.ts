@@ -486,8 +486,9 @@ app.get("/api/feed/mms/reconnection/latest", asyncRoute(async (req: Authenticate
 const AURORA_MAP_FRAMES: ReadonlySet<string> = new Set(["gsm", "gse", "geo", "sm", "mag"]);
 
 app.get("/api/feed/aurora/map", asyncRoute(async (req: AuthenticatedRequest, res) => {
-  // Both are echoed into the reply, and each new pair costs a fresh compression of the ~5 MB map:
-  // only a frame name and a real timestamp are accepted, never free text.
+  // Only a frame name and a real timestamp are accepted, never free text. The timestamp is NOT put in
+  // the ~5 MB body (it goes back in a header): each distinct body costs a fresh compression on the event
+  // loop, so a client walking `ts` by a millisecond could block the server (review of #347, 26 Nov).
   const projection = req.query.projection === undefined ? "gsm" : req.query.projection;
   if (typeof projection !== "string" || !AURORA_MAP_FRAMES.has(projection)) {
     res.status(400).json({ error: `projection must be one of: ${[...AURORA_MAP_FRAMES].join(", ")}` });
@@ -509,7 +510,8 @@ app.get("/api/feed/aurora/map", asyncRoute(async (req: AuthenticatedRequest, res
   // ~5 MB of JSON every 5 s per tab: serialised and compressed once per map, not per poll.
   // If-None-Match on an unchanged map gets a 304 (Express checks req.fresh).
   const encoding = req.acceptsEncodings("br") === "br" ? "br" : req.acceptsEncodings("gzip") === "gzip" ? "gzip" : "identity";
-  const reply = encodedReply(auroraMapReply(map, projection, timestamp), encoding);
+  const reply = encodedReply(auroraMapReply(map, projection, null), encoding, projection);
+  if (timestamp) res.setHeader("X-Requested-Timestamp", timestamp);
   res.setHeader("Vary", "Accept-Encoding");
   res.setHeader("ETag", reply.etag);
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -869,8 +871,9 @@ app.use((error: unknown, req: express.Request, res: express.Response, _next: exp
   const frames = error instanceof Error ? (error.stack ?? "").split("\n").slice(1, 6).join("\n") : "";
   console.error(`[backend] unhandled error (${error instanceof Error ? error.name : typeof error}) on ${req.method} ${req.path}\n${frames}`);
   if (res.headersSent) {
-    // The answer already started: it can't become a 500, so cut it off rather than leave it hanging.
-    res.destroy();
+    // The answer already started: it can't become a 500, so cut it off rather than leave it hanging
+    // (a finished answer keeps its keep-alive socket).
+    if (!res.writableEnded) res.destroy();
     return;
   }
   res.status(500).json({ error: "Internal server error" });

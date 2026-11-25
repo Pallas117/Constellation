@@ -510,7 +510,7 @@
     {
       "id": "REQ-SEC-023",
       "title": "API access policy holds end to end",
-      "statement": "Over HTTP, every API_POLICY route shall answer 401 without a session and 403 to the role below its level; path variants (case, trailing or double slashes, encoded slashes, traversal) shall never reach a route the policy did not admit; every answer shall carry nosniff, X-Frame-Options DENY and a default-src 'none' CSP; malformed input shall be a 400 without stack, path or echo; and sign-in shall refuse a callback URL on another origin.",
+      "statement": "Over HTTP, every API_POLICY route shall answer 401 without a session and 403 to the role below its level; path variants (case, trailing or double slashes, encoded slashes, traversal) shall never reach a route the policy did not admit; every API answer outside /api/auth/* (better-auth's sign-in routes keep their own headers) shall carry nosniff, X-Frame-Options DENY and a default-src 'none' CSP; malformed input shall be a 400 without stack, path or echo; and sign-in shall refuse a callback URL on another origin.",
       "rationale": "The unit role matrix checks the table; this checks the mounted app, where Express routing (case-insensitive, slash-folding) and the policy could disagree.",
       "parent": "GAU-25",
       "method": "T",

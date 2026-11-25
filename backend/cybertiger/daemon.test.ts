@@ -201,9 +201,13 @@ test("encoded path-traversal and script probes are refused (400) whichever way t
     assert.equal(d.status, 400, url);
     daemon.unblockIp("198.51.100.1");
   }
-  // A malformed escape must not throw or let the request through unchecked.
-  const bad = daemon.inspectRequest(mockRequest({ ip: "198.51.100.2", url: "/api/%E0%A4%A/../x" }));
-  assert.equal(bad.allowed, false);
+  // A malformed escape must not throw or hide an encoded traversal next to it (no literal ../ in these URLs,
+  // so only the tolerant per-escape decoding can catch them).
+  for (const [n, url] of ["/api/%E0%A4%A/%2e%2e/rag/status", "/api/%E0%A4%A/..%2fx", "/api/x/%2E%2E%5Cy"].entries()) {
+    const ip = `198.51.100.${10 + n}`;
+    const bad = daemon.inspectRequest(mockRequest({ ip, url }));
+    assert.equal(bad.allowed, false, url);
+  }
 });
 
 test("admin block input: a real IP, short reason and bounded duration; bad input is a 400, never a throw (REQ-SEC-022)", () => {
@@ -236,4 +240,13 @@ test("a block longer than any valid date is capped, so status and events keep wo
   const days = (Date.parse(block.until) - Date.now()) / 86_400_000;
   assert.ok(days > 29.9 && days <= 30.0001, `capped at 30 days, got ${days}`);
   assert.equal(daemon.inspectRequest(mockRequest({ ip: "203.0.113.50" })).allowed, false);
+});
+
+test("admin block: one form per address, so a block matches how the client is stored; seconds must be a number (review of #347)", () => {
+  assert.deepEqual(parseAdminBlock({ ip: "2001:DB8:0:0::1" }), { ok: true, ip: "2001:db8::1", reason: "manual-admin-action" });
+  assert.deepEqual(parseAdminBlock({ ip: "::ffff:203.0.113.9" }), { ok: true, ip: "203.0.113.9", reason: "manual-admin-action" });
+  assert.deepEqual(parseAdminBlock({ ip: "203.0.113.9", seconds: "60" }), { ok: true, ip: "203.0.113.9", reason: "manual-admin-action", seconds: 60 });
+  for (const seconds of [true, [60], "6e1", "", " ", "60s", -1, 0, Number.NaN]) {
+    assert.equal(parseAdminBlock({ ip: "203.0.113.9", seconds }).ok, false, JSON.stringify(seconds));
+  }
 });

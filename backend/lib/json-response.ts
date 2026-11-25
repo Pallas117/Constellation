@@ -133,8 +133,10 @@ export async function sendJsonCompressed(req: Request, res: Response, value: unk
   res.end(body);
 }
 
-/** The last compressed reply per encoding (tabs asking for br and gzip don't evict each other). */
-const compressed = new Map<ReplyEncoding, { etag: string; body: Buffer }>();
+/** The last compressed reply per encoding and slot (tabs asking for br and gzip, or for different frames,
+ * don't evict each other). Slots must come from a fixed list (the aurora map passes its frame name), so the
+ * cache stays bounded: 5 frames x 2 encodings. */
+const compressed = new Map<string, { etag: string; body: Buffer }>();
 
 /**
  * A reply body in the encoding the client accepts, compressed once per distinct reply. The aurora
@@ -145,10 +147,12 @@ const compressed = new Map<ReplyEncoding, { etag: string; body: Buffer }>();
 export function encodedReply(
   reply: { body: string; etag: string },
   encoding: ReplyEncoding,
+  slot = "default",
 ): { body: Buffer | string; etag: string; encoding: ReplyEncoding } {
   if (encoding === "identity") return { body: reply.body, etag: reply.etag, encoding };
   const etag = `${reply.etag.slice(0, -1)}-${encoding === "br" ? "br" : "gz"}"`;
-  let entry = compressed.get(encoding);
+  const key = `${encoding}|${slot}`;
+  let entry = compressed.get(key);
   if (entry?.etag !== etag) {
     const raw = Buffer.from(reply.body);
     const body =
@@ -156,7 +160,7 @@ export function encodedReply(
         ? brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length } })
         : gzipSync(raw, { level: 1 });
     entry = { etag, body };
-    compressed.set(encoding, entry);
+    compressed.set(key, entry);
   }
   return { body: entry.body, etag, encoding };
 }

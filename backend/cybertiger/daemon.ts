@@ -115,9 +115,25 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+/** One form for an address everywhere (blocks, windows, the admin API): lower case, IPv4-mapped IPv6
+ * (`::ffff:203.0.113.9`) as plain IPv4, IPv6 compressed (`2001:db8:0:0::1` -> `2001:db8::1`). */
+export function canonicalIp(raw: string): string {
+  let ip = raw.trim().toLowerCase();
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
+  if (mapped) return mapped[1];
+  if (isIP(ip) === 6) {
+    try {
+      ip = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+    } catch {
+      /* keep the lower-cased text */
+    }
+  }
+  return ip;
+}
+
 function normalizeIp(raw: string | undefined): string {
   if (!raw) return "unknown";
-  return raw.trim().toLowerCase();
+  return canonicalIp(raw);
 }
 
 export function isLoopback(ip: string): boolean {
@@ -141,7 +157,7 @@ export function readCyberTigerConfigFromEnv(): CyberTigerConfig {
 }
 
 const SIGNATURE_PATTERNS: Array<{ name: string; pattern: RegExp; severity: CyberTigerSeverity }> = [
-  { name: "path-traversal", pattern: /(\.\.\/|%2e%2e%2f|%2e%2e\\)/i, severity: "high" },
+  { name: "path-traversal", pattern: /(\.\.\/|%2e%2e%2f|%2e%2e\/|\.\.%2f|\.\.%5c|%2e%2e%5c|%2e%2e\\)/i, severity: "high" },
   { name: "sql-injection", pattern: /(union\s+select|;\s*drop\s+table|sleep\(|benchmark\()/i, severity: "critical" },
   { name: "xss-marker", pattern: /(<script|%3cscript|javascript:)/i, severity: "high" },
   { name: "cmd-injection", pattern: /(;|\|\||&&)\s*(cat|bash|sh|curl|wget)\b/i, severity: "critical" },
@@ -166,13 +182,16 @@ export type AdminBlockInput = { ok: true; ip: string; reason: string; seconds?: 
  */
 export function parseAdminBlock(body: unknown): AdminBlockInput {
   const input = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
-  const ip = typeof input.ip === "string" ? input.ip.trim().toLowerCase() : "";
-  if (!ip) return { ok: false, error: "Missing ip" };
-  if (ip.length > MAX_IP_CHARS || isIP(ip) === 0) return { ok: false, error: "ip must be an IPv4 or IPv6 address" };
+  const raw = typeof input.ip === "string" ? input.ip.trim() : "";
+  if (!raw) return { ok: false, error: "Missing ip" };
+  if (raw.length > MAX_IP_CHARS || isIP(raw) === 0) return { ok: false, error: "ip must be an IPv4 or IPv6 address" };
+  const ip = canonicalIp(raw);
   if (input.reason !== undefined && typeof input.reason !== "string") return { ok: false, error: "reason must be text" };
   const reason = (input.reason ?? "").trim().slice(0, MAX_BLOCK_REASON_CHARS) || "manual-admin-action";
   if (input.seconds === undefined || input.seconds === null) return { ok: true, ip, reason };
-  const seconds = Number(input.seconds);
+  const seconds =
+    typeof input.seconds === "number" ? input.seconds
+      : typeof input.seconds === "string" && /^\d+$/.test(input.seconds.trim()) ? Number(input.seconds.trim()) : NaN;
   if (!Number.isFinite(seconds) || seconds <= 0) return { ok: false, error: "seconds must be a positive number" };
   return { ok: true, ip, reason, seconds: Math.min(Math.ceil(seconds), MAX_BLOCK_SECONDS) };
 }
@@ -546,12 +565,9 @@ export class CyberTigerDaemon {
     req: Request,
   ): { name: string; severity: CyberTigerSeverity } | null {
     const rawCandidate = `${req.method} ${req.originalUrl ?? req.url}`.toLowerCase();
-    let decodedCandidate: string;
-    try {
-      decodedCandidate = decodeURIComponent(rawCandidate);
-    } catch {
-      decodedCandidate = rawCandidate;
-    }
+    // Decode each %XX on its own: one malformed escape used to make decodeURIComponent throw and leave
+    // the whole URL undecoded, so `%2e%2e/` next to a bad escape went unseen (review of #347).
+    const decodedCandidate = rawCandidate.replace(/%[0-9a-f]{2}/gi, (m) => String.fromCharCode(parseInt(m.slice(1), 16)));
     for (const signature of SIGNATURE_PATTERNS) {
       if (signature.pattern.test(rawCandidate) || signature.pattern.test(decodedCandidate)) {
         return { name: signature.name, severity: signature.severity };

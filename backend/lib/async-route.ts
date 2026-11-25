@@ -13,6 +13,6 @@ export function asyncRoute<Req extends Request = Request>(
   return (req, res, next) => {
     Promise.resolve()
       .then(() => fn(req as Req, res, next))
-      .catch(next);
+      .catch((e: unknown) => next(e ?? new Error("async route rejected")));
   };
 }
