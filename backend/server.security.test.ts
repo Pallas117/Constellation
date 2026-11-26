@@ -59,6 +59,9 @@ function raw(method: string, rawPath: string, as: AuthRole | null, body?: string
       },
     );
     req.on("error", reject);
+    // A request that gets no answer fails in 10 s: with no test timeout, one hung request held the merge train for
+    // hours (26 Nov 2026: the sign-in case below hung under the gate's verify step and in two local runs).
+    req.setTimeout(10_000, () => req.destroy(new Error(`no answer in 10 s: ${method} ${rawPath}`)));
     if (body !== undefined) req.write(body);
     req.end();
   });
@@ -200,7 +203,7 @@ test("admin block controls: a non-string or non-IP address is a 400 (was a TypeE
   assert.equal((await raw("POST", "/api/security/cybertiger/unblock", "admin", JSON.stringify({ ip: "203.0.113.77" }))).status, 200);
 });
 
-test("sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)", async () => {
+test("sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)", { timeout: 30_000 }, async () => {
   const reply = await raw(
     "POST",
     "/api/auth/sign-in/email",
