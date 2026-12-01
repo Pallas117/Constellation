@@ -124,6 +124,7 @@ DEPLOY_LOCK="$WATCH_DIR/deploying" # held by deploy; the guard leaves the servic
 DEPLOY_WAIT="${GAUSS_DEPLOY_WAIT:-90}" # seconds a deploy waits for the services to come up
 DEPLOY_HISTORY="$WATCH_DIR/deploy-history.jsonl" # every deploy and rollback; never rotated (a line per deploy)
 DEPLOY_EMERGENCY="" # set by `deploy --emergency <reason>`
+CARRY_CHECKOUT_SCRIPT="" # private snapshot retained across activation and rollback
 DEPLOY_NO_FALLBACK="" # set by `deploy --no-fallback`: go ahead with no standby to refresh (FM-24)
 # Gate records (GAU-162), keyed by tree hash: what was tested is exactly what is deployed, even
 # after a merge commit or a rebase that leaves the tree unchanged (GAU-161 finding 4).
@@ -1050,7 +1051,7 @@ def step(name): # verify prints "✔ <step>" or "✖ <step> (exit N)"; no line: 
     if re.search(r"^✔ " + name + r"$", v, re.M): return 0
     m = re.search(r"^✖ " + name + r" \(exit (-?\d+|null)\)", v, re.M)
     return (int(m.group(1)) if m and m.group(1) != "null" else 1) if m else max(rc("verify"), 1)
-r = {"sha": sha, "tree": tree, "by": by, "at": at,
+r = {"sha": sha, "tree": tree, "by": by, "at": at, "platform": sys.platform,
      "test_ops": {"exit": rc("test:ops"), "pass": last(r"gauss-services: (\d+) passed", ops), "fail": last(r"gauss-services: \d+ passed, (\d+) failed", ops), "go_ok": len(re.findall(r"^ok\s", ops, re.M))},
      "test": {"exit": step("Test suite"), "tests": last(r"^\S* ?tests (\d+)$", v), "pass": last(r"^\S* ?pass (\d+)$", v), "fail": last(r"^\S* ?fail (\d+)$", v), "via": "verify"},
      "build": {"exit": step("Production build"), "via": "verify"},
@@ -1243,7 +1244,7 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     # re-queued, it got "already passed" and nothing merged it, while main moved on). A head that still
     # contains main goes straight to train_merge; one main has moved past is queued, so train_sync merges
     # main in and the merged tree is gated.
-    git --git-dir="$G_REPO" fetch -q origin 2>/dev/null || true
+    git --git-dir="$G_REPO" fetch -q origin 2>/dev/null || { echo "Fetch failed: not reusing cached main or merge evidence." >&2; return 1; }
     if git --git-dir="$G_REPO" merge-base --is-ancestor refs/remotes/origin/main "$sha" 2>/dev/null; then
       echo "Already passed: ${sha:0:7} (tree ${tree:0:7}); merging PR #$pr if the train's rules hold."
       if train_merge "$pr" "$sha" "$tree" "$G_REPO"; then echo "Merged PR #$pr."
@@ -1866,9 +1867,16 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   [ -f "$req" ]
 }
 
-train_merge() { # train_merge <pr> <sha> <tree> <repo>: merge a PR that just passed, if every rule holds
-  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held child why
-  git --git-dir="$repo" fetch -q origin 2>/dev/null || true
+train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold until server-side tree enforcement exists
+  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held why
+  git --git-dir="$repo" fetch -q origin 2>/dev/null || {
+    gates_result "$sha" "$tree" HELD "passed, not merged: fetch failed; current main is unknown"
+    return 1
+  }
+  [ "$(git --git-dir="$repo" rev-parse "$sha^{tree}")" = "$tree" ] || {
+    gates_result "$sha" "$tree" HELD "passed, not merged: stale or mismatched tree evidence"
+    return 1
+  }
   for i in 1 2 3; do # GitHub computes mergeability lazily: UNKNOWN right after a push
     info=$(train_pr "$pr") || return 1
     read -r state head branch base draft merge <<<"$info"
@@ -1898,17 +1906,11 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: merge a PR that just pas
     [[ "$why" == "main moved during the run"* ]] && train_requeue "$pr" "$sha" "$tree" "$repo"
     return 1
   fi
-  if gh pr merge "$pr" --repo "$TRAIN_REPO" --merge --match-head-commit "$sha" >/dev/null 2>&1; then
-    gates_result "$sha" "$tree" MERGED "PR #$pr merged by the train after its gate passed on ${sha:0:7}"
-    rm -f "$GATES_DIR/held/$pr"
-    # PRs stacked on this one now belong on main (their next queued run merges main in).
-    for child in $(gh pr list --repo "$TRAIN_REPO" --base "$branch" --state open --json number -q '.[].number' 2>/dev/null); do
-      gh pr edit "$child" --repo "$TRAIN_REPO" --base main >/dev/null 2>&1 && echo "Retargeted PR #$child to main."
-    done
-    phone -key "train-merged" -every 1m "Gauss: merged #$pr" "PR #$pr passed its checks and is merged into main."
-    return 0
-  fi
-  gates_result "$sha" "$tree" HELD "passed, but gh pr merge refused it"
+  # The PR merge API's expected head does not pin main. A second fetch, local lock,
+  # or checking the merge after it happened cannot prevent an untested tree landing.
+  # No automatic merge until server-side current-base/tested-tree enforcement is
+  # provisioned and verified, including mandatory Mac checks (GAU-256 / GAU-258).
+  gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
   return 1
 }
 
@@ -1928,6 +1930,7 @@ gates_show_result() { # gates_show_result <checkout-dir>|<commit>: the latest li
   echo "$line"
   # A HELD line is a pass waiting for a person, except "HELD not admitted": that run never started.
   [[ "$line" == *" HELD not admitted "* ]] && return 1
+  [[ "$line" == *" HELD passed, not merged: stale or mismatched tree evidence"* ]] && return 1 # GAU-256: never trusted
   case $(echo "$line" | cut -d' ' -f4) in PASSED|MERGED|HELD) return 0 ;; SKIPPED) [[ "$line" == *" already passed: "* ]] ;; *) return 1 ;; esac
 }
 
@@ -2010,7 +2013,7 @@ gates_waiting() { # gates waiting: open PRs whose head passed its gates and that
     if [ "$draft" = true ]; then echo "    next: mark it ready (gh pr ready $num), then: $0 gates enqueue $sha --pr $num"
     elif [ "$ms" = DIRTY ]; then echo "    next: it conflicts with main: merge main into it by hand, then enqueue the new head with --pr $num"
     elif [ "$contains" = no ]; then echo "    next: main moved past it: $0 gates enqueue $sha --pr $num"
-    elif [ "$ms" = CLEAN ]; then echo "    next (your call): gh pr merge $num --repo $TRAIN_REPO --merge --match-head-commit $sha"
+    elif [ "$ms" = CLEAN ]; then echo "    next: server-side current-base and tested-tree enforcement must be verified before merging"
     else echo "    next: GitHub says $ms; fix that first"; fi
   done <<<"$heads"
   [ $n -gt 0 ] || echo "Nothing passed and waiting."
@@ -2025,8 +2028,9 @@ gates_status() {
     echo "queued: $(req_get "$f" sha | cut -c1-7) by $(req_get "$f" by) since $(date -r "$(req_get "$f" queued)" '+%F %H:%M')"
   done
   [ $n -gt 0 ] || echo "queue: empty"
-  if gatebox_ops; then echo "gatebox: $GATEBOX screens each request first; a pass lets the train merge after the ops tests, there when it has the tools, else here (no deploy record)"
-  elif gatebox_trusted; then echo "gatebox: $GATEBOX screens each request first; a pass lets the train merge after the ops tests here (no deploy record)"
+  echo "automatic merging: HELD until server-side current-base and tested-tree enforcement is verified"
+  if gatebox_ops; then echo "gatebox: $GATEBOX screens each request first; a pass supplies merge-only evidence after the ops tests, there when it has the tools, else here (no deploy record)"
+  elif gatebox_trusted; then echo "gatebox: $GATEBOX screens each request first; a pass supplies merge-only evidence after the ops tests here (no deploy record)"
   elif [ -n "$GATEBOX" ]; then echo "gatebox: $GATEBOX screens each request first"; else echo "gatebox: off (all gates run here)"; fi
   tail -5 "$GATES_RESULTS" 2>/dev/null || true
 }
@@ -2106,51 +2110,14 @@ deploy_power_short() { # prints why the power can't carry a deploy, or nothing
   watts=$(pmset -g ac 2>/dev/null | sed -n 's/^ *Wattage = \([0-9]*\)W.*/\1/p')
   [ -z "$watts" ] || [ "$watts" -ge 20 ] || echo "battery ${pct}% on a ${watts} W charger"
 }
-carry_checkout() { # carry_checkout <dir> <to sha>: check out <to>; git never touches runtime data whose tracking changes
-  # GAU-211: data/bedrock/telemetry.jsonl was tracked and is now ignored, and the running backend
-  # appends to it by path (fs.appendFile). Across that commit a plain checkout refuses (changed
-  # file) or deletes it (unchanged), and going back silently replaces live's copy with the committed
-  # one (git overwrites ignored files). Moving it aside loses what is appended meanwhile, so the
-  # file never moves: for each data/ or ml/models/ path that only one side tracks, the index is set
-  # to what <to> has (git then keeps the working file as it is, same inode), and a path leaving the
-  # tree is excluded for this one command (else git refuses over an "untracked" file).
-  # Safety net: a hard link beside the file. If git removes the file all the same, the link goes
-  # back in its place. Nothing here deletes data: in doubt both copies stay and a person decides.
-  local dir=$1 to=$2 p f mode blob excl rc=0 _
-  local -a paths=()
-  while IFS= read -r p; do
-    f="$dir/$p"
-    if [ -e "$f.gauss-keep" ] && [ ! -e "$f" ]; then mv "$f.gauss-keep" "$f" || return 1; fi # an earlier run stopped before putting it back
-    [ -f "$f" ] || continue
-    if [ ! -e "$f.gauss-keep" ]; then ln "$f" "$f.gauss-keep" || return 1
-    elif ! [ "$f" -ef "$f.gauss-keep" ]; then
-      echo "$f.gauss-keep is live data left by an earlier checkout and differs from $p: keep the right one by hand (move it to $p), then retry." >&2; return 1
-    fi
-    paths+=("$p")
-  done < <(git -C "$dir" diff --name-only --no-renames --diff-filter=AD HEAD "$to" -- data ml/models)
-  excl=$(mktemp "${TMPDIR:-/tmp}/gauss-carry.XXXXXX") || return 1
-  for p in ${paths[@]+"${paths[@]}"}; do
-    if read -r mode _ blob _ < <(git -C "$dir" ls-tree "$to" -- "$p") && [ -n "$blob" ]; then
-      git -C "$dir" update-index --add --cacheinfo "$mode,$blob,$p" || rc=1
-    else
-      git -C "$dir" update-index --force-remove -- "$p" || rc=1; printf '/%s\n' "$p" >>"$excl"
-    fi
-  done
-  [ $rc != 0 ] || git -C "$dir" -c core.excludesFile="$excl" checkout -q --detach "$to" || rc=1
-  rm -f "$excl"
-  for p in ${paths[@]+"${paths[@]}"}; do
-    f="$dir/$p"
-    [ $rc = 0 ] || git -C "$dir" reset -q -- "$p" >/dev/null 2>&1 || true # refused: the index describes HEAD again
-    if [ "$f" -ef "$f.gauss-keep" ]; then rm -f "$f.gauss-keep" # untouched: drop the second name, the data stays
-    elif [ ! -e "$f" ] || [ "$(git -C "$dir" hash-object -- "$f")" = "$(git -C "$dir" rev-parse -q --verify "$to:$p")" ]; then
-      mv -f "$f.gauss-keep" "$f" || return 1 # git removed it, or wrote the committed copy (still in git) over it
-      echo "git touched $p during the checkout: live's copy is back in place." >&2
-    else
-      echo "warning: $p was replaced during the checkout (not by git); the earlier data is kept as $f.gauss-keep. Compare the two before the next deploy." >&2
-    fi
-  done
-  return $rc
+carry_checkout() { # shared runtime-data preservation, including npm deploy and rollback
+  # Keep a snapshot across activation/rollback even if the target predates the helper.
+  if [ -z "${CARRY_CHECKOUT_SCRIPT:-}" ]; then
+    CARRY_CHECKOUT_SCRIPT=$(cat "$(dirname "${BASH_SOURCE[0]}")/../release/protected-checkout.sh") || return 1
+  fi
+  bash -s -- "$@" <<<"$CARRY_CHECKOUT_SCRIPT"
 }
+
 switch_live() { # switch_live <dir> <from sha> <to sha>: check out, npm ci if the lockfile or Node changed, reinstall
   carry_checkout "$1" "$3" || return 1
   if [ ! -d "$1/node_modules" ] || ! git -C "$1" diff --quiet "$2" "$3" -- package-lock.json || node_changed "$1"; then
@@ -2755,6 +2722,7 @@ case "${1:-}" in
       queue) gates_queue ;;
       priority) gates_priority "${3:-}" "${4:-front}" ;;
       waiting) gates_waiting ;;
+      evidence) gates_resolve "${3:?usage: gates evidence <commit|checkout>}" && gate_record "$G_TREE" ;;
       *) for f in "$GATES_DIR"/*.json; do [ -f "$f" ] && gates_summary "$f"; done; true ;;
     esac
     ;;

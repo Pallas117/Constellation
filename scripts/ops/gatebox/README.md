@@ -27,7 +27,7 @@ On battery the full gates never start, so nothing merges, although the only chec
 
 ```bash
 printf 'gatebox\nmerge\n' > "$HOME/Library/Application Support/Gauss/gatebox"   # host, then "merge"
-scripts/ops/gauss-services.sh gates result status   # "... a pass lets the train merge after the ops tests here (no deploy record)"
+scripts/ops/gauss-services.sh gates result status   # "... a pass supplies merge-only evidence after the ops tests here (no deploy record)"
 ```
 
 For a merge-train request (`gates enqueue <sha> --pr N`) the runner then:
@@ -35,7 +35,7 @@ For a merge-train request (`gates enqueue <sha> --pr N`) the runner then:
 1. merges `origin/main` into the PR head first, so the gatebox screens the head that would land;
 2. sends that commit to the gatebox. Its pass line must name the commit (`gates rc=0 in S s on <sha>`);
 3. on a pass, runs only `npm run test:ops` here (bash ops tests and the Argo Go short suite) as a small job: no install, and it may start on battery and at memory warn;
-4. writes `PASSED merge only, no deploy record: ...` and lets the train merge under its usual rules (CLEAN, contains main, not a draft, nothing under auth, crypto, secrets, CyberTiger or keys).
+4. writes `PASSED merge only, no deploy record: ...` and retains the usual hold rules (CLEAN, contains main, not a draft, nothing under auth, crypto, secrets, CyberTiger or keys). Automatic merging is held until server-side current-base and tested-tree enforcement, including mandatory Mac gates, is verified; a local lock or head-only merge request is insufficient.
 
 What does not change:
 

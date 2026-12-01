@@ -48,21 +48,19 @@ if ! awk -v h="## [${TAG#v}]" 'index($0, h) == 1 {f = 1} END {exit !f}' CHANGELO
   exit 1
 fi
 
-# Configuration management (GAU-123): only verified commits are tagged. The verify summary goes into
-# the annotated tag, and `npm run deploy` refuses tags without it.
-echo "Running the verification gate (npm run verify)..."
-VERIFY_LOG="$(mktemp)"
-if ! npm run verify >"${VERIFY_LOG}" 2>&1; then
-  tail -20 "${VERIFY_LOG}"
-  echo "Error: npm run verify failed; not tagging ${TAG}." >&2
-  exit 1
-fi
-HEAD_SHORT="$(git rev-parse --short HEAD)"
-SUMMARY="$(grep -E '^▶ (VCRM|FMEA):|VERIFY PASSED at' "${VERIFY_LOG}")"
-if ! grep -q "VERIFY PASSED at ${HEAD_SHORT}" <<<"${SUMMARY}"; then
-  echo "Error: verify evidence is not for HEAD ${HEAD_SHORT}; not tagging." >&2
-  exit 1
-fi
+# Deployment policy: full local Mac gates, exact commit and tree. Remote merge-only
+# results deliberately cannot become release evidence.
+RELEASE_SHA="$(git rev-parse HEAD)"
+RELEASE_TREE="$(git rev-parse 'HEAD^{tree}')"
+bash scripts/ops/gauss-services.sh gates record "$ROOT"
+GATE_RECORD="$(bash scripts/ops/gauss-services.sh gates evidence "$RELEASE_SHA")"
+export GATE_RECORD RELEASE_SHA RELEASE_TREE
+node --import tsx --input-type=module -e '
+  import { validateGateEvidence } from "./scripts/release/gate-evidence.ts";
+  if (!validateGateEvidence(JSON.parse(process.env.GATE_RECORD), process.env.RELEASE_SHA, process.env.RELEASE_TREE)) {
+    console.error("Release needs full passing local Mac gate evidence for its exact commit/tree"); process.exit(1);
+  }
+'
 
 echo "Writing the SBOM and checking third-party licences (npm run release:sbom)..."
 if ! npm run -s release:sbom; then
@@ -70,12 +68,14 @@ if ! npm run -s release:sbom; then
   exit 1
 fi
 
+[ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ] && [ -z "$(git status --porcelain)" ] || {
+  echo "Checkout changed during release preparation; not tagging." >&2; exit 1;
+}
 MESSAGE="Release ${TAG}
 
-Verification (npm run verify):
-${SUMMARY}"
+Gauss-Gate-Record: ${GATE_RECORD}"
 
-git tag -a "${TAG}" -m "${MESSAGE}"
+git tag -a "${TAG}" "$RELEASE_SHA" -m "${MESSAGE}"
 git push origin "${TAG}"
 
 echo "Created and pushed tag: ${TAG}"
