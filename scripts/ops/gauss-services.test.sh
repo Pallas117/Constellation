@@ -708,6 +708,11 @@ HEAVYGIVEUP=1 run gates run >/dev/null 2>&1
 expect "gates run: the third deferral holds the request (HELD, out of the queue) with one text to Josh" $?
 out=$(run gates result "${X1:0:9}"); [ $? = 1 ] && [[ "$out" == *" HELD not admitted"* ]]
 expect "gates result: a request held for admission is not a pass (exit 1)" $?
+# GAU-256: a pass held because its tree evidence was stale or mismatched is not a pass either.
+g checkout -q --detach "$E"; echo st >"$LIVE/stale-evidence.txt"; g add stale-evidence.txt; g commit -qm stale-evidence; S=$(g rev-parse HEAD); g checkout -q --detach "$E"
+printf '%s %s %s HELD passed, not merged: stale or mismatched tree evidence\n' "$(date -u +%FT%TZ)" "$S" "$(tree_of "$S")" >>"$GR"
+out=$(run gates result "${S:0:9}"); [ $? = 1 ] && [[ "$out" == *"stale or mismatched tree evidence"* ]]
+expect "gates result: a pass held for stale or mismatched tree evidence is not a pass (exit 1)" $?
 # 5 Nov 2026: an install timed out on the phone hotspot and the request was dropped as ERROR.
 g checkout -q --detach "$E"; echo net >>"$LIVE/package-lock.json"; g commit -qam lock-net; N=$(g rev-parse HEAD); g checkout -q --detach "$E"
 (cd "$LIVE" && run gates enqueue "$N" >/dev/null 2>&1)
@@ -1087,8 +1092,8 @@ rm -f "$GQ"/*.req
 # 26 Nov: approved PRs the gatebox would pass waited six hours behind a full gate the Mac could not admit.
 O1=$(tc "$M2" o1.txt o1); (cd "$LIVE" && run gates enqueue "$O1" >/dev/null 2>&1); O2=$(tc "$M2" o2.txt o2); mo "$O2" gb-overtake 29
 : >"$T/actions"; out=$(HEAVYGIVEUP=full GBRC=say0 gbt run gates run 2>&1)
-grep -q "^heavy --wait 5 --name gates --label gate queue ${O1:0:7}" "$T/actions" && grep -qx "gh merge 29 $O2" "$T/actions" \
-  && [ "$(grep -n " $O2 [^ ]* MERGED PR #29" "$GR" | cut -d: -f1)" -lt "$(grep -n " $O1 [^ ]* HELD not admitted" "$GR" | cut -d: -f1)" ] \
+grep -q "^heavy --wait 5 --name gates --label gate queue ${O1:0:7}" "$T/actions" && train_held 29 "$O2" \
+  && [ "$(grep -n " $O2 [^ ]* HELD passed, not merged" "$GR" | head -1 | cut -d: -f1)" -lt "$(grep -n " $O1 [^ ]* HELD not admitted" "$GR" | cut -d: -f1)" ] \
   && grep -q "^[^ ]* $O1 [^ ]* DEFERRED not admitted: claude-heavy gave up after 5 min .*0 of 3" "$GR" && [ "$(grep -c " $O1 [^ ]* DEFERRED " "$GR")" = 3 ]
 expect "gates run: a merge-only request the gatebox passed overtakes a full gate the Mac cannot admit (short wait, not counted)" $?
 [ "$(grep -c "^ssh .* $O1\$" "$T/actions")" = 1 ] && [ -z "$(ls "$GQ")" ]

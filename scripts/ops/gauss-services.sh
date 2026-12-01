@@ -1930,6 +1930,7 @@ gates_show_result() { # gates_show_result <checkout-dir>|<commit>: the latest li
   echo "$line"
   # A HELD line is a pass waiting for a person, except "HELD not admitted": that run never started.
   [[ "$line" == *" HELD not admitted "* ]] && return 1
+  [[ "$line" == *" HELD passed, not merged: stale or mismatched tree evidence"* ]] && return 1 # GAU-256: never trusted
   case $(echo "$line" | cut -d' ' -f4) in PASSED|MERGED|HELD) return 0 ;; SKIPPED) [[ "$line" == *" already passed: "* ]] ;; *) return 1 ;; esac
 }
 
