@@ -113,7 +113,7 @@
     "protobufjs": "^8.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.7",
     "recharts": "^2.15.4",
     "satellite.js": "7.1.0",
     "sonner": "^1.7.4",
