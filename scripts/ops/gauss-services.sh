@@ -1160,6 +1160,38 @@ gates_result() { # gates_result <sha> <tree> <STATUS> <detail>: the one line a s
   mkdir -p "$GATES_DIR"
   printf '%s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" >>"$GATES_RESULTS"
   event gates_result "${1:0:7}" "$3 ${1:0:7}: $4" sha="$1" tree="$2" status="$3"
+  # GAU-256: merge-train requests (GATES_STATUS_PR, set per request by the runner) carry a gauss/gates
+  # commit status, so a GitHub ruleset can require a tested tree. Plain requests post nothing.
+  if [ -n "${GATES_STATUS_PR:-}" ]; then
+    case $3 in
+      PASSED) gates_status_post "$1" success "$(gates_status_passed "$2")" ;;
+      SKIPPED) [[ "$4" != "already passed"* ]] || gates_status_post "$1" success "$(gates_status_passed "$2")" ;;
+      FAILED) gates_status_post "$1" failure "tree ${2:0:7} failed the gates (gates why ${1:0:7})" ;;
+    esac
+  fi
+  return 0
+}
+
+gates_status_passed() { echo "tree ${1:0:7} passed: npm test, quality:full, build, ops"; } # the success text
+
+gates_status_post() { # gates_status_post <sha> <pending|success|failure|error> <description>: never fails the caller
+  # POST repos/<TRAIN_REPO>/statuses/<sha>, context gauss/gates, with the runner's own gh login. The repo is
+  # public, so the description is fixed text plus short hashes: no paths, hosts or log lines. GitHub
+  # unreachable (hotspot) is logged and the gate result stands; a missing status only blocks a merge.
+  local sha=$1 state=$2 desc=${3:0:140} out rc=0
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "gauss/gates status not posted: bad sha '${sha:0:40}'" >&2; return 0; }
+  case $state in pending|success|failure|error) ;; *) echo "gauss/gates status not posted: bad state '$state'" >&2; return 0 ;; esac
+  command -v gh >/dev/null 2>&1 || { echo "gauss/gates status not posted for ${sha:0:7}: no gh" >&2; event gates_status "${sha:0:7}" "no gh: $state not posted" sha="$sha" state="$state" posted=no; return 0; }
+  out=$(limited "${GAUSS_GATES_STATUS_S:-30}" gh api -X POST "repos/$TRAIN_REPO/statuses/$sha" \
+    -f state="$state" -f context=gauss/gates -f description="$desc" 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" = 0 ]; then
+    event gates_status "${sha:0:7}" "$state posted" sha="$sha" state="$state" posted=yes
+  else
+    out=${out%%$'\n'*}; out=${out:0:160}
+    echo "$(date '+%F %T') gauss/gates $state for ${sha:0:7} not posted (exit $rc): $out" >&2
+    event gates_status "${sha:0:7}" "$state not posted (exit $rc)" sha="$sha" state="$state" posted=no rc:="$rc"
+  fi
+  return 0
 }
 
 gates_queued() { # gates_queued <tree>: the queued request for that tree, by its tree= line: train_sync moves a request
@@ -1247,6 +1279,7 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     git --git-dir="$G_REPO" fetch -q origin 2>/dev/null || { echo "Fetch failed: not reusing cached main or merge evidence." >&2; return 1; }
     if git --git-dir="$G_REPO" merge-base --is-ancestor refs/remotes/origin/main "$sha" 2>/dev/null; then
       echo "Already passed: ${sha:0:7} (tree ${tree:0:7}); merging PR #$pr if the train's rules hold."
+      gates_status_post "$sha" success "$(gates_status_passed "$tree")" # GAU-256: the head GitHub would merge
       if train_merge "$pr" "$sha" "$tree" "$G_REPO"; then echo "Merged PR #$pr."
       else echo "Not merged: $(tail -1 "$GATES_RESULTS" | cut -d' ' -f4-)"; fi
       return 0
@@ -1271,6 +1304,8 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     gates_supersede "$sha" "$f"
     echo "Queued ${sha:0:7} (tree ${tree:0:7}); $(ls "$GATES_QUEUE" | grep -c '\.req$') in the queue."
   fi
+  # GAU-256: a train request is pending on GitHub until the runner posts its verdict.
+  [ -z "$pr" ] || gates_status_post "$(req_get "$f" sha)" pending "queued for the gates (tree ${tree:0:7})"
   echo "Result later (any session, or the ledger): $0 gates result ${sha:0:7}   (or: tail -1 \"$GATES_RESULTS\")"
   gates_start
 }
@@ -1539,6 +1574,7 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       exec /bin/bash "$self" gates run $once
     fi
     sha=$(req_get "$req" sha); tree=$(req_get "$req" tree); queued=$(req_get "$req" queued)
+    GATES_STATUS_PR=$(req_get "$req" pr) # GAU-256: a gatebox FAILED for a train request posts its status
     # The gatebox addresses and trust line as they are now, not as they were when this runner started.
     # A new address list is a new machine as far as the outage wait goes.
     was="$GATEBOX|$GATEBOX_TRUST"; gatebox_load
@@ -1651,6 +1687,7 @@ gates_run_one() { # gates_run_one <request>: check out, install if the lockfile 
   # Withdrawn while claude-heavy waited (a session re-queued a new head): nothing to run.
   [ -f "$req" ] || { echo "Request $(basename "$req") was withdrawn; skipping."; return 0; }
   local pr; pr=$(req_get "$req" pr)
+  GATES_STATUS_PR=$pr # GAU-256: this run's PASSED/FAILED goes to GitHub as gauss/gates (train requests only)
   if [ -n "$pr" ]; then # merge train: test what would land, not a head main has moved past
     train_sync "$req" || return 0 # withdrawn: closed PR, moved head or a conflict (result written)
     # Already gated (passed, then held as a draft or for GitHub's state): no second 5-30 min run.

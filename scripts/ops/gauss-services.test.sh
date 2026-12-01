@@ -918,6 +918,10 @@ case "\$1 \$2" in
   "pr list") base=\$(printf '%s\n' "\$@" | grep -A1 -x -- --base | tail -1)
     if [ -n "\$base" ]; then cat "$GHD/children-\$base" 2>/dev/null; else cat "$GHD/open" 2>/dev/null; fi ;;
   "pr edit") echo "gh retarget \$3" >>"\$ACTIONS" ;;
+  "api -X") # GAU-256 commit statuses: "<sha> <state> <context> <description>" per post; api-down = no network
+    [ ! -f "$GHD/api-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    st=; ctx=; desc=; for x in "\$@"; do case "\$x" in state=*) st=\${x#state=} ;; context=*) ctx=\${x#context=} ;; description=*) desc=\${x#description=} ;; esac; done
+    echo "\${4##*/} \$st \$ctx \$desc|\$4" >>"$GHD/statuses" ;;
   *) exit 1 ;;
 esac
 GHSTUB
@@ -955,6 +959,14 @@ grep -q "^[^ ]* $P4 [^ ]* SKIPPED PR #12 moved on to ${P4b:0:7}" "$GR" && ! grep
 expect "train: a request whose PR moved on is dropped without a run" $?
 out=$(cd "$LIVE" && run gates result "$N1"); [ $? = 0 ] && [[ "$out" == *HELD* ]]; expect "train: gates result keeps a held run as a gate pass" $?
 [ -z "$(ls "$GQ")" ] && [ -z "$(g worktree list | grep gauss-train)" ]; expect "train: queue drained, scratch worktrees removed" $?
+# GAU-256: train requests carry a gauss/gates commit status on the exact sha; plain requests post nothing.
+st_of() { grep "^$1 " "$GHD/statuses" 2>/dev/null | cut -d' ' -f2-3 | tr '\n' ' '; } # st_of <sha>: "state context ..." in order
+[[ "$(st_of "$P1")" == "pending gauss/gates "* ]] && grep -q "^$P1 pending gauss/gates queued for the gates (tree $(tree_of "$P1" | cut -c1-7))|repos/Pallas117/Constellation/statuses/$P1$" "$GHD/statuses"
+expect "train status: enqueue --pr posts pending (gauss/gates) on the queued sha" $?
+grep -q "^$N1 success gauss/gates tree $(tree_of "$N1" | cut -c1-7) passed: npm test, quality:full, build, ops|repos/Pallas117/Constellation/statuses/$N1$" "$GHD/statuses"
+expect "train status: a pass posts success on the gated head, naming its tree" $?
+! grep -q "^$P3 \(success\|failure\)" "$GHD/statuses" && ! grep -q "^$P4 \(success\|failure\)" "$GHD/statuses"
+expect "train status: requests that were never gated post no verdict" $?
 echo "OPEN train main true CLEAN" >"$GHD/pr13"; git --git-dir="$ORIGIN" update-ref refs/heads/train "$N1"
 # 25 Nov: a draft can't merge, so it is not gated: one SKIPPED line, no run, no note, no push; a plain sha enqueue still gates.
 P5=$(tc "$N1" f5.txt x); g push -q origin "$P5:refs/heads/train"; echo "OPEN train main true CLEAN" >"$GHD/pr13"
@@ -964,6 +976,7 @@ n=$(grep -c "PASSED" "$GR"); (cd "$LIVE" && run gates enqueue "$P5" --pr 13 >/de
 expect "train: a draft is not gated: one SKIPPED line, nothing run or pushed" $?
 (cd "$LIVE" && run gates enqueue "$P5" >/dev/null 2>&1); run gates run >/dev/null 2>&1
 grep -q "^[^ ]* $P5 [^ ]* PASSED" "$GR"; expect "train: a plain sha enqueue (no PR) of the same commit is still gated" $?
+! grep -q "^$P5 \(success\|failure\)" "$GHD/statuses"; expect "train status: a plain request (no --pr) posts no commit status" $?
 echo "OPEN train main false BLOCKED" >"$GHD/pr13"
 (cd "$LIVE" && run gates enqueue "$P5" --pr 13 >/dev/null 2>&1); run gates run >/dev/null 2>&1
 grep -q "^[^ ]* $P5 [^ ]* HELD passed, not merged: GitHub says BLOCKED" "$GR"; expect "train: a ready PR that GitHub won't merge passes but is held" $?
@@ -1161,6 +1174,16 @@ grep -qx "hook $P10 41" "$T/hook.log" && grep -qx "hook $P11 42" "$T/hook.log" &
 expect "gates run: the after-pass hook runs after each pass (held or merged), before the next request starts" $?
 : >"$T/hook.log"; (cd "$LIVE" && run gates enqueue "$P12" --pr 43 >/dev/null 2>&1); GATEFAIL=test run gates run >/dev/null 2>&1
 grep -q "^[^ ]* $P12 [^ ]* FAILED" "$GR" && [ ! -s "$T/hook.log" ]; expect "gates run: no after-pass hook after a failed gate" $?
+p12f=$(grep "^[^ ]* $P12 [^ ]* FAILED" "$GR" | tail -1 | cut -d' ' -f2)
+grep -q "^$p12f failure gauss/gates tree $(tree_of "$p12f" | cut -c1-7) failed the gates (gates why ${p12f:0:7})|repos/Pallas117/Constellation/statuses/$p12f$" "$GHD/statuses" \
+  && ! grep -q "^$p12f success" "$GHD/statuses" && ! grep -q "^$p12f [^|]*\(/Users\|/var/\|/tmp/\)" "$GHD/statuses"
+expect "train status: a failed gate posts failure on the exact sha (no paths in the public description)" $?
+P16=$(tc "$M3" f16.txt f16); g push -q origin "$P16:refs/heads/q16" && g fetch -q origin; echo "OPEN q16 main false CLEAN" >"$GHD/pr45"
+touch "$GHD/api-down"; out=$( (cd "$LIVE" && run gates enqueue "$P16" --pr 45 2>&1); echo "enqueue rc=$?"; run gates run 2>&1; echo "run rc=$?"); rm -f "$GHD/api-down"
+[[ "$out" == *"enqueue rc=0"* && "$out" == *"run rc=0"* && "$out" == *"gauss/gates pending for ${P16:0:7} not posted (exit 1): error connecting"* \
+  && "$out" == *"gauss/gates success for ${P16:0:7} not posted"* ]] && grep -q "^[^ ]* $P16 [^ ]* PASSED" "$GR" && ! grep -q "^$P16 " "$GHD/statuses" \
+  && grep -q '"gates_status".*"posted":"no"' "$EV" && [ -z "$(ls "$GQ")" ]
+expect "train status: GitHub unreachable is logged and the gate result stands" $?
 printf '#!/bin/bash\nsleep 60 &\necho $! >>"%s"\nsleep 60\n' "$T/hook-kids" >"$HOOKD/after-pass"; P13=$(tc "$M3" f13.txt f13); P14=$(tc "$M3" f14.txt f14)
 (cd "$LIVE" && run gates enqueue "$P13" >/dev/null 2>&1; run gates enqueue "$P14" >/dev/null 2>&1)
 t0=$SECONDS; out=$(GAUSS_GATES_HOOK_S=1 run gates run 2>&1); rc=$?
