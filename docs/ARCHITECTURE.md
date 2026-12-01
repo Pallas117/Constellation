@@ -170,7 +170,7 @@ metric's max age has `mask: 0` and `value: null`, never a made-up 0. Zones witho
 objects, so the shape never changes. Node ids are generic (`node-0`..`node-7`); which node is the local
 machine and which runs the gates comes from a local file outside the repo
 (`~/.config/gauss/state-snapshot.json` or `GAUSS_STATE_SNAPSHOT_CONFIG`). No listener, no network beyond
-loopback, no writes except stdout or `--out`; output stays under 8 KB (REQ-OPS-011).
+loopback, no writes except stdout or `--out`; output stays under 8 KB (REQ-OPS-016).
 
 ## 7. Verification and delivery (CI)
 

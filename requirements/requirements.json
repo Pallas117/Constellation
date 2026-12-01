@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -1298,7 +1298,7 @@
       ]
     },
     {
-      "id": "REQ-OPS-011",
+      "id": "REQ-OPS-016",
       "title": "Fixed-shape masked state snapshot",
       "statement": "`scripts/ops/state-snapshot.ts` shall print a JSON snapshot with the same node x zone (A-H) x metric shape whatever its sources hold, each cell {value, mask, age_s, source}; a missing, unmeasured or stale (older than the metric's max age) reading shall have mask 0 and a null value; node ids shall be generic (at most 8); it shall call no host but 127.0.0.1 and the output shall stay under 8 KB.",
       "rationale": "Agents read a small bounded snapshot instead of raw logs; masks keep stale data from looking like truth (state snapshot design, 26 Nov 2026).",
