@@ -178,6 +178,9 @@ func main() {
 		watchPeers(cfg.peers(), store, realWatchFx(phone, store), time.Now())
 		thirdpartyTick(tpFilesIn(configDir()), phone, time.Now()) // texts once per new third-party change; two small file reads
 		phase(20*time.Second, func(c context.Context) { guardTick(c, store, cfg, phone, time.Now()) })
+		if runtime.GOOS == "darwin" { // macOS's power log, once a day, for the outlet forecast (energy.go); the tick holds the lock
+			phase(20*time.Second, func(c context.Context) { _ = energyImport(c, store, pmsetLog, time.Now(), false, heldLock) })
+		}
 		phase(30*time.Second, func(c context.Context) { relayTick(c, cfg, store, phone) }) // store-and-forward (relay.go); takes its own lock
 		phase(15*time.Second, func(c context.Context) { clockTick(c, cfg, store, time.Now()) })
 		// Read-only posture checks hourly and the update check daily (posture.go, update.go).
@@ -206,7 +209,15 @@ func main() {
 		err = doctor(ctx, loop.Prober)
 		if err == nil {
 			doctorPowerSave(ctx, store, os.Stdout)
+			bi, ok := readBuildInfo()
+			fmt.Print(doctorBuild(bi, ok, store.loadEnergy()))
 		}
+	case "energy": // outlet forecast, measured drain, hotspot phone battery (energy.go)
+		var open powerLogFn
+		if runtime.GOOS == "darwin" {
+			open = pmsetLog
+		}
+		err = energyCmd(ctx, os.Args[2:], store, sampleHost(ctx, false), unpluggedPath(), open, time.Now(), os.Stdout)
 	case "power-save": // force or inspect power-save mode (powersave.go)
 		sample := sampleHost(ctx, false)
 		err = powerSaveCmd(ctx, os.Args[2:], store, realAppFx(), sample.Batt, runtime.GOOS, time.Now(), os.Stdout)
@@ -344,6 +355,11 @@ func main() {
 		err = phoneSetup(os.Args[2:], cfg)
 	case "egress": // what Argo sent off this Mac and where; `off|on` holds or releases third-party sends
 		err = egressCmd(os.Args[2:], store, phone, os.Stdout, time.Now())
+	case "dns": // DNS guard (dns.go): desired state vs public DNS; `plan` lists the API requests; `apply` is gated
+		var code int
+		if code, err = dnsCmd(os.Args[2:], store, phone, realDNSEnv(), os.Stdout, time.Now()); err == nil && code != 0 {
+			os.Exit(code)
+		}
 	case "enroll":
 		if err = enroll(os.Args[2:]); err == nil {
 			err = verifyEnroll(ctx, loadConfig(), store, loop.Prober)
@@ -361,7 +377,7 @@ func main() {
 	case "version":
 		fmt.Println("argo", version, commit)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: argo [status|doctor|fix|report|on|off|preflight|run -- cmd|phone <handle>|test|off|imessage|sms|notify TITLE MSG|attention [replay]|egress [off|on]|thirdparty [list|check|accept|seen]|guard [admit|run]|heal [--json]|scale [--json]|watch|summary [--send]|enroll URL DEVICE|install|uninstall|version]\n       argo [send [-ttl D] DEVICE FILE|outbox|inbox|sync|keys [list|publish|trust DEVICE]|mule export|import DIR|link]")
+		fmt.Fprintln(os.Stderr, "usage: argo [status|doctor|fix|report|on|off|preflight|run -- cmd|phone <handle>|test|off|imessage|sms|notify TITLE MSG|attention [replay]|egress [off|on]|dns check|plan [--zone Z] [--json] [--alert]|thirdparty [list|check|accept|seen]|guard [admit|run]|heal [--json]|scale [--json]|watch|summary [--send]|enroll URL DEVICE|install|uninstall|version]\n       argo [send [-ttl D] DEVICE FILE|outbox|inbox|sync|keys [list|publish|trust DEVICE]|mule export|import DIR|link]")
 		os.Exit(2)
 	}
 	if err != nil {
