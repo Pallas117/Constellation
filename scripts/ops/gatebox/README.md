@@ -27,7 +27,7 @@ On battery the full gates never start, so nothing merges, although the only chec
 
 ```bash
 printf 'gatebox\nmerge\n' > "$HOME/Library/Application Support/Gauss/gatebox"   # host, then "merge"
-scripts/ops/gauss-services.sh gates result status   # "... a pass lets the train merge after the ops tests here (no deploy record)"
+scripts/ops/gauss-services.sh gates result status   # "... a pass supplies merge-only evidence after the ops tests here (no deploy record)"
 ```
 
 For a merge-train request (`gates enqueue <sha> --pr N`) the runner then:
@@ -35,7 +35,7 @@ For a merge-train request (`gates enqueue <sha> --pr N`) the runner then:
 1. merges `origin/main` into the PR head first, so the gatebox screens the head that would land;
 2. sends that commit to the gatebox. Its pass line must name the commit (`gates rc=0 in S s on <sha>`);
 3. on a pass, runs only `npm run test:ops` here (bash ops tests and the Argo Go short suite) as a small job: no install, and it may start on battery and at memory warn;
-4. writes `PASSED merge only, no deploy record: ...` and lets the train merge under its usual rules (CLEAN, contains main, not a draft, nothing under auth, crypto, secrets, CyberTiger or keys).
+4. writes `PASSED merge only, no deploy record: ...` and retains the usual hold rules (CLEAN, contains main, not a draft, nothing under auth, crypto, secrets, CyberTiger or keys). Automatic merging is held until server-side current-base and tested-tree enforcement, including mandatory Mac gates, is verified; a local lock or head-only merge request is insufficient.
 
 What does not change:
 
@@ -43,6 +43,22 @@ What does not change:
 - A request without `--pr`, an unreachable or busy gatebox, a pass line without the commit, or a head that moved after screening: the full gates run here, or the new head is screened again.
 
 What you are trusting: with this on, main can receive a commit whose test suite, type check, lint and build ran only on the gatebox (Linux arm64, Node 26), not on this Mac. Someone who controls the gatebox, or its pinned host key and the tailnet path to it, could pass a commit that fails those checks. It cannot reach live: that still needs the full gates here. Delete the second line to turn it off.
+
+### Ops tests there too (off by default)
+
+After a gatebox pass the ops step above still waits on this Mac for memory. A third line lets the gatebox run it:
+
+```bash
+printf 'gatebox\nmerge\nops\n' > "$HOME/Library/Application Support/Gauss/gatebox"
+```
+
+A merge-only request then sends `<repo> <sha> ops`. `gauss-gate-run` (this folder; cloud-init carries the same copy) runs `npm run test:ops` in a git checkout of the commit after its gates pass, if `bash git go plutil timeout npm` are all there, and prints `ops rc=N in S s on <sha>` (else `ops skipped: no <tools>`). Only `ops rc=0 ... on <exact sha>` with `0 failed` skips the ops step here; a missing tool, a failure, a line naming no or another commit, or an older `gauss-gate-run` (which ignores the word) runs the ops tests here as before. The runner checks the gatebox log again before it merges.
+
+**Today this falls back every time on a Linux gatebox:** the ops tests use macOS tools (`plutil`, BSD `stat`/`date`), so a Linux box prints `ops skipped: no plutil`. It saves the Mac's wait only once those tests are made portable (and `plutil` checked for), or on a macOS gatebox.
+
+What you additionally trust with it on: the ops tests (the merge train's own tests, the VPS kit tests, the Argo Go short suite) may pass on the gatebox alone before the train merges. Deploys are unchanged.
+
+Installing the new `gauss-gate-run` on a box that already runs (Josh, at the box): `bash scripts/ops/gatebox/install-gate-run.sh --dry-run`, then without `--dry-run` (sudo for the install only; it keeps a `.bak-<date>` copy and lists the tools it finds).
 
 On first contact the host key is pinned in `gatebox.known_hosts` (the tailnet has already authenticated the machine). If the key changes, the connection is refused and the gates run here.
 

@@ -1,6 +1,7 @@
 {
   "name": "vite_react_shadcn_ts",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "version": "0.0.0",
   "type": "module",
   "gypfile": false,
@@ -48,6 +49,8 @@
     "test:ui:headed": "playwright test --headed",
     "test:ui:debug": "playwright test --debug",
     "test": "TSX_TSCONFIG_PATH=frontend/tsconfig.app.json node --import tsx --import ./backend/test-setup.ts --test ${ARGO_WORKERS:+--test-concurrency=$ARGO_WORKERS} \"backend/**/*.test.ts\" \"frontend/src/lib/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "test:tap": "TSX_TSCONFIG_PATH=frontend/tsconfig.app.json node --import tsx --import ./backend/test-setup.ts --test-reporter=tap --test ${ARGO_WORKERS:+--test-concurrency=$ARGO_WORKERS} \"backend/**/*.test.ts\" \"frontend/src/lib/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "test:coverage": "TSX_TSCONFIG_PATH=frontend/tsconfig.app.json node --import tsx --import ./backend/test-setup.ts --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 --test-coverage-include=\"backend/**/*.ts\" --test-coverage-include=\"frontend/src/lib/**/*.ts\" --test-coverage-include=\"scripts/**/*.ts\" --test-coverage-exclude=\"**/*.test.ts\" --test-coverage-exclude=\"backend/test-setup.ts\" --test-reporter=tap --test ${ARGO_WORKERS:+--test-concurrency=$ARGO_WORKERS} \"backend/**/*.test.ts\" \"frontend/src/lib/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "build": "vite build --config frontend/vite.config.ts",
     "build:dev": "vite build --mode development --config frontend/vite.config.ts",
     "build:native": "node-gyp rebuild",
