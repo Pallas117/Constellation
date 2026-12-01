@@ -1225,7 +1225,7 @@
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
-        "gatebox ops: a train head whose ops tests passed on the gatebox merges with nothing run here (no deploy record)",
+        "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)",
         "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
         "gatebox ops: a request without --pr never asks for them; the full gates run here for the deploy record",
         "gatebox ops: needs merge trust; without it the gatebox is only asked to screen",
