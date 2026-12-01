@@ -25,6 +25,7 @@
 #     GATES_CAUSES with its date, so the same failure is named next time. That list is how failures go down.
 #   scripts/ops/gauss-services.sh gates passed <commit>    exit 0 only if that commit's exact tree has a passing record (for scripts)
 #   scripts/ops/gauss-services.sh gates restart            stop a stuck runner and its run without a result (requests stay queued), clear a dead owner's gate lock, start a fresh runner
+#   scripts/ops/gauss-services.sh gates box                the remote gate path: reach, tunnel, restricted ssh, runner (exit = first failed stage)
 #   scripts/ops/gauss-services.sh events [--since 2h] [--json]     timeline: watchdog, failover, deploys, alerts, boots (events.jsonl)
 #
 # Three layers (GAU-158): dev (any other checkout, foreground, own ports and data,
@@ -200,6 +201,17 @@ GATEBOX_REPO="Pallas117/Constellation"         # the only repo gauss-gate-run ac
 # A screen that never ends held the whole train (18 Nov: #319 hung mid test suite on Talos for 25+ min, 20
 # requests behind it). Past this many seconds the ssh is killed (exit 142) and the commit is gated here.
 GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-1200}"
+# gauss-gate-run v3 (1 Dec 2026): the gatebox runs each commit as a durable job that outlives the SSH session
+# (25 Nov: a cut session ended the run on Talos and this Mac then ran the same gates again). A screen whose
+# connection drops (ssh 255) or goes quiet (142) asks the job's status and reattaches with the same request:
+# the gatebox attaches to the run already going, or prints the stored result; it never starts it twice.
+# Reconnects back off 30, 60, 120, 240 s (GATEBOX_RETRY_S base) while the box is unreachable, up to
+# GATEBOX_WAIT_S; while the job is queued or running, up to GATEBOX_JOB_S from the first attempt. Only then
+# does the commit fall back to this Mac, with one text per 6 h (key gatebox-fallback). A v2 runner (answers
+# "repo not allowed: status") keeps the old behaviour: fall back at once.
+GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-2400}"
+GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-30}"
+TAILSCALE="${GAUSS_TAILSCALE:-tailscale}"
 # Merge-only trust (GAU-239, Josh 2026-11-10: on battery nothing merged for hours although the checks
 # that need this Mac are small). With "merge" (GAUSS_GATEBOX_TRUST, or the second line of
 # $WATCH_DIR/gatebox), a merge-train request (--pr) the gatebox passed on its exact head runs only
@@ -1398,52 +1410,139 @@ gates_restart() {
   gates_start
 }
 
-gates_prescreen() { # gates_prescreen <sha> <tree> [ops]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here
-  local sha=$1 tree=$2 ops=${3:-} log rc=0 last h first="" host n
-  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops")
-  [ -n "$GATEBOX" ] || return 1
-  for h in $GATEBOX; do # every address must be a plain host name or IP before any reaches ssh
-    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "gatebox: not a host name: $h; gating here"; return 1; }
-    [ -n "$first" ] || first=$h
-  done
-  [ -r "$GATEBOX_KEY" ] || { echo "gatebox: no key at $GATEBOX_KEY; gating here"; return 1; }
-  host=$(gatebox_reach) || return 1
-  mkdir -p "$GATES_DIR/logs"; log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"
-  echo "$(date '+%F %T') gatebox $host: screening ${sha:0:7} ..."
+gatebox_ssh() { # gatebox_ssh <host> <limit s> <request words...>: one request to the gate user's forced command
   # BatchMode: never a prompt. The host key is pinned in its own file on first contact (the tailnet has
   # already authenticated the machine); a changed key is refused, and the run falls back to this Mac.
   # macOS has no timeout(1): perl sets the alarm and execs ssh, which SIGALRM then ends (exit 142).
-  perl -e 'alarm shift; exec @ARGV' "$GATEBOX_TIMEOUT_S" ssh -i "$GATEBOX_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
-    -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="$first" \
-    "gate@$host" "$GATEBOX_REPO $sha${ops:+ ops}" >"$log" 2>&1 </dev/null || rc=$?
-  last=$(grep -E '^gates rc=' "$log" | tail -1)
-  # gauss-gate-run prints "gates rc=N in S s on <sha>" after the gates; without that line (ssh 255, busy 75,
-  # sha not on GitHub 65, fetch 69, a killed run) the gatebox said nothing about the commit.
+  local host=$1 lim=$2; shift 2
+  perl -e 'alarm shift; exec @ARGV' "$lim" ssh -i "$GATEBOX_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+    -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="${GATEBOX%% *}" \
+    "gate@$host" "$*" </dev/null
+}
+gatebox_hosts_ok() { # gatebox_hosts_ok: every configured address is a plain host name or IP (before any reaches ssh), and the key is there
+  local h
+  for h in $GATEBOX; do
+    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "gatebox: not a host name: $h"; return 1; }
+  done
+  [ -r "$GATEBOX_KEY" ] || { echo "gatebox: no key at $GATEBOX_KEY"; return 1; }
+}
+gatebox_fallback() { # gatebox_fallback <sha> <why>: say it, and text once per 6 h that gates run on this Mac
+  echo "$(date '+%F %T') gatebox could not screen ${1:0:7} ($2); gating here"
+  phone -key gatebox-fallback -every 6h "Gates on the Mac" "Talos could not check ${1:0:7} ($2), so the Mac runs it. Check: gauss-services.sh gates box"
+}
+gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here
+  local sha=$1 tree=$2 ops=${3:-} tok=${4:-} log att rc=0 last host n try=0 t0 now st stw delay ping
+  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops")
+  [ -n "$GATEBOX" ] || return 1
+  n=$(gatebox_hosts_ok) || { echo "$n; gating here"; return 1; }
+  host=$(gatebox_reach) || return 1
+  mkdir -p "$GATES_DIR/logs"; log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"; att="$log.attempt"
+  # Readiness first (v3 "ping"): a box that says not-ready (no Node, low disk) is not sent the commit.
+  ping=$(gatebox_ssh "$host" 30 ping 2>/dev/null) || true; ping=${ping%%$'\n'*}
+  if [[ "$ping" == not-ready* ]]; then
+    event gates-gatebox gates "gatebox not ready" sha="$sha" host="$host" why="$ping"
+    gatebox_fallback "$sha" "${ping%% node=*}"; return 1
+  fi
+  echo "$(date '+%F %T') gatebox $host: screening ${sha:0:7} ..."
+  t0=$(date +%s)
+  while :; do
+    try=$((try + 1)); rc=0
+    # Every attempt is appended (a retry used to overwrite the first attempt's log); the last is parsed.
+    printf '=== attempt %s %s %s\n' "$try" "$(date '+%F %T')" "$host" >>"$log"
+    gatebox_ssh "$host" "$GATEBOX_TIMEOUT_S" "$GATEBOX_REPO" "$sha" ${ops:+"$ops"} ${tok:+"run=$tok"} >"$att" 2>&1 || rc=$?
+    cat "$att" >>"$log"
+    case "$rc" in 255 | 142) ;; *) break ;; esac
+    now=$(date +%s)
+    st=$(gatebox_ssh "$host" 30 status "$sha" ${ops:+"$ops"} 2>/dev/null) || true; st=${st%%$'\n'*}
+    read -r _ _ stw _ <<<"$st"
+    case "$st" in
+      "repo not allowed: status"*) break ;; # a v2 runner: its job ended with the session
+      "job "*" queued "* | "job "*" running "*)
+        [ $((now - t0)) -lt "$GATEBOX_JOB_S" ] || break
+        echo "$(date '+%F %T') gatebox: connection lost (exit $rc), the job is still $stw; reattaching" ;;
+      "job "*) echo "$(date '+%F %T') gatebox: connection lost (exit $rc), the job is $stw; reattaching" ;;
+      *)
+        [ $((now - t0)) -lt "$GATEBOX_WAIT_S" ] || break
+        echo "$(date '+%F %T') gatebox: connection lost (exit $rc) and no answer now; trying again" ;;
+    esac
+    [ "$try" -lt 12 ] || break
+    case "$st" in "job "*" done "* | "job "*" error "* | "job "*" gaveup "* | "job "*" lost "* | "job "*" none"*) delay=0 ;;
+      *) delay=$((GATEBOX_RETRY_S << (try > 4 ? 3 : try - 1))) ;; esac
+    sleep "$delay"
+    host=$(gatebox_pick) || host=${host}
+  done
+  last=$(grep -E '^gates rc=' "$att" | tail -1)
+  # gauss-gate-run prints "gates rc=N in S s on <sha>" after the gates ran; without that line (ssh 255, busy 75,
+  # sha not on GitHub 65, fetch 69, a lost job) the gatebox said nothing about the commit.
   if [ "$rc" = 0 ] && [[ "$last" == "gates rc=0 "* ]]; then
     # A pass counts for merging only when the line names this commit (gauss-gate-run prints "... on <sha>").
     if [[ "$last" == *" on $sha" ]]; then
       echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last)"
       if [ "$ops" = ops ]; then
-        if n=$(gatebox_ops_ok "$sha" "$log"); then GATEBOX_OPS_PASSED=$sha; echo "$(date '+%F %T') gatebox ops tests passed ${sha:0:7} ($n)"
-        else n=$(grep -E '^ops (rc=|skipped)' "$log" | tail -1); echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"; fi
+        if n=$(gatebox_ops_ok "$sha" "$att"); then GATEBOX_OPS_PASSED=$sha; echo "$(date '+%F %T') gatebox ops tests passed ${sha:0:7} ($n)"
+        else n=$(grep -E '^ops (rc=|skipped)' "$att" | tail -1); echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"; fi
       fi
       return 2
     fi
     echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last), without naming the commit; full gates here next"; return 1
   fi
-  if [ "$rc" -ge 1 ] && [ "$rc" -le 63 ] && [[ "$last" == "gates rc=$rc "* ]]; then
-    event gates-gatebox gates "failed on the gatebox" sha="$sha" rc:="$rc" host="$host"
-    local what; what=$(gates_log_findings brief "$log") # by name, so the result line says which test (see gates why)
-    gates_result "$sha" "$tree" FAILED "on gatebox $host (npm ci, test, quality:full, build): $last${what:+; $what}; log $log"
-    return 0
+  if { [ "$rc" -ge 1 ] && [ "$rc" -le 63 ]; } || [ "$rc" = 124 ]; then
+    if [[ "$last" == "gates rc=$rc "* ]]; then
+      event gates-gatebox gates "failed on the gatebox" sha="$sha" rc:="$rc" host="$host"
+      local what; what=$(gates_log_findings brief "$att") # by name, so the result line says which test (see gates why)
+      [ "$rc" = 124 ] && what="time limit on the gatebox${what:+; $what}"
+      gates_result "$sha" "$tree" FAILED "on gatebox $host (npm ci, test, quality:full, build): $last${what:+; $what}; log $log"
+      return 0
+    fi
   fi
   if [ "$rc" = 142 ]; then
     event gates-gatebox gates "gatebox screen timed out" sha="$sha" host="$host" seconds:="$GATEBOX_TIMEOUT_S"
-    echo "$(date '+%F %T') gatebox could not screen ${sha:0:7} (exit 142: no answer in ${GATEBOX_TIMEOUT_S} s); gating here"
-    return 1
+    gatebox_fallback "$sha" "exit 142: no answer in ${GATEBOX_TIMEOUT_S} s"; return 1
   fi
-  echo "$(date '+%F %T') gatebox could not screen ${sha:0:7} (exit $rc: $(tail -1 "$log" 2>/dev/null)); gating here"
+  gatebox_fallback "$sha" "exit $rc: $(grep -v '^$' "$att" 2>/dev/null | tail -1)"
   return 1
+}
+
+# gates box (1 Dec 2026): the one status command for the remote gate path, in the order things depend on
+# each other. One line per stage; exit = the first stage that failed (0 = all fine). Plain checks only:
+# a TCP connect, `tailscale ping`, two requests to the gate user's forced command. No shell, no model.
+#   1 reach   ssh port of a configured address answers
+#   2 tunnel  tailscale ping: direct or relay (DERP) both pass; no reply fails; a LAN address is skipped
+#   3 ssh     the forced command answers "ping", and a shell request ("id") is refused (rc 64): urgent text if not
+#   4 runner  gauss-gate-run v3 says ready (Node, disk, lock, current job)
+gates_box() {
+  local host out rc ping
+  [ -n "$GATEBOX" ] || { echo "gatebox: off (no address in $WATCH_DIR/gatebox)"; return 1; }
+  out=$(gatebox_hosts_ok) || { echo "gatebox: $out"; return 1; }
+  echo "gatebox ${GATEBOX}${GATEBOX_TRUST:+ (trust: $GATEBOX_TRUST${GATEBOX_OPS:+, $GATEBOX_OPS})}"
+  if ! host=$(gatebox_pick); then printf '1 reach   FAIL  no address answers on port 22 (%s)\n' "$GATEBOX"; return 1; fi
+  printf '1 reach   ok    %s port 22\n' "$host"
+  if [[ "$host" =~ ^(10|172|192)\. ]] && [[ ! "$host" =~ ^100\. ]]; then printf '2 tunnel  skip  %s is a LAN address\n' "$host"
+  elif ! command -v "$TAILSCALE" >/dev/null 2>&1; then printf '2 tunnel  skip  no tailscale CLI\n'
+  else
+    rc=0; out=$("$TAILSCALE" ping -c 1 --timeout 5s "$host" 2>&1 | grep '^pong') || rc=$?; out=${out%%$'\n'*}
+    if [ "$rc" != 0 ]; then printf '2 tunnel  FAIL  tailscale ping: no reply\n'; return 2; fi
+    case "$out" in *"via DERP("*) printf '2 tunnel  ok    relay %s\n' "$(grep -o 'DERP([^)]*)' <<<"$out")" ;;
+      *) printf '2 tunnel  ok    direct (%s)\n' "$(sed -E 's/.* via ([^ ]+) .*/\1/' <<<"$out")" ;; esac
+  fi
+  ping=$(gatebox_ssh "$host" 30 ping 2>/dev/null) || true; ping=${ping%%$'\n'*}
+  rc=0; out=$(gatebox_ssh "$host" 30 id 2>&1) || rc=$?; out=${out%%$'\n'*}
+  if [ "$rc" != 64 ] || [[ "$out" != "repo not allowed: id"* ]]; then
+    printf '3 ssh     FAIL  a shell request was not refused (exit %s: %s)\n' "$rc" "${out:-no answer}"
+    if [ "$rc" != 255 ] && [ "$rc" != 142 ]; then
+      event gates-gatebox gates "gatebox forced command not enforced" host="$host" rc:="$rc"
+      [ -x "$ARGO" ] && "$ARGO" notify -level urgent -key gatebox-forced-command -every 6h "Talos gate login not restricted" \
+        "The gate login on Talos answered a command it should refuse. Gates stay on the Mac until it is checked." >/dev/null 2>&1
+    fi
+    return 3
+  fi
+  printf '3 ssh     ok    forced command only (shell request refused)\n'
+  case "$ping" in
+    "ready v3 "*) printf '4 runner  ok    %s\n' "$ping" ;;
+    "not-ready "*) printf '4 runner  FAIL  %s\n' "$ping"; return 4 ;;
+    "repo not allowed: ping"*) printf '4 runner  FAIL  old gauss-gate-run (v2): no durable jobs; install v3 (scripts/ops/gatebox/install-gate-run.sh)\n'; return 4 ;;
+    *) printf '4 runner  FAIL  no answer to ping (%s)\n' "${ping:-empty}"; return 4 ;;
+  esac
 }
 
 # Diagnosing a failed gate (`gates why <commit>`), 18 Nov: a gatebox failure said only "gates rc=1 ... log <path>",
@@ -1468,8 +1567,13 @@ import re, sys
 mode, causes, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 text = ""
 for f in files:
-    try: text += open(f, encoding="utf-8", errors="replace").read() + "\n"
-    except OSError: pass
+    try: t = open(f, encoding="utf-8", errors="replace").read()
+    except OSError: continue
+    # A gatebox log keeps every attempt (=== attempt N ...): only the last one says why this run failed.
+    i = t.rfind("\n=== attempt ")
+    if i >= 0: t = t[i + 1:]
+    elif t.startswith("=== attempt "): pass
+    text += t + "\n"
 def names(pat, t, n=3):
     seen = []
     for m in re.findall(pat, t, re.M):
@@ -1619,9 +1723,11 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
     fi
     # A deferred request keeps the gatebox's pass of this exact commit: no second screen when it comes back.
     # (Its ops pass is not remembered, so a deferred merge-only request runs the ops tests here: more, never less.)
+    # One run token per request: a reconnect attaches to the gatebox's job, a new request may rerun it.
+    tok=$(printf '%s|%s' "${req##*/}" "$queued" | shasum | cut -c1-16)
     if [ "$(req_get "$req" screened)" = "$sha" ]; then screened=2
     else
-      screened=0; gates_prescreen "$sha" "$tree" "$([ "$merge_only" = 1 ] && gatebox_ops && echo ops)" || screened=$?
+      screened=0; gates_prescreen "$sha" "$tree" "$([ "$merge_only" = 1 ] && gatebox_ops && echo ops)" "$tok" || screened=$?
       if [ "$screened" = 0 ]; then rm -f "$req"; tail -1 "$GATES_RESULTS"; continue; fi
       [ "$screened" = 2 ] && req_set "$req" screened "$sha"
     fi
@@ -2756,6 +2862,7 @@ case "${1:-}" in
       passed) gates_passed "${3:-}" ;;
       why) gates_why "${3:-}" ;;
       restart) gates_restart ;;
+      box) gates_box ;;
       queue) gates_queue ;;
       priority) gates_priority "${3:-}" "${4:-front}" ;;
       waiting) gates_waiting ;;
