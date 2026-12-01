@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { appendEvent, deploy, readHistory, redact, rollback, type DeployOptions } from "../../scripts/release/deploy.ts";
+import { appendEvent, deploy, preflight, readHistory, redact, rollback, type DeployOptions } from "../../scripts/release/deploy.ts";
 
 const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+
+function evidence(cwd: string) {
+  const sha = git(cwd, "rev-parse", "HEAD");
+  return { sha, tree: git(cwd, "rev-parse", "HEAD^{tree}"), passed: true, platform: "darwin", at: new Date().toISOString(),
+    test_ops: { exit: 0, pass: 99, fail: 0, go_ok: 1 }, test: { exit: 0, tests: 10, pass: 10, fail: 0 },
+    build: { exit: 0 }, quality: { exit: 0 }, ui: { exit: 0 },
+    verify: { exit: 0, passed_at: sha.slice(0, 7), vcrm: "84/84", fmea: "20/20" } };
+}
 
 /** origin (bare) + a dev clone that makes releases + a "live" clone that gets deployed. */
 function fixture() {
@@ -20,7 +28,7 @@ function fixture() {
     if (!onMain) git(dev, "checkout", "--quiet", "-B", "side");
     writeFileSync(path.join(dev, "f.txt"), tag);
     git(dev, "add", "."); git(dev, "commit", "--quiet", "-m", tag);
-    git(dev, "tag", "-a", tag, "-m", verified ? `Release ${tag}\n✅ VERIFY PASSED at abc` : `Release ${tag}`);
+    git(dev, "tag", "-a", tag, "-m", verified ? `Release ${tag}\nGauss-Gate-Record: ${JSON.stringify(evidence(dev))}` : `Release ${tag}`);
     git(dev, "push", "--quiet", "origin", "HEAD", "--tags");
     if (!onMain) git(dev, "checkout", "--quiet", "main");
   };
@@ -111,4 +119,62 @@ test("events: secrets redacted and the log rotates by size (GAU-164)", () => {
   assert.ok(statSync(`${file}.1`).size > 2048, "the full file moved aside");
   const e = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   assert.equal(e.reason, "see https://h/x?<redacted>");
+});
+
+
+test("deploy rejects unrelated verification text", () => {
+  const f = fixture();
+  git(f.dev, "tag", "-f", "-a", "v1.0.0", "-m", "VERIFY PASSED at unrelated-commit");
+  git(f.live, "tag", "-d", "v1.0.0");
+  git(f.live, "fetch", f.dev, "refs/tags/v1.0.0:refs/tags/v1.0.0");
+  assert.equal(preflight(f.o, "v1.0.0").length > 0, true);
+});
+
+test("deploy and rollback preserve runtime data and inode across tracking transitions", () => {
+  const f = fixture();
+  const relative = "data/bedrock/telemetry.jsonl";
+  mkdirSync(path.join(f.dev, "data/bedrock"), { recursive: true });
+  writeFileSync(path.join(f.dev, relative), "baseline\n");
+  f.release("v2.0.0", true);
+  assert.equal(deploy(f.o, "v2.0.0").ok, true);
+  const file = path.join(f.live, relative), inode = statSync(file).ino;
+  git(f.dev, "rm", "--cached", relative);
+  writeFileSync(path.join(f.dev, ".gitignore"), relative + "\n");
+  f.release("v2.1.0", true);
+  assert.equal(deploy(f.o, "v2.1.0").ok, true);
+  assert.equal(readFileSync(file, "utf8"), "baseline\n");
+  writeFileSync(file, "runtime accumulated\n");
+  assert.equal(rollback(f.o).ok, true);
+  assert.equal(readFileSync(file, "utf8"), "runtime accumulated\n");
+  assert.equal(statSync(file).ino, inode);
+});
+
+test("npm auto-rollback preserves newly accumulated ignored telemetry", () => {
+  const f = fixture(), rel = "data/bedrock/telemetry.jsonl";
+  mkdirSync(path.join(f.dev, "data/bedrock"), { recursive: true });
+  writeFileSync(path.join(f.dev, rel), "baseline\n");
+  f.release("v3.0.0", true);
+  assert.equal(deploy(f.o, "v3.0.0").ok, true);
+  git(f.dev, "rm", "--cached", rel);
+  writeFileSync(path.join(f.dev, ".gitignore"), rel + "\n");
+  f.release("v3.1.0", true);
+  assert.equal(deploy(f.o, "v3.1.0").ok, true);
+  const file = path.join(f.live, rel), inode = statSync(file).ino;
+  writeFileSync(file, "new live events\n");
+  git(f.dev, "add", "-f", rel);
+  f.release("v3.2.0", true);
+  f.setHealth(2);
+  assert.equal(deploy(f.o, "v3.2.0").ok, false);
+  assert.equal(git(f.live, "rev-parse", "HEAD"), git(f.live, "rev-parse", "v3.1.0^{commit}"));
+  assert.equal(readFileSync(file, "utf8"), "new live events\n");
+  assert.equal(statSync(file).ino, inode);
+});
+
+test("npm deploy refuses a failed fetch rather than using cached evidence", () => {
+  const f = fixture(), before = git(f.live, "rev-parse", "HEAD");
+  git(f.live, "remote", "set-url", "origin", path.join(f.live, "nonexistent-origin"));
+  const result = deploy(f.o, "v1.0.0");
+  assert.equal(result.ok, false);
+  assert.match(result.problems.join(), /fetch failed/);
+  assert.equal(git(f.live, "rev-parse", "HEAD"), before);
 });
