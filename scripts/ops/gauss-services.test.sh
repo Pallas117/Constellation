@@ -1093,7 +1093,7 @@ rm -f "$GQ"/*.req
 O1=$(tc "$M2" o1.txt o1); (cd "$LIVE" && run gates enqueue "$O1" >/dev/null 2>&1); O2=$(tc "$M2" o2.txt o2); mo "$O2" gb-overtake 29
 : >"$T/actions"; out=$(HEAVYGIVEUP=full GBRC=say0 gbt run gates run 2>&1)
 grep -q "^heavy --wait 5 --name gates --label gate queue ${O1:0:7}" "$T/actions" && train_held 29 "$O2" \
-  && [ "$(grep -n " $O2 [^ ]* HELD passed, not merged" "$GR" | head -1 | cut -d: -f1)" -lt "$(grep -n " $O1 [^ ]* HELD not admitted" "$GR" | cut -d: -f1)" ] \
+  && [ "$(grep -m1 -n " $O2 [^ ]* HELD passed, not merged" "$GR" | cut -d: -f1)" -lt "$(grep -n " $O1 [^ ]* HELD not admitted" "$GR" | cut -d: -f1)" ] \
   && grep -q "^[^ ]* $O1 [^ ]* DEFERRED not admitted: claude-heavy gave up after 5 min .*0 of 3" "$GR" && [ "$(grep -c " $O1 [^ ]* DEFERRED " "$GR")" = 3 ]
 expect "gates run: a merge-only request the gatebox passed overtakes a full gate the Mac cannot admit (short wait, not counted)" $?
 [ "$(grep -c "^ssh .* $O1\$" "$T/actions")" = 1 ] && [ -z "$(ls "$GQ")" ]
