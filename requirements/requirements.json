@@ -1637,6 +1637,24 @@
       ]
     },
     {
+      "id": "REQ-WEB-006",
+      "title": "Site feedback is validated, rate limited and admin-only",
+      "statement": "In RELEASE \"full\" the website Worker shall store site feedback only for a known answer (yes, partly or no) with a trial-needs text of at most 500 characters, refuse an email given without the consent line, allow at most 5 submissions an hour per hashed sender without storing the raw address, list feedback only to ADMIN_EMAILS, and in RELEASE \"public\" show no feedback card and answer 404 to POST /api/feedback.",
+      "rationale": "Feedback from site visitors replaces part of the customer interviews (GAU-64) without tracking, unconsented contact data or abuse of the store.",
+      "parent": "GAU-64",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "feedback: a valid answer is stored with an expiry, redirected (post/redirect/get) and thanked; no IP or cookie",
+        "feedback: oversized answers and bodies, unknown answers or pages, cross-site posts and bots are refused; nothing stored",
+        "feedback: an email without the consent line is refused, and the answer is kept on the page to retry",
+        "feedback: five an hour per hashed sender, counted apart from applications",
+        "feedback admin: only ADMIN_EMAILS see the list and the weekly summary; values escaped; summary has no emails",
+        "public release: no feedback card on the pages, and POST /api/feedback answers 404",
+        "feedback: list metadata fits KV's 1 KiB even for a 500-character multibyte answer, and says when it was cut"
+      ]
+    },
+    {
       "id": "REQ-ARG-004",
       "title": "Argo names the link problem",
       "statement": "Argo shall classify each network probe into one of eleven classes (OK, OFFLINE, CAPTIVE, DNS, DEAD_PROXY, STALE_DAEMON, TLS_INTERCEPT, PORT_BLOCK, REGION, WPAD_RISK, WIFI_RISK), choosing the most fundamental failure first.",
