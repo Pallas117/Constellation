@@ -36,26 +36,17 @@ jobs:
 
       - name: Run unit tests
         id: tests
-        run: npm test 2>&1 | tee test-output.txt
-        continue-on-error: true
-
-      - name: Parse test results
-        id: parse
         run: |
-          if grep -q "FAIL" test-output.txt; then
-            echo "status=failed" >> $GITHUB_OUTPUT
-          elif grep -q "PASS\|tests passed" test-output.txt; then
-            echo "status=passed" >> $GITHUB_OUTPUT
-          else
-            echo "status=unknown" >> $GITHUB_OUTPUT
-          fi
+          set -o pipefail
+          npm run test:tap 2>&1 | tee test-output.txt
+          node scripts/ci/check-test-results.ts test-output.txt
 
       - name: Comment PR with test results
-        if: github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           script: |
-            const status = `${{ steps.parse.outputs.status }}`;
+            const status = `${{ steps.tests.outcome }}` === 'success' ? 'passed' : 'failed';
             const icon = status === 'passed' ? '✅' : status === 'failed' ? '❌' : '⚠️';
             
             github.rest.issues.createComment({
@@ -72,10 +63,6 @@ jobs:
           name: test-results
           path: test-output.txt
           retention-days: 30
-
-      - name: Fail if tests failed
-        if: steps.parse.outputs.status == 'failed'
-        run: exit 1
 
   e2e-tests:
     name: E2E Tests
@@ -103,8 +90,9 @@ jobs:
 
       - name: Run E2E tests
         id: e2e
-        run: npm run test:ui 2>&1 | tee e2e-output.txt
-        continue-on-error: true
+        run: |
+          set -o pipefail
+          npm run test:ui 2>&1 | tee e2e-output.txt
         env:
           CI: true
 
@@ -117,7 +105,7 @@ jobs:
           retention-days: 30
 
       - name: Comment PR with E2E results
-        if: github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           script: |
@@ -130,10 +118,6 @@ jobs:
               repo: context.repo.repo,
               body: `${icon} **E2E Tests**: ${e2e_status === 'success' ? 'PASSED' : 'FAILED - See Playwright report'}`
             });
-
-      - name: Fail if E2E tests failed on main
-        if: steps.e2e.outcome == 'failure' && github.ref == 'refs/heads/main'
-        run: exit 1
 
   coverage-check:
     name: Test Coverage
@@ -158,23 +142,12 @@ jobs:
 
       - name: Run tests with coverage
         run: |
-          npm test -- --coverage 2>&1 | tee coverage-output.txt || true
-
-      - name: Check coverage thresholds
-        run: |
-          echo "📊 Coverage Report"
-          echo "=================="
-          
-          # Check if coverage files exist
-          if [ -f "coverage/coverage-summary.json" ]; then
-            # Extract coverage percentages (basic parsing)
-            echo "✅ Coverage report generated"
-          else
-            echo "⚠️  No coverage data found (not critical, ensure core logic is tested)"
-          fi
+          set -o pipefail
+          npm run test:coverage 2>&1 | tee coverage-output.txt
+          node scripts/ci/check-test-results.ts coverage-output.txt --coverage
 
       - name: Comment PR with coverage
-        if: github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           script: |
@@ -182,14 +155,14 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `📊 **Test Coverage**: Check artifact for details. Target: >80% for critical paths.`
+              body: `📊 **Test Coverage**: Check artifact for details. Required: at least 80% lines, branches and functions in application source.`
             });
 
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
-          path: coverage/
+          path: coverage-output.txt
           retention-days: 30
 
   status-check:
@@ -200,12 +173,8 @@ jobs:
     steps:
       - name: Check test results
         run: |
-          if [ "${{ needs.unit-tests.result }}" != "success" ]; then
-            echo "❌ Unit tests failed"
-            exit 1
-          fi
-          if [ "${{ needs.e2e-tests.result }}" == "failure" ] && [ "${{ github.ref }}" == "refs/heads/main" ]; then
-            echo "❌ E2E tests failed on main"
-            exit 1
-          fi
-          echo "✅ All tests passed"
+          # All three jobs apply to both PRs and main. No skipped/cancelled exceptions.
+          for result in "${{ needs.unit-tests.result }}" "${{ needs.e2e-tests.result }}" "${{ needs.coverage-check.result }}"; do
+            [ "$result" = success ] || { echo "Mandatory test prerequisite: $result"; exit 1; }
+          done
+          echo "All tests passed"
