@@ -30,6 +30,7 @@ if [ "$1" = test ]; then
   case "$mode" in
     fail) echo "✖ failing tests:"; rc=1 ;;
     hang) sleep 1000 ;;
+    stray) setsid sleep 3001 & ;;
     slow*) sleep "${mode#slow }" ;;
     big) awk 'BEGIN { for (i = 1; i <= 50000; i++) printf "line %d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i }' ;;
   esac
@@ -164,6 +165,14 @@ du=$(du -sk "$H/jobs" | cut -f1); [ "$du" -lt 2048 ]; expect "T14 disk use of al
 
 # T12: nothing here reboots, shuts down, or calls sudo/systemctl (code lines, not comments).
 ! grep -vE '^\s*#' "$RUN" | grep -Ec '\b(reboot|shutdown|poweroff|halt|sudo|systemctl)\b' >/dev/null; expect "T12 no reboot/shutdown/sudo/systemctl" $?
+
+# T15: a process the tests leave behind (setsid, holding the log pipe and the lock) does not keep the job
+# running or stall the next one: the job ends it and finishes (review of 017dcf8, 2 Dec 2026).
+(cd "$T/src" && echo c >f && git commit -qam c && git push -q "$T/origin.git" HEAD:refs/heads/main)
+C=$(git -C "$T/src" rev-parse HEAD); mode stray
+gr $R "$C" >/dev/null 2>&1 & c=$!
+wait_state done "$C" && ! pgrep -u "$(id -u)" -f "sleep 3001" >/dev/null; expect "T15 a leftover test process is ended and the job finishes" $?
+drop "$c"; pkill -9 -f "sleep 3001" 2>/dev/null; mode pass
 
 echo "gauss-gate-run: $pass passed, $fail failed"
 [ "$fail" = 0 ]

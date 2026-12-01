@@ -91,7 +91,9 @@ gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the re
   echo "gates on $REPO@$sha ($(nproc) cpu, $(free -g | awk '/Mem/{print $2}') GB, node $(node -v 2>/dev/null)) [$VERSION job $id]"
   RAN=1; start=$SECONDS; rc=0
   # timeout signals its whole process group, so test runners started by npm stop too.
-  timeout -k 30 "$JOB_S" bash -c 'npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build' || rc=$?
+  # GAUSS_GATE_JOB tags every process the gate commands start, so reap_strays can find ones that escaped the
+  # process group (setsid/daemonised); 9>&- keeps the heavy lock out of them (review of 017dcf8, 2 Dec 2026).
+  GAUSS_GATE_JOB=$id timeout -k 30 "$JOB_S" bash -c 'npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build' 9>&- || rc=$?
   if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then rc=124; echo "gates rc=124 in $((SECONDS - start)) s on $sha (time limit ${JOB_S} s)"
   else echo "gates rc=$rc in $((SECONDS - start)) s on $sha"; fi
   if [ "$rc" = 0 ] && [ "$opt" = ops ]; then
@@ -100,12 +102,27 @@ gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the re
     if [ -n "$miss" ]; then echo "ops skipped: no$miss"; else
       start=$SECONDS; orc=0
       if git clone -q --shared --no-checkout "$mirror" "$d/work/.ops" && git -C "$d/work/.ops" checkout -q --detach "$sha"; then
-        (cd "$d/work/.ops" && timeout -k 30 900 npm run test:ops) || orc=$?
+        (cd "$d/work/.ops" && GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ops 9>&-) || orc=$?
       else orc=70; fi
       echo "ops rc=$orc in $((SECONDS - start)) s on $sha"
     fi
   fi
   return "$rc"
+}
+
+reap_strays() { # reap_strays <id>: end processes the job's gate commands left behind (they carry GAUSS_GATE_JOB=<id>).
+  # A leftover holding the log pipe or the heavy lock would keep the job "running" and stall every later job.
+  # Linux /proc only; only this user's processes; the job's own shells never carry the tag.
+  [ -d /proc ] || return 0
+  local p e left=()
+  for p in /proc/[0-9]*; do
+    [ -O "$p" ] && [ -r "$p/environ" ] || continue
+    e=$(tr '\0' '\n' <"$p/environ" 2>/dev/null) || continue
+    grep -qx "GAUSS_GATE_JOB=$1" <<<"$e" && left+=("${p#/proc/}")
+  done
+  [ ${#left[@]} = 0 ] && return 0
+  kill -TERM "${left[@]}" 2>/dev/null; sleep 2; kill -KILL "${left[@]}" 2>/dev/null
+  echo "[gauss-gate-run $VERSION] job $1 ended ${#left[@]} leftover process(es)"
 }
 
 job_main() { # job_main <id> <sha> <opt>: the detached job (setsid, no terminal, no SSH channel)
@@ -122,6 +139,7 @@ job_main() { # job_main <id> <sha> <opt>: the detached job (setsid, no terminal,
       echo "[gauss-gate-run $VERSION] job $id running $(date -u +%FT%TZ)"
       prune
       RAN=0; rc=0; gates "$id" "$sha" "$opt" || rc=$?
+      reap_strays "$id"
     else
       echo "busy: another gate job held the lock for $LOCK_WAIT_S s"; RAN=0; rc=75
     fi
