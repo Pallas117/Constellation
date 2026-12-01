@@ -509,14 +509,15 @@
     {
       "id": "REQ-SEC-024",
       "title": "Idle operator sessions end on the server",
-      "statement": "The API shall end an operator or admin session that has made no request for 30 minutes, answer its later requests with HTTP 401 and the header x-gauss-session: ended, and not count those answers toward the intrusion daemon's auto-block.",
+      "statement": "The API shall end an operator or admin session that has made no request for 30 minutes, answer its later requests (backend routes and the auth library's own routes, except sign-in, sign-up and sign-out) with HTTP 401 and the header x-gauss-session: ended, and not count those answers toward the intrusion daemon's auto-block.",
       "rationale": "Threat model TM-04/TM-12 (2026-11-24): idle sign-out existed only in the browser. Not counting the 401s keeps an operator's open dashboard from blocking their own address.",
       "parent": "GAU-25",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
         "idle: a session quiet for more than 30 min is idle; activity keeps it alive",
-        "an operator session idle for 30 min is ended on the server; the 401s that follow don't trip CyberTiger"
+        "an operator session idle for 30 min is ended on the server; the 401s that follow don't trip CyberTiger",
+        "an idle operator session is refused on /api/auth routes too; sign-in stays open"
       ]
     },
     {

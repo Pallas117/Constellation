@@ -52,3 +52,52 @@ test("an operator session idle for 30 min is ended on the server; the 401s that 
   assert.deepEqual(after, Array(12).fill(401), "still ended (not 429): CyberTiger didn't block the operator");
   assert.equal((await fetch(`${base}/api/sso-options`, { headers })).status, 200, "the address is not blocked");
 });
+
+// Review of #354 (BLOCKING 1): better-auth's own routes under /api/auth must refuse an idle-ended session too, or a
+// copied cookie could renew it (get-session) or change the account. Signing in again must still work.
+test("an idle operator session is refused on /api/auth routes too; sign-in stays open", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { server, host } = await startBackend({ port: 0 });
+  const { port } = server.address() as { port: number };
+  const base = `http://${host}:${port}`;
+
+  const api = auth.api as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const real = { getSession: api.getSession, revokeSession: api.revokeSession };
+  const revoked: unknown[] = [];
+  api.getSession = async () => ({
+    session: { token: "idle-auth-route-token" },
+    user: { id: "op-2", email: "op2@example.com", role: "operator" },
+  });
+  api.revokeSession = async (input: unknown) => {
+    revoked.push((input as { body?: { token?: string } }).body?.token);
+    return { status: true };
+  };
+  t.after(async () => {
+    Object.assign(api, real);
+    t.mock.timers.reset();
+    await stopBackend();
+  });
+
+  const headers = { cookie: "better-auth.session_token=idle-auth-route-token.signature" };
+  const getSession = () => fetch(`${base}/api/auth/get-session`, { headers });
+
+  const fresh = await getSession();
+  assert.notEqual(fresh.status, 401, "fresh session: /api/auth/get-session is not refused");
+  assert.equal(fresh.headers.get("x-gauss-session"), null);
+
+  t.mock.timers.tick(31 * 60_000);
+  const ended = await getSession();
+  assert.equal(ended.status, 401, "31 min idle: refused on the better-auth route as well");
+  assert.equal(ended.headers.get("x-gauss-session"), "ended");
+  assert.deepEqual(revoked, ["idle-auth-route-token"], "the session row is revoked");
+  const listed = await fetch(`${base}/api/auth/list-sessions`, { headers });
+  assert.equal(listed.status, 401, "other better-auth endpoints refuse the ended cookie too");
+
+  // The browser still holds the dead cookie when its owner signs in again: that must reach better-auth.
+  const signIn = await fetch(`${base}/api/auth/sign-in/email`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json", origin: base },
+    body: JSON.stringify({ email: "op2@example.com", password: "not-the-password" }),
+  });
+  assert.equal(signIn.headers.get("x-gauss-session"), null, "sign-in is not blocked by the idle check");
+});

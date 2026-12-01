@@ -8,6 +8,7 @@ import {
   authenticateOptional,
   authenticateRequest,
   authenticateSocket,
+  refuseIdleSessionOnAuthRoutes,
   roleSatisfies,
   type AuthContext,
   type AuthenticatedRequest,
@@ -140,6 +141,8 @@ app.use("/api/auth", (req, _res, next) => {
   req.headers[CLIENT_IP_HEADER] = cyberTiger.extractClientIp(req);
   next();
 });
+// Idle operator sessions are refused here too, not only on backend routes (TM-04; sign-in stays open).
+app.use("/api/auth", withAsyncMiddleware(refuseIdleSessionOnAuthRoutes));
 app.all("/api/auth/*", toNodeHandler(auth));
 
 function withAsyncMiddleware(
