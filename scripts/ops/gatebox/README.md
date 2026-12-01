@@ -6,6 +6,45 @@ This is the outside compute that the GAU-207 sizing recommends: an Oracle Always
 - **DigitalOcean instead:** the same cloud-init works as a droplet's user data (Ubuntu 24.04 x64; it picks the x64 Node build). Size it at least 4 GiB / 2 vCPU. Use a DigitalOcean Cloud Firewall in place of Oracle's security list to close port 22 once the droplet is on the tailnet. Unlike Oracle Always Free it costs money, and a powered-off droplet still bills, unless startup credits cover it.
 - **Join with `sudo tailscale up`, not `--ssh`.** Tailscale SSH ignores `authorized_keys`, which drops the forced command and lets the `gate` user run anything the ACL allows. The step-by-step guide in GAU-223 still says `--ssh`; correct it there before anyone follows it.
 
+## Durable jobs (gauss-gate-run v3, 1 Dec 2026)
+
+On 25 Nov a cut SSH session ended the run on Talos (the job was the session's own process tree), Talos kept no log or exit status, and the Mac then ran the same gates again. v3 keeps the forced command and its allowlist, and makes each run a job that outlives the session:
+
+| Request (the whole SSH command) | What it does |
+|---|---|
+| `Pallas117/Constellation <sha40> [ops] [run=<hex>]` | Submit or attach. A queued or running job is attached, never started twice. A finished job with the same run token (or none) prints its log and exits with its stored status; a new token reruns it and keeps the old run beside it. Same output lines as before. |
+| `status <sha40> [ops]` | `job <id> none\|queued\|running\|done\|error\|lost\|gaveup [rc=N] secs=S log=B` |
+| `log <sha40> [ops] [n]` | the last n lines (at most 2000) |
+| `ping` | `ready v3 node=… disk_free=…G mem_avail=…G lock=free\|held job=<id>\|-`, or `not-ready v3 <why> …` (exit 75) |
+
+- Record per job: `/home/gate/jobs/<sha>[-ops]/` (`state`, `pid`, `rc`, `run`, `result`, `log`). The work tree is removed when the job ends; the log and status stay. Logs are capped (first 6 MB, then the last 2000 lines). Finished jobs stay 14 days and at least the newest 100; queued, running and lost jobs are never removed.
+- One heavy job at a time (the detached job takes `/home/gate/.lock`). A time limit of 30 min on the box itself: `gates rc=124 … (time limit 1800 s)` is a recorded failure.
+- A job whose runner died (power, lid, OOM) shows as `lost`; the next request restarts it, at most twice, then `gaveup` (exit 75: the Mac gates it).
+- It never reboots, shuts down, or uses sudo or systemctl. `cloud-init.yaml` now sets `Automatic-Reboot "false"`.
+
+On the Mac, a screen whose connection drops (255) or goes quiet (142) asks `status` and reattaches with the same request (backoff 30, 60, 120, 240 s within `GAUSS_GATEBOX_WAIT_S`; while the job is queued or running, up to `GAUSS_GATEBOX_JOB_S`, 2400 s). Only then does the commit run here, with one text per 6 h (`gatebox-fallback`). Every attempt is appended to `gates/logs/gatebox-<sha12>.log`. A v2 runner (it answers `repo not allowed: status`) keeps the old behaviour.
+
+### One status command
+
+```bash
+scripts/ops/gauss-services.sh gates box
+#   1 reach   ok    talos.tail4f9ebe.ts.net port 22
+#   2 tunnel  ok    direct (192.168.88.59:41641)        (or: relay DERP(sin); both pass)
+#   3 ssh     ok    forced command only (shell request refused)
+#   4 runner  ok    ready v3 node=v26.13.1 disk_free=65G mem_avail=5G lock=free job=-
+```
+
+Exit = the first stage that failed (0 = all fine). Stage 3 sends `id` and needs `repo not allowed: id` (exit 64); anything else is an urgent text (`gatebox-forced-command`). Plain checks only: no shell, no model.
+
+### Install and rollback (Josh, at the box)
+
+```bash
+bash scripts/ops/gatebox/install-gate-run.sh --dry-run   # what it would do
+bash scripts/ops/gatebox/install-gate-run.sh             # runs gauss-gate-run.test.sh first, then the sudo install
+```
+
+It keeps the old copy as `/usr/local/bin/gauss-gate-run.bak-<date>` and prints the undo line (`sudo cp -p <bak> /usr/local/bin/gauss-gate-run`). `/home/gate/jobs` is inert after a rollback. Either side may be updated first: v3 answers the old request with the old lines, and the Mac detects a v2 runner.
+
 ## Wiring on the Mac
 
 ```bash
@@ -19,7 +58,9 @@ The gate runner (`gates run`) then sends each queued commit to the gatebox befor
 |---|---|
 | `gates rc=0` | runs the full gates here, as before. The ops tests and the VCRM need macOS (`npm run verify` runs the bash ops tests, which use `plutil` and macOS `date`/`stat`, and needs Go, Chromium and a git checkout; the gatebox works from an archive with none of these), so the deploy record still comes from this Mac. |
 | `gates rc=N` (1–63) | records the request as `FAILED on gatebox …` with the log under `gates/logs/`. Nothing runs here and no deploy record is written. |
-| anything else: unreachable (255), busy (75), commit not on GitHub (65), fetch failed (69), killed | runs the gates here, as before |
+| `gates rc=124` (v3: the box's own time limit) | records FAILED (time limit on the gatebox); nothing runs here |
+| connection lost (255) or quiet (142) | v3: asks `status` and reattaches (see Durable jobs); v2: runs the gates here |
+| anything else: busy (75), commit not on GitHub (65), fetch failed (69), not ready, lost three times | runs the gates here, as before |
 
 ## Merge-only trust (GAU-239, off by default)
 
