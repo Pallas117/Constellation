@@ -53,7 +53,7 @@ scripts/ops/gauss-services.sh install              # start again
 - `restore` refuses a copy that fails the checks.
 - It never deletes the current file: that file moves aside as `.auth.db.before-restore-<time>`.
 - Afterwards, check `/health`, sign in, and expect anyone who signed up after that copy to need their account again.
-- Sessions in the copy are as old as the copy, and they expire on their own (12 h unused).
+- Copies hold no sessions or one-time tokens (they are deleted and the file vacuumed), and a restore ends every session, including ones from older copies: everyone signs in again, and nothing signed out, idle-ended or revoked comes back. Accounts, password hashes, passkeys and roles are kept.
 
 ## After any recovery
 
