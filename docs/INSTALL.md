@@ -62,7 +62,7 @@ between the two with a backend writing to it makes `git checkout` refuse or over
 | `ALLOWED_ORIGINS` | `http://localhost:8080,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8080` | no | Comma-separated origins allowed by CORS and sign-in. Include the exact URL people open. |
 | `BETTER_AUTH_URL` | unset | no | The URL people open. Read by the better-auth library, which warns when it is unset. |
 | `BETTER_AUTH_SECRET` | unset | **yes** | Long random value that signs sessions. Read by better-auth itself, not by Gauss code; required in production per better-auth's documentation (**UNVERIFIED** here). |
-| `AUTH_REQUIRED` | `true` | no | Never set `false`: that bypass makes every visitor an admin. Ignored when `NODE_ENV=production`. |
+| `AUTH_REQUIRED` | `true` | no | Never set `false` outside your own machine: that bypass makes every visitor an admin. It is honoured only when `NODE_ENV` is `development` or `test`; unset, `production` or anything else keeps sign-in required. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | **secret: the `_SECRET`** | Google sign-in, on only when both are set. Callback: `<BETTER_AUTH_URL>/api/auth/callback/google`. |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | unset | **secret: the `_SECRET`** | GitHub sign-in, as above, callback `.../github`. |
 | `SSO_ALLOWED_DOMAIN` | Lightbound's own domain | no | Single sign-on may create accounts only for this email domain: set yours if SSO is on (`backend/sso-policy.ts`). |
@@ -222,7 +222,7 @@ since is lost).
 - **TPM amber or red:** `data_age` or `official_sources_down` = upstream unreachable (firewall,
   provider outage); `disk_free` = free space or move old archives elsewhere; `persist_failures` =
   disk or permissions on `GAUSS_BEDROCK_DIR`; `rejected_points` = a feed delivered impossible values,
-  fills or points with no measurement time (each is kept as `canonical-rejected` with its reasons); `loop_liveness` or `tick_p95` = CPU starved;
+  fills or points with no measurement time (each is kept as `canonical-rejected` with its reasons); `dead_letter_lines` = telemetry lines failed their checksum or did not parse (each is kept with its reason in `telemetry.deadletter.jsonl`; look for disk faults); `loop_liveness` or `tick_p95` = CPU starved;
   `memory_rss` = restart and report it.
 - **400 "invalid JSON" or 413 on a POST:** the body was not valid JSON, or was over 2 MB (send
   fewer items per request). These are answered before the key is checked.
