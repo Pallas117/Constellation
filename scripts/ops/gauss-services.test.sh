@@ -66,7 +66,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -515,7 +515,7 @@ expect "GAU-211: an interrupted restore is finished by the next checkout before 
 rm "$T/bin/git" "$T/mark"
 # A checkout git refuses for another reason (here a local change to a file the target also changes) leaves
 # the data file, and what the index says about it, exactly as they were.
-eval "$(sed -n '/^carry_checkout()/,/^}/p' "$SCRIPT")"
+eval "$(sed -n '/^carry_checkout()/,/^}/p' "$(dirname "$SCRIPT")/../release/protected-checkout.sh")"
 CR="$T/carry-repo"; c() { git -C "$CR" -c user.email=t@t -c user.name=t "$@"; }
 git init -q "$CR"; mkdir -p "$CR/data/bedrock"; echo r0 >"$CR/data/bedrock/telemetry.jsonl"; echo v1 >"$CR/code"
 c add -A; c commit -qm tracked; c rm -q --cached data/bedrock/telemetry.jsonl; echo data/bedrock/telemetry.jsonl >"$CR/.gitignore"; echo v2 >"$CR/code"
@@ -642,7 +642,7 @@ expect "gates record: gates run without the services' env (live data paths, orig
 # gates enqueue/run: a session hands its gate run to the queue and can be archived; one runner
 # works through it oldest first under claude-heavy, skipping trees that already passed.
 # claude-heavy stub: takes the shared gate lock like the real one (owner = its pid), then runs the command.
-printf '%s\n' '#!/bin/bash' 'echo "heavy $*" >>"$ACTIONS"; { pwd -P 2>/dev/null || echo GONE; } >>"$ACTIONS.cwd"; [ -n "${HEAVYGIVEUP:-}" ] && exit 75' \
+printf '%s\n' '#!/bin/bash' 'echo "heavy $*" >>"$ACTIONS"; { pwd -P 2>/dev/null || echo GONE; } >>"$ACTIONS.cwd"; [ -n "${HEAVYGIVEUP:-}" ] && { [ "$HEAVYGIVEUP" != full ] || [[ "$*" == *"--name gates "* ]]; } && exit 75' \
   'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; [ $# -gt 0 ] && shift' \
   'L="$HOME/.local/state/gauss-gate.lock"; mkdir -p "${L%/*}"; mkdir "$L" || exit 9; echo "$$ now test" >"$L/owner"' \
   '"$@"; rc=$?; rm -rf "$L"; exit $rc' >"$T/home/.local/bin/claude-heavy"
@@ -682,9 +682,37 @@ out=$(run gates result "${E:0:9}"); [ $? = 0 ]; expect "gates result: a SHA pref
 g checkout -q --detach "$E"; echo f >"$LIVE/backend/server.ts"; g commit -qam queued-f; F=$(g rev-parse HEAD); g checkout -q --detach "$E"
 (cd "$LIVE" && run gates enqueue "$F" >/dev/null 2>&1)
 out=$(HEAVYGIVEUP=1 run gates run --once 2>&1); [[ "$out" == *"still waiting"* ]] && [ "$(ls "$GQ" | grep -c '\.req$')" = 1 ] \
-  && [ "$(tail -1 "$GR" | cut -d' ' -f2)" != "$F" ]; expect "gates run: when claude-heavy gives up, the request stays queued" $?
+  && [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$F DEFERRED" ] && grep -qx "deferred=1" "$GQ"/*.req
+expect "gates run: when claude-heavy gives up, the request stays queued (DEFERRED, counted once)" $?
+grep -q "^heavy --wait 30 --name gates " "$T/actions"; expect "gates run: one wait for admission is 30 min by default (GAUSS_GATES_WAIT_MIN), not 120" $?
 GAUSS_GATES_EXPIRE_H=0 run gates run >/dev/null 2>&1
 [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$F EXPIRED" ] && [ -z "$(ls "$GQ")" ]; expect "gates run: a request waiting past GAUSS_GATES_EXPIRE_H expires" $?
+# 26 Nov 02:03-08:15: a plain request for an old main commit could not be admitted (disk, then memory),
+# was retried first in line four times and held every PR behind it for six hours.
+sc() { g checkout -q --detach "$1"; echo "$2" >"$LIVE/backend/server.ts"; g commit -qam "$2"; g rev-parse HEAD; g checkout -q --detach "$E"; }
+S1=$(sc "$D" stale1); S2=$(sc "$S1" stale2); main_at "$S2"
+(cd "$LIVE" && run gates enqueue "$S1" >/dev/null 2>&1 && run gates enqueue "$S2" >/dev/null 2>&1); : >"$T/actions"
+run gates run >/dev/null 2>&1
+grep -q "^[^ ]* $S1 [^ ]* SKIPPED stale: main has moved past ${S1:0:7}\$" "$GR" && ! grep -q " gate queue ${S1:0:7}" "$T/actions" \
+  && grep -q "^[^ ]* $S2 [^ ]* PASSED" "$GR" && [ -z "$(ls "$GQ")" ]
+expect "gates run: a request with no PR for a commit main has moved past is skipped as stale; main's tip is gated" $?
+main_at "$D"; X1=$(sc "$E" defer1); X2=$(sc "$E" defer2)
+(cd "$LIVE" && run gates enqueue "$X1" >/dev/null 2>&1 && run gates enqueue "$X2" >/dev/null 2>&1)
+HEAVYGIVEUP=1 run gates run --once >/dev/null 2>&1
+first=$(ls "$GQ" | grep '\.req$' | sort | awk 'NR==1'); last=$(ls "$GQ" | grep '\.req$' | sort | tail -1)
+grep -q "^[^ ]* $X1 [^ ]* DEFERRED not admitted: claude-heavy gave up after 30 min" "$GR" && grep -qx "sha=$X2" "$GQ/$first" && grep -qx "sha=$X1" "$GQ/$last"
+expect "gates run: a request that is not admitted moves behind the others (DEFERRED), the next one runs" $?
+HEAVYGIVEUP=1 run gates run >/dev/null 2>&1
+[ "$(grep -c "^[^ ]* $X1 [^ ]* DEFERRED " "$GR")" = 2 ] && grep -q "^[^ ]* $X1 [^ ]* HELD not admitted 3 times" "$GR" && grep -q "^[^ ]* $X2 [^ ]* HELD not admitted 3 times" "$GR" \
+  && [ -z "$(ls "$GQ")" ] && [ "$(grep -c -- "-key train-stalled-${X1:0:7} -every 6h" "$T/log")" = 1 ] && [ "$(grep -c -- "-key train-stalled-${X2:0:7} -every 6h" "$T/log")" = 1 ]
+expect "gates run: the third deferral holds the request (HELD, out of the queue) with one text to Josh" $?
+out=$(run gates result "${X1:0:9}"); [ $? = 1 ] && [[ "$out" == *" HELD not admitted"* ]]
+expect "gates result: a request held for admission is not a pass (exit 1)" $?
+# GAU-256: a pass held because its tree evidence was stale or mismatched is not a pass either.
+g checkout -q --detach "$E"; echo st >"$LIVE/stale-evidence.txt"; g add stale-evidence.txt; g commit -qm stale-evidence; S=$(g rev-parse HEAD); g checkout -q --detach "$E"
+printf '%s %s %s HELD passed, not merged: stale or mismatched tree evidence\n' "$(date -u +%FT%TZ)" "$S" "$(tree_of "$S")" >>"$GR"
+out=$(run gates result "${S:0:9}"); [ $? = 1 ] && [[ "$out" == *"stale or mismatched tree evidence"* ]]
+expect "gates result: a pass held for stale or mismatched tree evidence is not a pass (exit 1)" $?
 # 5 Nov 2026: an install timed out on the phone hotspot and the request was dropped as ERROR.
 g checkout -q --detach "$E"; echo net >>"$LIVE/package-lock.json"; g commit -qam lock-net; N=$(g rev-parse HEAD); g checkout -q --detach "$E"
 (cd "$LIVE" && run gates enqueue "$N" >/dev/null 2>&1)
@@ -694,7 +722,10 @@ rm -f "$(grep -l "sha=$N" "$GQ"/*.req)"
 # Gatebox (GAU-223): the Oracle VM screens each request first over the tailnet. GBRC is the stub's
 # exit code; "say" adds the "gates rc=N in S s on <sha>" line gauss-gate-run prints after the gates ran
 # ("anon" leaves the commit out of it, as an older gauss-gate-run would).
-stub ssh 'echo "ssh $*" >>"$ACTIONS"; a=${@: -1}; case "$GBRC" in hang) sleep 5; exit 0 ;; say*) r=${GBRC#say}; [ -f "$HOME/gatebox-out" ] && cat "$HOME/gatebox-out"; echo "gates rc=$r in 90 s on ${a##* }"; exit "$r" ;; anon*) r=${GBRC#anon}; echo "gates rc=$r in 90 s"; exit "$r" ;; *) echo "ssh: connect to host gatebox port 22: Operation timed out" >&2; exit "${GBRC:-255}" ;; esac'
+# With "ops" asked (GBOPS): pass, fail, skip (a tool missing), anon (no commit named), other (another commit); unset = an older gauss-gate-run.
+stub ssh 'echo "ssh $*" >>"$ACTIONS"; a=${@: -1}; read -r _ s o _ <<<"$a"; case "$GBRC" in hang) sleep 5; exit 0 ;; say*) r=${GBRC#say}; [ -f "$HOME/gatebox-out" ] && cat "$HOME/gatebox-out"; echo "gates rc=$r in 90 s on $s"
+  if [ "$r" = 0 ] && [ "$o" = ops ]; then case "$GBOPS" in pass) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on $s" ;; fail) echo "gauss-services: 6 passed, 1 failed"; echo "ops rc=1 in 60 s on $s" ;;
+    skip) echo "ops skipped: no plutil" ;; anon) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s" ;; other) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on 0000000000000000000000000000000000000000" ;; esac; fi; exit "$r" ;; anon*) r=${GBRC#anon}; echo "gates rc=$r in 90 s"; exit "$r" ;; *) echo "ssh: connect to host gatebox port 22: Operation timed out" >&2; exit "${GBRC:-255}" ;; esac'
 : >"$T/gatebox-key"
 g checkout -q --detach "$E"; echo gb1 >"$LIVE/backend/server.ts"; g commit -qam gb1; GB1=$(g rev-parse HEAD); g checkout -q --detach "$E"
 (cd "$LIVE" && run gates enqueue "$GB1" >/dev/null 2>&1)
@@ -868,9 +899,12 @@ early=$(cd "$(dirname "$SCRIPT")/../.." && for f in $(grep -rl 'pipefail' script
   grep -nE '\|[[:space:]]*grep -q|\|[[:space:]]*head -(n[[:space:]]*)?1([^0-9]|$)|\|[[:space:]]*awk [^|]*[{;][[:space:]]*exit[[:space:]]*[;}]' "$f" | sed "s|^|$f:|"
 done)
 [ -z "$early" ]; expect "pipefail scripts have no early-quitting pipe readers${early:+: $early}" $?
-# Merge train (2026-11-03): a request queued with --pr merges main in before its run and merges the
-# PR after a pass, under the standing approval's rules. GitHub is a stub that reads PR heads from a
-# real bare origin; the runner's merges and pushes are real git.
+# Merge train: sync/gate behavior remains; automatic merges are held until server-side
+# current-base and tested-tree enforcement is available. GitHub is always a local stub.
+train_held() { # train_held <pr> <sha>: preserve the pass, never call the unsafe merge API
+  grep -q "^[^ ]* $2 [^ ]* HELD passed, not merged: server-side current-base and tested-tree enforcement required" "$GR" \
+    && ! grep -q "gh merge $1 " "$T/actions"
+}
 ORIGIN="$T/origin.git"; git init -q --bare "$ORIGIN"; g remote add origin "$ORIGIN"
 git config --file "$T/home/.gitconfig" user.name train-test; git config --file "$T/home/.gitconfig" user.email t@t
 GHD="$T/gh"; mkdir -p "$GHD"
@@ -910,8 +944,8 @@ N1=$(git --git-dir="$ORIGIN" rev-parse refs/heads/train)
 [ "$N1" != "$P1" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M1" "$N1" && [ "$(git --git-dir="$ORIGIN" rev-parse "$N1^1")" = "$P1" ] \
   && grep -q "^[^ ]* $P1 [^ ]* MOVED merged main into PR #7" "$GR" && grep -q "^[^ ]* $N1 [^ ]* PASSED" "$GR"
 expect "train: a head behind main gets main merged in (pushed, no force) and the merge is what gets gated" $?
-grep -qx "gh merge 7 $N1" "$T/actions" && grep -q "^[^ ]* $N1 [^ ]* MERGED PR #7" "$GR" && grep -qx "gh retarget 8" "$T/actions"
-expect "train: after a pass the PR is merged on that exact head, and PRs stacked on it move to main" $?
+train_held 7 "$N1" && ! grep -q "gh retarget" "$T/actions"
+expect "train: after a pass the exact head is held for server enforcement; children stay put" $?
 grep -q "^[^ ]* $P2 [^ ]* PASSED" "$GR" && grep -q "^[^ ]* $P2 [^ ]* HELD passed, not merged: touches backend/auth-extra.ts" "$GR" && ! grep -q "gh merge 9" "$T/actions"
 expect "train: a PR touching auth passes but waits for Josh" $?
 grep -q "^[^ ]* $P3 [^ ]* CONFLICT PR #11" "$GR" && ! grep -q " $P3 [^ ]* PASSED" "$GR" && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/clash)" = "$P3" ] \
@@ -919,12 +953,20 @@ grep -q "^[^ ]* $P3 [^ ]* CONFLICT PR #11" "$GR" && ! grep -q " $P3 [^ ]* PASSED
 expect "train: a conflict with main is left alone, not gated, and texted" $?
 grep -q "^[^ ]* $P4 [^ ]* SKIPPED PR #12 moved on to ${P4b:0:7}" "$GR" && ! grep -q " $P4 [^ ]* PASSED" "$GR"
 expect "train: a request whose PR moved on is dropped without a run" $?
-out=$(cd "$LIVE" && run gates result "$N1"); [ $? = 0 ] && [[ "$out" == *MERGED* ]]; expect "train: gates result counts a merged run as passed" $?
+out=$(cd "$LIVE" && run gates result "$N1"); [ $? = 0 ] && [[ "$out" == *HELD* ]]; expect "train: gates result keeps a held run as a gate pass" $?
 [ -z "$(ls "$GQ")" ] && [ -z "$(g worktree list | grep gauss-train)" ]; expect "train: queue drained, scratch worktrees removed" $?
 echo "OPEN train main true CLEAN" >"$GHD/pr13"; git --git-dir="$ORIGIN" update-ref refs/heads/train "$N1"
+# 25 Nov: a draft can't merge, so it is not gated: one SKIPPED line, no run, no note, no push; a plain sha enqueue still gates.
 P5=$(tc "$N1" f5.txt x); g push -q origin "$P5:refs/heads/train"; echo "OPEN train main true CLEAN" >"$GHD/pr13"
+n=$(grep -c "PASSED" "$GR"); (cd "$LIVE" && run gates enqueue "$P5" --pr 13 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+[ "$(grep -c "PASSED" "$GR")" = "$n" ] && [ -z "$(ls "$GQ")" ] && [ ! -e "$WD/gates/held/13" ] && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/train)" = "$P5" ] \
+  && [ "$(grep -c "^[^ ]* $P5 [^ ]* SKIPPED draft: mark the PR ready to gate it$" "$GR")" = 1 ]
+expect "train: a draft is not gated: one SKIPPED line, nothing run or pushed" $?
+(cd "$LIVE" && run gates enqueue "$P5" >/dev/null 2>&1); run gates run >/dev/null 2>&1
+grep -q "^[^ ]* $P5 [^ ]* PASSED" "$GR"; expect "train: a plain sha enqueue (no PR) of the same commit is still gated" $?
+echo "OPEN train main false BLOCKED" >"$GHD/pr13"
 (cd "$LIVE" && run gates enqueue "$P5" --pr 13 >/dev/null 2>&1); run gates run >/dev/null 2>&1
-grep -q "^[^ ]* $P5 [^ ]* HELD passed, not merged: draft" "$GR"; expect "train: a draft passes but isn't merged" $?
+grep -q "^[^ ]* $P5 [^ ]* HELD passed, not merged: GitHub says BLOCKED" "$GR"; expect "train: a ready PR that GitHub won't merge passes but is held" $?
 P6=$(tc "$N1" f6.txt y); printf 'sha=%s\ntree=%s\nrepo=%s\nqueued=%s\nby=t\npr=7\n' "$P6" "$(tree_of "$P6")" "$(g rev-parse --absolute-git-dir)" "$(date +%s)" \
   >"$GQ/1.000000-$(tree_of "$P1").req" # what train_sync leaves: moved to P6, still named after P1's tree
 out=$(cd "$LIVE" && run gates result "$P6" 2>&1); rc=$?
@@ -935,8 +977,8 @@ rm -f "$GQ"/*.req
 # second run when it still contains main; when main has moved past it, it is queued to sync and re-gate.
 : >"$T/actions"; echo "OPEN train main false CLEAN" >"$GHD/pr13"; git --git-dir="$ORIGIN" update-ref refs/heads/train "$P5"
 out=$(cd "$LIVE" && run gates enqueue "$P5" --pr 13 2>&1)
-grep -qx "gh merge 13 $P5" "$T/actions" && [[ "$out" == *"Merged PR #13"* ]] && [ -z "$(ls "$GQ")" ]
-expect "train: an already-passed head that contains main is merged on re-enqueue, without a second run" $?
+train_held 13 "$P5" && [[ "$out" == *"Not merged:"* ]] && [ -z "$(ls "$GQ")" ]
+expect "train: an already-passed head is held on re-enqueue without a second run" $?
 M2=$(tc "$M1" main.txt main-2); g push -q origin "$M2:refs/heads/main" && g fetch -q origin; : >"$T/actions"
 out=$(cd "$LIVE" && run gates enqueue "$P5" --pr 13 2>&1)
 [[ "$out" == *"main has moved past it: queueing"* ]] && [ "$(ls "$GQ" | grep -c '\.req$')" = 1 ] && ! grep -q "gh merge" "$T/actions"
@@ -948,9 +990,9 @@ expect "gates result: a re-queued commit shows its earlier verdict first, QUEUED
 # 12 Nov: the runner dropped such a request as SKIPPED (its tree had passed) before the train step,
 # so the PR never landed. It must merge main in, gate the new head and merge it.
 : >"$T/actions"; run gates run >/dev/null 2>&1; N5=$(git --git-dir="$ORIGIN" rev-parse refs/heads/train)
-[ "$N5" != "$P5" ] && grep -q "^[^ ]* $P5 [^ ]* MOVED merged main into PR #13" "$GR" && grep -qx "gh merge 13 $N5" "$T/actions" \
+[ "$N5" != "$P5" ] && grep -q "^[^ ]* $P5 [^ ]* MOVED merged main into PR #13" "$GR" && train_held 13 "$N5" \
   && ! grep -q "^[^ ]* $P5 [^ ]* SKIPPED already passed: PASSED" <(tail -3 "$GR") && [ -z "$(ls "$GQ")" ]
-expect "train: the runner syncs and merges an already-passed train head instead of skipping it" $?
+expect "train: the runner syncs and gates an already-passed head, then holds its merge" $?
 rm -f "$GQ"/*.req
 # Merge-only trust (GAU-239): with GAUSS_GATEBOX_TRUST=merge a train request the gatebox passed on its
 # exact head runs only test:ops here, as a small job, and may merge; it never writes a deploy record.
@@ -959,8 +1001,8 @@ mo() { g push -q origin "$1:refs/heads/$2" && g fetch -q origin; echo "OPEN $2 m
 Q1=$(tc "$M2" q1.txt q1); mo "$Q1" gb-ok 21
 out=$(GBRC=say0 gbt run gates run 2>&1)
 grep -q "^[^ ]* $Q1 [^ ]* PASSED merge only, no deploy record: gatebox gatebox passed ${Q1:0:7} .*test:ops 99 passed, 0 failed" "$GR" \
-  && grep -q "^[^ ]* $Q1 [^ ]* MERGED PR #21" "$GR" && grep -qx "gh merge 21 $Q1" "$T/actions" && [ -z "$(ls "$GQ")" ]
-expect "merge only: a train head the gatebox passed is merged after the ops tests here" $?
+  && train_held 21 "$Q1" && [ -z "$(ls "$GQ")" ]
+expect "merge only: a train head the gatebox passed is held after the ops tests here" $?
 grep -q "^heavy --wait [0-9]* --max-level 2 --name gates-ops .* gates run-one .* --gatebox-passed $Q1\$" "$T/actions" && ! grep -q -- "--name gates " "$T/actions"
 expect "merge only: the ops tests run as a small job (may start on battery), not as the full gate" $?
 [ ! -f "$WD/gates/$(tree_of "$Q1").json" ] && [ ! -f "$WD/gates/runs/$Q1.install.log" ] && [ -f "$WD/gates/runs/$Q1.ops.log" ]
@@ -968,7 +1010,7 @@ expect "merge only: no deploy record is written and nothing is installed" $?
 Q2=$(tc "$M1" q2.txt q2); mo "$Q2" gb-behind 22
 out=$(GBRC=say0 gbt run gates run 2>&1); N2=$(git --git-dir="$ORIGIN" rev-parse refs/heads/gb-behind)
 [ "$N2" != "$Q2" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M2" "$N2" && grep -q "^ssh .*gate@gatebox Pallas117/Constellation $N2\$" "$T/actions" \
-  && ! grep -q "^ssh .* $Q2\$" "$T/actions" && grep -q "^[^ ]* $N2 [^ ]* PASSED merge only" "$GR" && grep -qx "gh merge 22 $N2" "$T/actions"
+  && ! grep -q "^ssh .* $Q2\$" "$T/actions" && grep -q "^[^ ]* $N2 [^ ]* PASSED merge only" "$GR" && train_held 22 "$N2"
 expect "merge only: main is merged in first, and the gatebox screens the head that lands" $?
 Q3=$(tc "$M2" q3.txt q3); mo "$Q3" gb-opsfail 23
 out=$(GBRC=say0 GATEFAIL=test:ops gbt run gates run 2>&1)
@@ -977,11 +1019,11 @@ expect "merge only: failing ops tests here fail the request; nothing is merged" 
 Q4=$(tc "$M2" q4.txt q4); mo "$Q4" gb-anon 24
 out=$(GBRC=anon0 gbt run gates run 2>&1)
 [[ "$out" == *"without naming the commit"* ]] && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && ! grep -q "merge only" <<<"$(grep " $Q4 " "$GR")" \
-  && [ -f "$WD/gates/$(tree_of "$Q4").json" ] && grep -qx "gh merge 24 $Q4" "$T/actions"
+  && [ -f "$WD/gates/$(tree_of "$Q4").json" ] && train_held 24 "$Q4"
 expect "merge only: a gatebox pass that does not name the commit gets the full gates here" $?
 Q5=$(tc "$M2" q5.txt q5); mo "$Q5" gb-down 25
 out=$(GBRC=255 gbt run gates run 2>&1)
-grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$Q5").json" ] && grep -qx "gh merge 25 $Q5" "$T/actions"
+grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$Q5").json" ] && train_held 25 "$Q5"
 expect "merge only: an unreachable gatebox falls back to the full gates here" $?
 Q6=$(tc "$M2" backend/auth-more.ts x); mo "$Q6" gb-auth 26
 out=$(GBRC=say0 gbt run gates run 2>&1)
@@ -1000,9 +1042,62 @@ Q9=$(tc "$M2" q9.txt q9); mo "$Q9" gb-off 28
 out=$(GAUSS_GATEBOX=gatebox GBRC=say0 run gates run 2>&1)
 grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$Q9").json" ] && ! grep -q " $Q9 [^ ]* PASSED merge only" "$GR"
 expect "merge only: off by default; a gatebox pass alone still gets the full gates here" $?
-out=$(gbt run gates result status 2>&1); [[ "$out" == *"a pass lets the train merge after the ops tests here (no deploy record)"* ]]
+out=$(gbt run gates result status 2>&1); [[ "$out" == *"a pass supplies merge-only evidence after the ops tests here (no deploy record)"* ]]
 expect "gates result status: says when a gatebox pass is trusted for merging" $?
+# Ops tests on the gatebox too (GAU-239, 25 Nov): with "ops" a merge-only request asks for them there; only a
+# pass that names the commit with 0 failed skips the ops step here (and its wait for memory).
+gbo() { GAUSS_GATEBOX_OPS=ops gbt "$@"; }
+O1=$(tc "$M2" o1.txt o1); mo "$O1" gbo-ok 71
+out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
+grep -q "^ssh .*gate@gatebox Pallas117/Constellation $O1 ops\$" "$T/actions" && ! grep -q '^heavy ' "$T/actions" && [ ! -f "$WD/gates/runs/$O1.ops.log" ] \
+  && grep -q "^[^ ]* $O1 [^ ]* PASSED merge only, no deploy record: gatebox gatebox passed ${O1:0:7} (npm ci, test, quality:full, build, test:ops 7 passed, 0 failed); nothing ran here" "$GR" \
+  && train_held 71 "$O1" && [ ! -f "$WD/gates/$(tree_of "$O1").json" ] && [ -z "$(ls "$GQ")" ]
+expect "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)" $?
+ok=0; for case in skip fail anon other none; do
+  Ox=$(tc "$M2" "ox-$case.txt" "ox-$case"); mo "$Ox" "gbo-$case" 72
+  out=$(GBRC=say0 GBOPS=$([ "$case" = none ] || echo "$case") gbo run gates run 2>&1)
+  grep -q "^heavy --wait [0-9]* --max-level 2 --name gates-ops .* --gatebox-passed $Ox\$" "$T/actions" && [[ "$out" == *"gatebox ops tests: "*"; ops tests here"* ]] \
+    && grep -q "^[^ ]* $Ox [^ ]* PASSED merge only, no deploy record: .*; here test:ops 99 passed, 0 failed" "$GR" || { echo "  case $case"; ok=1; }
+done; [ $ok = 0 ]
+expect "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here" $?
+O3=$(tc "$M2" o3.txt o3); (cd "$LIVE" && run gates enqueue "$O3" >/dev/null 2>&1)
+out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
+grep -q "^ssh .* $O3\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$O3").json" ]
+expect "gatebox ops: a request without --pr never asks for them; the full gates run here for the deploy record" $?
+O4=$(tc "$M2" o4.txt o4); (cd "$LIVE" && run gates enqueue "$O4" >/dev/null 2>&1)
+out=$(GBRC=say0 GBOPS=pass GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_OPS=ops run gates run 2>&1)
+grep -q "^ssh .* $O4\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions"
+expect "gatebox ops: needs merge trust; without it the gatebox is only asked to screen" $?
+O5=$(tc "$M2" o5.txt o5); mo "$O5" gbo-nolog 73; req=$(ls "$GQ"/*.req)
+gbo run gates run-one "$req" --gatebox-passed "$O5" ops >/dev/null 2>&1; rc=$?
+[ $rc = 77 ] && [ -f "$req" ] && ! grep -q " $O5 " "$GR" && ! grep -q "gh merge 73" "$T/actions"
+expect "gatebox ops: run-one checks the gatebox log itself; without its pass line the request stays queued" $?
 rm -f "$GQ"/*.req
+printf 'gatebox\nmerge\nops\n' >"$WD/gatebox"; out=$(run gates result status 2>&1); rm -f "$WD/gatebox"
+[[ "$out" == *"after the ops tests, there when it has the tools, else here (no deploy record)"* ]]
+expect "gates result status: the third line of the gatebox file turns on the ops tests there" $?
+# The forced command on the gatebox: one copy in the repo, the same in cloud-init; it refuses unknown options.
+GR_RUN="$(dirname "$SCRIPT")/gatebox/gauss-gate-run"
+python3 -Ic 'import sys; y=open(sys.argv[1]).read(); f=open(sys.argv[2]).read()
+emb="".join(l[6:] if l.strip() else "\n" for l in y.split("    content: |\n", 3)[3].split("\nruncmd:")[0].splitlines(True))
+sys.exit(0 if emb.rstrip("\n") == f.rstrip("\n") else 1)' "$(dirname "$SCRIPT")/gatebox/cloud-init.yaml" "$GR_RUN" && bash -n "$GR_RUN"
+expect "gatebox: cloud-init installs the same gauss-gate-run as scripts/ops/gatebox/gauss-gate-run" $?
+out=$(SSH_ORIGINAL_COMMAND="Pallas117/Constellation $O1 rm" bash "$GR_RUN" 2>&1); rc=$?
+out2=$(SSH_ORIGINAL_COMMAND="Other/repo $O1 ops" bash "$GR_RUN" 2>&1); rc2=$?
+[ $rc = 64 ] && [[ "$out" == "option not allowed: rm" ]] && [ $rc2 = 64 ] && [[ "$out2" == "repo not allowed: Other/repo" ]]
+expect "gauss-gate-run: an option other than ops, or another repo, is refused before anything runs" $?
+out=$(bash "$(dirname "$SCRIPT")/gatebox/install-gate-run.sh" --dry-run 2>&1); [[ "$out" == *"+ sudo install -m 0755 -o root -g root "*"/usr/local/bin/gauss-gate-run"* ]]
+expect "install-gate-run.sh --dry-run: prints the sudo install for Josh and runs nothing" $?
+rm -f "$GQ"/*.req
+# 26 Nov: approved PRs the gatebox would pass waited six hours behind a full gate the Mac could not admit.
+O1=$(tc "$M2" o1.txt o1); (cd "$LIVE" && run gates enqueue "$O1" >/dev/null 2>&1); O2=$(tc "$M2" o2.txt o2); mo "$O2" gb-overtake 29
+: >"$T/actions"; out=$(HEAVYGIVEUP=full GBRC=say0 gbt run gates run 2>&1)
+grep -q "^heavy --wait 5 --name gates --label gate queue ${O1:0:7}" "$T/actions" && train_held 29 "$O2" \
+  && [ "$(grep -m1 -n " $O2 [^ ]* HELD passed, not merged" "$GR" | cut -d: -f1)" -lt "$(grep -n " $O1 [^ ]* HELD not admitted" "$GR" | cut -d: -f1)" ] \
+  && grep -q "^[^ ]* $O1 [^ ]* DEFERRED not admitted: claude-heavy gave up after 5 min .*0 of 3" "$GR" && [ "$(grep -c " $O1 [^ ]* DEFERRED " "$GR")" = 3 ]
+expect "gates run: a merge-only request the gatebox passed overtakes a full gate the Mac cannot admit (short wait, not counted)" $?
+[ "$(grep -c "^ssh .* $O1\$" "$T/actions")" = 1 ] && [ -z "$(ls "$GQ")" ]
+expect "gates run: a deferred request keeps the gatebox's pass of its exact commit (screened once)" $?
 # 24 Nov: the runner read the gatebox file once, at its start. The file was pointed at a new address while
 # it ran, and every later request was still gated here, on the old address's outage.
 printf '#!/bin/bash\n[ "$1" = newbox ]\n' >"$T/bin/gbnew"; chmod +x "$T/bin/gbnew"
@@ -1012,7 +1107,7 @@ printf 'printf "newbox\\nmerge\\n" >"%s"\n' "$WD/gatebox" >"$T/switch-gatebox" #
 out=$(MOVEMAIN="$T/switch-gatebox" GAUSS_GATEBOX_PROBE="$T/bin/gbnew" GBRC=say0 run gates run 2>&1)
 [[ "$out" == *"gatebox (oldbox) "*"gating here"*"gatebox settings changed: newbox (trust: merge)"* ]] && grep -q "^[^ ]* $R1 [^ ]* PASSED ${R1:0:7}" "$GR" \
   && ! grep -q '^ssh .*gate@oldbox' "$T/actions" && grep -q '^ssh .*gate@newbox Pallas117/Constellation' "$T/actions" \
-  && grep -q "PASSED merge only, no deploy record: gatebox newbox passed" "$GR" && grep -q "MERGED PR #61" "$GR" && [ -z "$(ls "$GQ")" ]
+  && grep -q "PASSED merge only, no deploy record: gatebox newbox passed" "$GR" && train_held 61 "$R2" && [ -z "$(ls "$GQ")" ]
 expect "gates run: the gatebox addresses and trust line are read again for every request, not once per runner" $?
 rm -f "$WD/gatebox" "$WD/gates/gatebox.down"
 # 25 Nov: a verify step sat at 0% CPU for 3.5 h with no limit and held 16 requests.
@@ -1049,8 +1144,8 @@ grep -q "^[^ ]* $P7 [^ ]* HELD passed, not merged: main moved during the run" "$
   && ! grep -qx "gh merge 21 $P7" "$T/actions"
 expect "train: a head main moved past during its run is re-queued at the front, not left HELD" $?
 [ "$N7" != "$P7" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M3" "$N7" && grep -q "^[^ ]* $P7 [^ ]* MOVED merged main into PR #21" "$GR" \
-  && grep -qx "gh merge 21 $N7" "$T/actions" && [ -z "$(ls "$GQ")" ]
-expect "train: the re-queued head gets main merged in, passes and is merged in the same pass" $?
+  && train_held 21 "$N7" && [ -z "$(ls "$GQ")" ]
+expect "train: the re-queued head gets main merged in, passes and is held" $?
 # 18 Nov: a pass the train can't merge itself (held for Josh, or a draft) waited up to 30 min for the
 # merge job; the train merged another PR meanwhile, main moved, and the pass was run again (9 of 37 runs).
 # The after-pass hook runs right after each pass, before the next request can move main.
@@ -1095,16 +1190,15 @@ rm -f "$GQ"/*.req
 # until its own change differs, it stops being a draft, or it is queued with --final.
 runs_of() { grep -c "^[^ ]* [^ ]* [^ ]* PASSED" "$GR"; } # gate runs so far
 W1=$(tc "$M3" backend/auth-wait.ts a); D1=$(tc "$M3" d52.txt d); g push -q origin "$W1:refs/heads/w51" "$D1:refs/heads/d52" && g fetch -q origin
-echo "OPEN w51 main false CLEAN" >"$GHD/pr51"; echo "OPEN d52 main true CLEAN" >"$GHD/pr52"
-(cd "$LIVE" && run gates enqueue "$W1" --pr 51 >/dev/null 2>&1; run gates enqueue "$D1" --pr 52 >/dev/null 2>&1); run gates run >/dev/null 2>&1
-grep -q "^[^ ]* $W1 [^ ]* HELD passed, not merged: touches backend/auth-wait.ts" "$GR" && grep -q "^[^ ]* $D1 [^ ]* HELD passed, not merged: draft" "$GR" \
-  && grep -qx "kind=person" "$WD/gates/held/51" && grep -qx "kind=draft" "$WD/gates/held/52" && grep -qx "sha=$W1" "$WD/gates/held/51"
-expect "train: a pass held for a person or as a draft leaves a note" $?
+echo "OPEN w51 main false CLEAN" >"$GHD/pr51"; echo "OPEN d52 main false CLEAN" >"$GHD/pr52"
+(cd "$LIVE" && run gates enqueue "$W1" --pr 51 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+grep -q "^[^ ]* $W1 [^ ]* HELD passed, not merged: touches backend/auth-wait.ts" "$GR" \
+  && grep -qx "kind=person" "$WD/gates/held/51" && grep -qx "sha=$W1" "$WD/gates/held/51"
+expect "train: a pass held for a person leaves a note" $?
 M4=$(tc "$M3" main.txt main-4); g push -q origin "$M4:refs/heads/main" && g fetch -q origin
-n=$(runs_of); (cd "$LIVE" && run gates enqueue "$W1" --pr 51 >/dev/null 2>&1; run gates enqueue "$D1" --pr 52 >/dev/null 2>&1); out=$(run gates run 2>&1)
-[ "$(runs_of)" = "$n" ] && [ -z "$(ls "$GQ")" ] && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/w51)" = "$W1" ] && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/d52)" = "$D1" ] \
-  && grep -q "^[^ ]* $W1 [^ ]* HELD PR #51 passed on ${W1:0:7} and nothing of its own has changed: not gated again while it waits (Josh merges). When it can merge: gates enqueue ${W1:0:7} --pr 51 --final" "$GR" \
-  && grep -q "^[^ ]* $D1 [^ ]* HELD PR #52 passed on ${D1:0:7} and nothing of its own has changed: not gated again while it waits (draft)" "$GR"
+n=$(runs_of); (cd "$LIVE" && run gates enqueue "$W1" --pr 51 >/dev/null 2>&1); out=$(run gates run 2>&1)
+[ "$(runs_of)" = "$n" ] && [ -z "$(ls "$GQ")" ] && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/w51)" = "$W1" ] \
+  && grep -q "^[^ ]* $W1 [^ ]* HELD PR #51 passed on ${W1:0:7} and nothing of its own has changed: not gated again while it waits (Josh merges). When it can merge: gates enqueue ${W1:0:7} --pr 51 --final" "$GR"
 expect "train: after main moves, a PR that only waits is not gated or merged into again" $?
 out=$(cd "$LIVE" && run gates enqueue "$W1" --final 2>&1); [ $? = 2 ] && [[ "$out" == *"--final needs --pr"* ]]; expect "train: --final needs --pr" $?
 n=$(runs_of); (cd "$LIVE" && run gates enqueue "$W1" --pr 51 --final >/dev/null 2>&1); grep -qx "final=1" "$GQ"/*.req; f1=$?
@@ -1116,10 +1210,13 @@ expect "train: --final gates a waiting PR against main as it is now (still merge
 g fetch -q origin; W3=$(tc "$W2" backend/auth-wait.ts b); g push -q origin "$W3:refs/heads/w51" && g fetch -q origin
 n=$(runs_of); (cd "$LIVE" && run gates enqueue "$W3" --pr 51 >/dev/null 2>&1); run gates run >/dev/null 2>&1
 [ "$(runs_of)" = $((n + 1)) ] && grep -q "^[^ ]* $W3 [^ ]* PASSED" "$GR"; expect "train: a waiting PR whose own change differs is gated again" $?
+echo "OPEN d52 main true CLEAN" >"$GHD/pr52"; (cd "$LIVE" && run gates enqueue "$D1" --pr 52 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+[ ! -e "$WD/gates/held/52" ] && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/d52)" = "$D1" ] && grep -q "^[^ ]* $D1 [^ ]* SKIPPED draft: mark the PR ready" "$GR"
+expect "train: a draft that main moved past is skipped, not synced or gated" $?
 echo "OPEN d52 main false CLEAN" >"$GHD/pr52"; : >"$T/actions"; (cd "$LIVE" && run gates enqueue "$D1" --pr 52 >/dev/null 2>&1); run gates run >/dev/null 2>&1
 D2=$(git --git-dir="$ORIGIN" rev-parse refs/heads/d52)
-[ "$D2" != "$D1" ] && grep -qx "gh merge 52 $D2" "$T/actions" && [ ! -e "$WD/gates/held/52" ]
-expect "train: a draft marked ready is synced, gated and merged, and its note is gone" $?
+[ "$D2" != "$D1" ] && train_held 52 "$D2"
+expect "train: a draft marked ready is synced, gated and held for server enforcement" $?
 K1=$(tc "$M3" main.txt clash-53); g push -q origin "$K1:refs/heads/k53" && g fetch -q origin; echo "OPEN k53 main false CLEAN" >"$GHD/pr53"
 : >"$T/log"; (cd "$LIVE" && run gates enqueue "$K1" --pr 53 >/dev/null 2>&1); run gates run >/dev/null 2>&1
 (cd "$LIVE" && run gates enqueue "$K1" --pr 53 >/dev/null 2>&1); run gates run >/dev/null 2>&1
@@ -1128,7 +1225,7 @@ K1=$(tc "$M3" main.txt clash-53); g push -q origin "$K1:refs/heads/k53" && g fet
 expect "train: a conflict is tried and texted once per head, not on every enqueue" $?
 K2=$(tc "$M4" k53.txt resolved); g push -q -f origin "$K2:refs/heads/k53" && g fetch -q origin; : >"$T/actions"
 (cd "$LIVE" && run gates enqueue "$K2" --pr 53 >/dev/null 2>&1); run gates run >/dev/null 2>&1
-grep -qx "gh merge 53 $K2" "$T/actions"; expect "train: once the conflicting branch moves, it is gated and merged" $?
+train_held 53 "$K2"; expect "train: once the conflicting branch moves, it is gated and held" $?
 rm -f "$GQ"/*.req; git --git-dir="$ORIGIN" update-ref refs/heads/main "$M3"; g fetch -q origin # main back where the tests below expect it
 # Queue tooling: reorder by PR, list the queue by PR, list passes that wait for a person.
 P8=$(tc "$M3" f8.txt f8); P9=$(tc "$M3" f9.txt f9); g push -q origin "$P8:refs/heads/q8" "$P9:refs/heads/q9" && g fetch -q origin
@@ -1163,8 +1260,8 @@ echo "OPEN reqs main false CLEAN" >"$GHD/pr41"; echo "OPEN reqclash main false C
 (cd "$LIVE" && run gates enqueue "$RP" --pr 41 >/dev/null 2>&1; run gates enqueue "$RX" --pr 42 >/dev/null 2>&1); run gates run >/dev/null 2>&1
 NR=$(git --git-dir="$ORIGIN" rev-parse refs/heads/reqs); rj=$(git --git-dir="$ORIGIN" show "$NR:requirements/requirements.json")
 [ "$NR" != "$RP" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$RM" "$NR" && [ "$(git --git-dir="$ORIGIN" rev-parse "$NR^1")" = "$RP" ] \
-  && [ "$rj" = "$(RJ 1.1.1 B Y)" ] && grep -q "^[^ ]* $RP [^ ]* MOVED merged main into PR #41" "$GR" && grep -qx "gh merge 41 $NR" "$T/actions"
-expect "train: a conflict on the requirements baseline version alone is settled (main's version + 1 patch), gated and merged" $?
+  && [ "$rj" = "$(RJ 1.1.1 B Y)" ] && grep -q "^[^ ]* $RP [^ ]* MOVED merged main into PR #41" "$GR" && train_held 41 "$NR"
+expect "train: a conflict on the requirements baseline version alone is settled (main's version + 1 patch), gated and held" $?
 grep -q "^[^ ]* $RX [^ ]* CONFLICT PR #42" "$GR" && [ "$(git --git-dir="$ORIGIN" rev-parse refs/heads/reqclash)" = "$RX" ] && ! grep -q "gh merge 42" "$T/actions"
 expect "train: a requirements conflict beyond the version line still waits for a person" $?
 rm -f "$GQ"/*.req

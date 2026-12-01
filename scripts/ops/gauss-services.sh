@@ -124,6 +124,7 @@ DEPLOY_LOCK="$WATCH_DIR/deploying" # held by deploy; the guard leaves the servic
 DEPLOY_WAIT="${GAUSS_DEPLOY_WAIT:-90}" # seconds a deploy waits for the services to come up
 DEPLOY_HISTORY="$WATCH_DIR/deploy-history.jsonl" # every deploy and rollback; never rotated (a line per deploy)
 DEPLOY_EMERGENCY="" # set by `deploy --emergency <reason>`
+CARRY_CHECKOUT_SCRIPT="" # private snapshot retained across activation and rollback
 DEPLOY_NO_FALLBACK="" # set by `deploy --no-fallback`: go ahead with no standby to refresh (FM-24)
 # Gate records (GAU-162), keyed by tree hash: what was tested is exactly what is deployed, even
 # after a merge commit or a rebase that leaves the tree unchanged (GAU-161 finding 4).
@@ -144,7 +145,15 @@ GATES_RESULTS="$GATES_DIR/results.log" # <utc> <sha> <tree> PASSED|FAILED|SKIPPE
 GATES_RUNNER="$GATES_DIR/runner"       # held by the one runner (its pid inside)
 GATES_SRC="$GATES_DIR/runner.src"      # sha= blob= from= at=: the commit the runner's copy (runner.sh) came from
 HEAVY="${GAUSS_HEAVY:-$HOME/.local/bin/claude-heavy}"
-GATES_WAIT_MIN="${GAUSS_GATES_WAIT_MIN:-120}" # one claude-heavy wait; the runner asks again when it gives up
+# Admission (26 Nov, 02:03-08:15: an old main commit with no PR passed the gatebox, then waited 2 h for
+# claude-heavy (disk under Argo's floor, then memory), gave up, and was retried first in line four times:
+# six hours with every approved PR behind it). Now one wait is GATES_WAIT_MIN (30 min); a request that
+# is not admitted is DEFERRED behind the others, and the GATES_DEFER_MAX-th time it is HELD (it leaves
+# the queue) with one text. A full gate with train requests behind it waits only GATES_YIELD_MIN, so
+# merge-only work the gatebox passes is not stuck behind it (those short waits are not counted).
+GATES_WAIT_MIN="${GAUSS_GATES_WAIT_MIN:-30}"   # one claude-heavy wait; then the request is deferred
+GATES_YIELD_MIN="${GAUSS_GATES_YIELD_MIN:-5}"  # the wait for a full gate while train requests queue behind it
+GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}"  # counted deferrals before a request is held
 GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}"   # a request still waiting after this is dropped (EXPIRED)
 # After-pass hook (18 Nov): a pass the train can't merge itself (a draft, or a PR touching held paths that
 # Josh approved in ~/.claude/merge-approvals.tsv) waited up to 30 min for the merge job; meanwhile the
@@ -198,12 +207,27 @@ GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-1200}"
 # merge it under its usual rules. It writes NO deploy record: `deploy` still needs the full gates on
 # this Mac (the VCRM is checked here). Anything else (no --pr, gatebox unreachable, a pass line that
 # does not name the commit) runs the full gates here, as before. Off by default.
-gatebox_load() { # gatebox_load: set GATEBOX (addresses) and GATEBOX_TRUST from the environment or $WATCH_DIR/gatebox, as they are now
+# Ops tests on the gatebox too (GAU-239, 25 Nov: after a gatebox pass the ops step here still waited for
+# memory, swap > 4 GB). With "ops" as well (GAUSS_GATEBOX_OPS, or the third line of $WATCH_DIR/gatebox), a
+# merge-only request asks the gatebox for "<repo> <sha> ops": after its gates it runs test:ops in a git
+# checkout of the commit when it has every tool, and prints "ops rc=N in S s on <sha>". Only rc=0 naming
+# this commit, with "0 failed", skips the ops step here; anything else (an older gauss-gate-run, "ops
+# skipped: no <tool>", a failure there) runs the ops tests here as before. Needs "merge"; off by default.
+gatebox_load() { # gatebox_load: set GATEBOX (addresses), GATEBOX_TRUST and GATEBOX_OPS from the environment or $WATCH_DIR/gatebox, as they are now
   GATEBOX="${GAUSS_GATEBOX:-$(head -1 "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
   GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-$(sed -n 2p "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
+  GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-$(sed -n 3p "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
 }
 gatebox_load
 gatebox_trusted() { [ -n "$GATEBOX" ] && [ "$GATEBOX_TRUST" = merge ]; }
+gatebox_ops() { gatebox_trusted && [ "$GATEBOX_OPS" = ops ]; }
+gatebox_ops_ok() { # gatebox_ops_ok <sha> <log>: 0 when the gatebox's ops tests passed on that exact commit; prints their count
+  local last counts
+  last=$(grep -E '^ops (rc=|skipped)' "$2" 2>/dev/null | tail -1)
+  counts=$(grep -Eo 'gauss-services: [0-9]+ passed, [0-9]+ failed' "$2" 2>/dev/null | tail -1)
+  [[ "$last" == "ops rc=0 "*" on $1" && "$counts" == *", 0 failed" ]] || return 1
+  echo "${counts#gauss-services: }"
+}
 # Several addresses (19 Nov: Talos on a fixed LAN IP dropped off when it changed network, and every gate
 # fell back to this Mac: 85 min on battery, paused by Argo on an 8 W charger, against ~3 min on Talos).
 # The first line may list the same machine's addresses, space separated, e.g. its LAN IP, its .local
@@ -1027,7 +1051,7 @@ def step(name): # verify prints "✔ <step>" or "✖ <step> (exit N)"; no line: 
     if re.search(r"^✔ " + name + r"$", v, re.M): return 0
     m = re.search(r"^✖ " + name + r" \(exit (-?\d+|null)\)", v, re.M)
     return (int(m.group(1)) if m and m.group(1) != "null" else 1) if m else max(rc("verify"), 1)
-r = {"sha": sha, "tree": tree, "by": by, "at": at,
+r = {"sha": sha, "tree": tree, "by": by, "at": at, "platform": sys.platform,
      "test_ops": {"exit": rc("test:ops"), "pass": last(r"gauss-services: (\d+) passed", ops), "fail": last(r"gauss-services: \d+ passed, (\d+) failed", ops), "go_ok": len(re.findall(r"^ok\s", ops, re.M))},
      "test": {"exit": step("Test suite"), "tests": last(r"^\S* ?tests (\d+)$", v), "pass": last(r"^\S* ?pass (\d+)$", v), "fail": last(r"^\S* ?fail (\d+)$", v), "via": "verify"},
      "build": {"exit": step("Production build"), "via": "verify"},
@@ -1103,6 +1127,34 @@ print(json.dumps(r, ensure_ascii=False))
 }
 
 req_get() { sed -n "/^$2=/{s///p;q;}" "$1"; } # req_get <request file> <key>: the first value (sed quits itself, no SIGPIPE)
+req_set() { # req_set <request file> <key> <value>: atomic rewrite (the runner only reads *.req)
+  { grep -v "^$2=" "$1"; echo "$2=$3"; } >"$1.tmp" && [ -f "$1" ] && mv -f "$1.tmp" "$1" || rm -f "$1.tmp"
+}
+
+gates_stale() { # gates_stale <request> <sha> <tree>: 0 when origin/main has moved past <sha> (an ancestor, not the tip, other tree)
+  local repo tip; repo=$(req_get "$1" repo)
+  tip=$(git --git-dir="$repo" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null) || return 1
+  [ -n "$tip" ] && [ "$tip" != "$2" ] || return 1
+  [ "$(git --git-dir="$repo" rev-parse -q --verify "$tip^{tree}" 2>/dev/null)" != "$3" ] || return 1
+  git --git-dir="$repo" merge-base --is-ancestor "$2" "$tip" 2>/dev/null
+}
+
+gates_defer() { # gates_defer <request> <sha> <tree> <reason> <counted 0|1>: move it behind the others; held at GATES_DEFER_MAX
+  local req=$1 sha=$2 tree=$3 why=$4 n b
+  n=$(req_get "$req" deferred); n=${n:-0}; [ "$5" = 1 ] && n=$((n + 1))
+  if [ "$n" -ge "$GATES_DEFER_MAX" ]; then
+    # Not "HELD passed": readers (gates result, claude-check-claims) must not take this for a pass.
+    gates_result "$sha" "$tree" HELD "not admitted $n times ($why): taken out of the queue so the rest can run; enqueue it again when the Mac has room"
+    rm -f "$req"
+    phone -key "train-stalled-${sha:0:7}" -every 6h "Gauss: merge train request set aside" \
+      "Gate run ${sha:0:7} could not start $n times ($why). The train goes on without it. Fixes itself: no. To do: nothing, unless you still need that run; then queue it again."
+    return 0
+  fi
+  [ "$5" = 1 ] && req_set "$req" deferred "$n"
+  # "9<epoch>" sorts after every usual request ("17...") and after earlier moves to the back.
+  b=$(basename "$req"); mv -f "$req" "$GATES_QUEUE/9$(date +%s).$(printf '%06d' $((RANDOM)))-${b#*-}"
+  gates_result "$sha" "$tree" DEFERRED "not admitted: $why (moved behind the other requests; $n of $GATES_DEFER_MAX)"
+}
 
 gates_result() { # gates_result <sha> <tree> <STATUS> <detail>: the one line a session or the ledger reads later
   mkdir -p "$GATES_DIR"
@@ -1192,7 +1244,7 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     # re-queued, it got "already passed" and nothing merged it, while main moved on). A head that still
     # contains main goes straight to train_merge; one main has moved past is queued, so train_sync merges
     # main in and the merged tree is gated.
-    git --git-dir="$G_REPO" fetch -q origin 2>/dev/null || true
+    git --git-dir="$G_REPO" fetch -q origin 2>/dev/null || { echo "Fetch failed: not reusing cached main or merge evidence." >&2; return 1; }
     if git --git-dir="$G_REPO" merge-base --is-ancestor refs/remotes/origin/main "$sha" 2>/dev/null; then
       echo "Already passed: ${sha:0:7} (tree ${tree:0:7}); merging PR #$pr if the train's rules hold."
       if train_merge "$pr" "$sha" "$tree" "$G_REPO"; then echo "Merged PR #$pr."
@@ -1311,8 +1363,9 @@ gates_restart() {
   gates_start
 }
 
-gates_prescreen() { # gates_prescreen <sha> <tree>: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here
-  local sha=$1 tree=$2 log rc=0 last h first="" host
+gates_prescreen() { # gates_prescreen <sha> <tree> [ops]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here
+  local sha=$1 tree=$2 ops=${3:-} log rc=0 last h first="" host n
+  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops")
   [ -n "$GATEBOX" ] || return 1
   for h in $GATEBOX; do # every address must be a plain host name or IP before any reaches ssh
     [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "gatebox: not a host name: $h; gating here"; return 1; }
@@ -1327,13 +1380,20 @@ gates_prescreen() { # gates_prescreen <sha> <tree>: 0 the gatebox failed the com
   # macOS has no timeout(1): perl sets the alarm and execs ssh, which SIGALRM then ends (exit 142).
   perl -e 'alarm shift; exec @ARGV' "$GATEBOX_TIMEOUT_S" ssh -i "$GATEBOX_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
     -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="$first" \
-    "gate@$host" "$GATEBOX_REPO $sha" >"$log" 2>&1 </dev/null || rc=$?
+    "gate@$host" "$GATEBOX_REPO $sha${ops:+ ops}" >"$log" 2>&1 </dev/null || rc=$?
   last=$(grep -E '^gates rc=' "$log" | tail -1)
   # gauss-gate-run prints "gates rc=N in S s on <sha>" after the gates; without that line (ssh 255, busy 75,
   # sha not on GitHub 65, fetch 69, a killed run) the gatebox said nothing about the commit.
   if [ "$rc" = 0 ] && [[ "$last" == "gates rc=0 "* ]]; then
     # A pass counts for merging only when the line names this commit (gauss-gate-run prints "... on <sha>").
-    if [[ "$last" == *" on $sha" ]]; then echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last)"; return 2; fi
+    if [[ "$last" == *" on $sha" ]]; then
+      echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last)"
+      if [ "$ops" = ops ]; then
+        if n=$(gatebox_ops_ok "$sha" "$log"); then GATEBOX_OPS_PASSED=$sha; echo "$(date '+%F %T') gatebox ops tests passed ${sha:0:7} ($n)"
+        else n=$(grep -E '^ops (rc=|skipped)' "$log" | tail -1); echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"; fi
+      fi
+      return 2
+    fi
     echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last), without naming the commit; full gates here next"; return 1
   fi
   if [ "$rc" -ge 1 ] && [ "$rc" -le 63 ] && [[ "$last" == "gates rc=$rc "* ]]; then
@@ -1451,8 +1511,12 @@ gates_passed() { # gates_passed <checkout-dir>|<commit>: exit 0 only if that com
   echo "NOT PASSED ${G_SHA:0:7} (tree ${G_TREE:0:7}): no passing gate record"; return 1
 }
 
+gates_train_behind() { # gates_train_behind <request>: 0 when another queued request is on the train (has a PR)
+  local f; for f in "$GATES_QUEUE"/*.req; do [ -f "$f" ] && [ "$f" != "$1" ] && [ -n "$(req_get "$f" pr)" ] && return 0; done; return 1
+}
+
 gates_run() { # gates_run [--once]: work through the queue, oldest first, then exit; --once: stop after one wait that gave up
-  local once=${1:-} self req sha tree queued rc pid me pr repo line merge_only screened was
+  local once=${1:-} self req sha tree queued rc pid me pr repo line merge_only screened was wait_min counted
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
   # Never the folder it was started from: that is a session's checkout, often a temporary worktree removed
   # while the runner lives on (4 Nov: every git call then failed with getcwd errors).
@@ -1505,16 +1569,32 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
         tail -1 "$GATES_RESULTS"; gates_after_pass "$sha" "$pr"; continue
       fi
     fi
+    # A plain request (no PR) for a commit main has already moved past gates nothing anyone will deploy
+    # or merge (26 Nov: an old main commit held the train for six hours): drop it with one line.
+    if [ -z "$(req_get "$req" pr)" ] && gates_stale "$req" "$sha" "$tree"; then
+      gates_result "$sha" "$tree" SKIPPED "stale: main has moved past ${sha:0:7}"
+      rm -f "$req"; tail -1 "$GATES_RESULTS"; continue
+    fi
     merge_only=0
     if gatebox_trusted && [ -n "$(req_get "$req" pr)" ]; then
       # Merge main in first, so the gatebox screens the head that would land (run-one checks it again).
       if ! train_sync "$req"; then tail -1 "$GATES_RESULTS"; continue; fi
       sha=$(req_get "$req" sha); tree=$(req_get "$req" tree); merge_only=1
     fi
-    screened=0; gates_prescreen "$sha" "$tree" || screened=$?
-    if [ "$screened" = 0 ]; then rm -f "$req"; tail -1 "$GATES_RESULTS"; continue; fi
-    rc=0; pr=$(req_get "$req" pr)
-    if [ "$merge_only" = 1 ] && [ "$screened" = 2 ]; then
+    # A deferred request keeps the gatebox's pass of this exact commit: no second screen when it comes back.
+    # (Its ops pass is not remembered, so a deferred merge-only request runs the ops tests here: more, never less.)
+    if [ "$(req_get "$req" screened)" = "$sha" ]; then screened=2
+    else
+      screened=0; gates_prescreen "$sha" "$tree" "$([ "$merge_only" = 1 ] && gatebox_ops && echo ops)" || screened=$?
+      if [ "$screened" = 0 ]; then rm -f "$req"; tail -1 "$GATES_RESULTS"; continue; fi
+      [ "$screened" = 2 ] && req_set "$req" screened "$sha"
+    fi
+    rc=0; pr=$(req_get "$req" pr); wait_min=$GATES_WAIT_MIN; counted=1
+    if [ "$merge_only" = 1 ] && [ "$screened" = 2 ] && [ "${GATEBOX_OPS_PASSED:-}" = "$sha" ]; then
+      # Nothing to run here, so no claude-heavy wait: run-one checks the gatebox log again and merges.
+      echo "$(date '+%F %T') ${sha:0:7}: merge only, the gatebox ran the ops tests too; nothing runs here"
+      /bin/bash "$self" gates run-one "$req" --gatebox-passed "$sha" ops || rc=$?
+    elif [ "$merge_only" = 1 ] && [ "$screened" = 2 ]; then
       echo "$(date '+%F %T') ops tests ${sha:0:7} (merge only: the gatebox passed the rest) ..."
       if [ -x "$HEAVY" ]; then
         "$HEAVY" --wait "$GATES_WAIT_MIN" --max-level 2 --name gates-ops --label "ops gate ${sha:0:7}" -- /bin/bash "$self" gates run-one "$req" --gatebox-passed "$sha" || rc=$?
@@ -1523,8 +1603,11 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       fi
     else
       echo "$(date '+%F %T') gates ${sha:0:7} ..."
+      # Train requests behind a full gate (the gatebox may pass them for a merge-only run): wait briefly,
+      # and on a give-up let them go first; this short wait is not counted towards holding it.
+      if gatebox_trusted && gates_train_behind "$req"; then wait_min=$GATES_YIELD_MIN; counted=0; fi
       if [ -x "$HEAVY" ]; then
-        "$HEAVY" --wait "$GATES_WAIT_MIN" --name gates --label "gate queue ${sha:0:7}" -- /bin/bash "$self" gates run-one "$req" || rc=$?
+        "$HEAVY" --wait "$wait_min" --name gates --label "gate queue ${sha:0:7}" -- /bin/bash "$self" gates run-one "$req" || rc=$?
       else
         /bin/bash "$self" gates run-one "$req" || rc=$?
       fi
@@ -1534,10 +1617,14 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       [ "$once" = --once ] && return 0
       continue
     fi
-    if [ "$rc" = 75 ] && [ -f "$req" ]; then # claude-heavy gave up waiting; the request stays first in line
-      echo "$(date '+%F %T') ${sha:0:7} still waiting for memory or power; asking again."
+    if [ "$rc" = 75 ] && [ -f "$req" ]; then # claude-heavy gave up waiting: the others go first (never the same one again at once)
+      echo "$(date '+%F %T') ${sha:0:7} still waiting for memory or power; deferring it behind the other requests."
+      gates_defer "$req" "$sha" "$tree" "claude-heavy gave up after ${wait_min} min (memory, power, disk or Argo's guard)" "$counted"
+      tail -1 "$GATES_RESULTS"
       [ "$once" = --once ] && return 0
-      sleep "${GAUSS_GATES_RETRY_S:-60}"; continue
+      # Alone in the queue: pause before asking again (claude-heavy's own wait already spaced the tries).
+      [ "$(ls "$GATES_QUEUE" 2>/dev/null | grep -c '\.req$')" -ne 1 ] || sleep "${GAUSS_GATES_RETRY_S:-60}"
+      continue
     fi
     if [ "$rc" = 76 ] && [ -f "$req" ]; then # the install lost the network: same request, after a pause
       echo "$(date '+%F %T') ${sha:0:7} install lost the network; trying again in ${GAUSS_GATES_NET_RETRY_S:-600} s."
@@ -1559,8 +1646,8 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
 }
 
 gates_run_one() { # gates_run_one <request>: check out, install if the lockfile changed, gates_record, write the result
-  local req=$1 passed=${3:-} sha tree repo node by co lock out rc=0 line status
-  [ "${2:-}" = --gatebox-passed ] || passed=""
+  local req=$1 passed=${3:-} box=${4:-} sha tree repo node by co lock out rc=0 line status
+  [ "${2:-}" = --gatebox-passed ] || { passed=""; box=""; }
   # Withdrawn while claude-heavy waited (a session re-queued a new head): nothing to run.
   [ -f "$req" ] || { echo "Request $(basename "$req") was withdrawn; skipping."; return 0; }
   local pr; pr=$(req_get "$req" pr)
@@ -1577,6 +1664,7 @@ gates_run_one() { # gates_run_one <request>: check out, install if the lockfile 
   sha=$(req_get "$req" sha); tree=$(req_get "$req" tree); repo=$(req_get "$req" repo); node=$(req_get "$req" node); by=$(req_get "$req" by)
   # Merge only: the gatebox vouched for one commit. If main moved since, that is no longer the head.
   if [ -n "$passed" ] && [ "$sha" != "$passed" ]; then return 77; fi
+  if [ -n "$passed" ] && [ "$box" = ops ]; then gates_ops_only "$req" "" "$sha" "$tree" "$pr" "$repo" box; return; fi
   [ -n "$node" ] && [ -x "$node" ] && NODE=$node # the Node the session queued with (.nvmrc: Node 26)
   co=${GAUSS_GATES_CHECKOUT:-$(dirname "$repo").worktrees/gates}
   gates_fail() { gates_result "$sha" "$tree" ERROR "$1"; rm -f "$req"; return 1; }
@@ -1642,6 +1730,16 @@ gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo
   # After a gatebox pass on this exact commit (GAU-239). No install: the ops tests are bash and Go.
   # The result is for merging only; no deploy record ($GATES_DIR/<tree>.json) is written.
   local req=$1 co=$2 sha=$3 tree=$4 pr=$5 repo=$6 rc=0 hold=0 log counts
+  if [ "${7:-}" = box ]; then # the gatebox ran test:ops too: use it only if its log still says so for this commit
+    log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"
+    if counts=$(gatebox_ops_ok "$sha" "$log"); then
+      rm -f "$req"
+      gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build, test:ops $counts); nothing ran here"
+      [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true
+      return
+    fi
+    return 77 # the log no longer vouches for it: the request stays queued and is screened again
+  fi
   log="$GATES_DIR/runs/$sha.ops.log"
   # Under claude-heavy the gate lock is already ours; gate_lock would also wait for normal memory
   # pressure, which a small job does not need.
@@ -1742,6 +1840,11 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   if [ "$head" != "$sha" ]; then
     gates_result "$sha" "$tree" SKIPPED "PR #$pr moved on to ${head:0:7}; queue that head"; rm -f "$req"; return 1
   fi
+  # 25 Nov: 39 runs ended "HELD passed, not merged: draft": a draft can't merge, so its gate run is wasted.
+  # Not gated while it is a draft; enqueue it again (or the next train pass) once it is ready.
+  if [ "$draft" = true ]; then
+    gates_result "$sha" "$tree" SKIPPED "draft: mark the PR ready to gate it"; rm -f "$req"; return 1
+  fi
   [ "$base" = main ] || return 0 # stacked: gated as it is; it syncs once its base has merged
   train_waits "$req" "$head" "$draft" "$repo" && return 1
   git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha" && return 0
@@ -1764,9 +1867,16 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   [ -f "$req" ]
 }
 
-train_merge() { # train_merge <pr> <sha> <tree> <repo>: merge a PR that just passed, if every rule holds
-  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held child why
-  git --git-dir="$repo" fetch -q origin 2>/dev/null || true
+train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold until server-side tree enforcement exists
+  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held why
+  git --git-dir="$repo" fetch -q origin 2>/dev/null || {
+    gates_result "$sha" "$tree" HELD "passed, not merged: fetch failed; current main is unknown"
+    return 1
+  }
+  [ "$(git --git-dir="$repo" rev-parse "$sha^{tree}")" = "$tree" ] || {
+    gates_result "$sha" "$tree" HELD "passed, not merged: stale or mismatched tree evidence"
+    return 1
+  }
   for i in 1 2 3; do # GitHub computes mergeability lazily: UNKNOWN right after a push
     info=$(train_pr "$pr") || return 1
     read -r state head branch base draft merge <<<"$info"
@@ -1796,17 +1906,11 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: merge a PR that just pas
     [[ "$why" == "main moved during the run"* ]] && train_requeue "$pr" "$sha" "$tree" "$repo"
     return 1
   fi
-  if gh pr merge "$pr" --repo "$TRAIN_REPO" --merge --match-head-commit "$sha" >/dev/null 2>&1; then
-    gates_result "$sha" "$tree" MERGED "PR #$pr merged by the train after its gate passed on ${sha:0:7}"
-    rm -f "$GATES_DIR/held/$pr"
-    # PRs stacked on this one now belong on main (their next queued run merges main in).
-    for child in $(gh pr list --repo "$TRAIN_REPO" --base "$branch" --state open --json number -q '.[].number' 2>/dev/null); do
-      gh pr edit "$child" --repo "$TRAIN_REPO" --base main >/dev/null 2>&1 && echo "Retargeted PR #$child to main."
-    done
-    phone -key "train-merged" -every 1m "Gauss: merged #$pr" "PR #$pr passed its checks and is merged into main."
-    return 0
-  fi
-  gates_result "$sha" "$tree" HELD "passed, but gh pr merge refused it"
+  # The PR merge API's expected head does not pin main. A second fetch, local lock,
+  # or checking the merge after it happened cannot prevent an untested tree landing.
+  # No automatic merge until server-side current-base/tested-tree enforcement is
+  # provisioned and verified, including mandatory Mac checks (GAU-256 / GAU-258).
+  gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
   return 1
 }
 
@@ -1824,6 +1928,9 @@ gates_show_result() { # gates_show_result <checkout-dir>|<commit>: the latest li
   line=$(awk -v t="$tree" 'index($2, t) == 1 || index($3, t) == 1' "$GATES_RESULTS" 2>/dev/null | tail -1)
   [ -n "$line" ] || { echo "No gate result or request for $arg."; return 1; }
   echo "$line"
+  # A HELD line is a pass waiting for a person, except "HELD not admitted": that run never started.
+  [[ "$line" == *" HELD not admitted "* ]] && return 1
+  [[ "$line" == *" HELD passed, not merged: stale or mismatched tree evidence"* ]] && return 1 # GAU-256: never trusted
   case $(echo "$line" | cut -d' ' -f4) in PASSED|MERGED|HELD) return 0 ;; SKIPPED) [[ "$line" == *" already passed: "* ]] ;; *) return 1 ;; esac
 }
 
@@ -1906,7 +2013,7 @@ gates_waiting() { # gates waiting: open PRs whose head passed its gates and that
     if [ "$draft" = true ]; then echo "    next: mark it ready (gh pr ready $num), then: $0 gates enqueue $sha --pr $num"
     elif [ "$ms" = DIRTY ]; then echo "    next: it conflicts with main: merge main into it by hand, then enqueue the new head with --pr $num"
     elif [ "$contains" = no ]; then echo "    next: main moved past it: $0 gates enqueue $sha --pr $num"
-    elif [ "$ms" = CLEAN ]; then echo "    next (your call): gh pr merge $num --repo $TRAIN_REPO --merge --match-head-commit $sha"
+    elif [ "$ms" = CLEAN ]; then echo "    next: server-side current-base and tested-tree enforcement must be verified before merging"
     else echo "    next: GitHub says $ms; fix that first"; fi
   done <<<"$heads"
   [ $n -gt 0 ] || echo "Nothing passed and waiting."
@@ -1921,7 +2028,9 @@ gates_status() {
     echo "queued: $(req_get "$f" sha | cut -c1-7) by $(req_get "$f" by) since $(date -r "$(req_get "$f" queued)" '+%F %H:%M')"
   done
   [ $n -gt 0 ] || echo "queue: empty"
-  if gatebox_trusted; then echo "gatebox: $GATEBOX screens each request first; a pass lets the train merge after the ops tests here (no deploy record)"
+  echo "automatic merging: HELD until server-side current-base and tested-tree enforcement is verified"
+  if gatebox_ops; then echo "gatebox: $GATEBOX screens each request first; a pass supplies merge-only evidence after the ops tests, there when it has the tools, else here (no deploy record)"
+  elif gatebox_trusted; then echo "gatebox: $GATEBOX screens each request first; a pass supplies merge-only evidence after the ops tests here (no deploy record)"
   elif [ -n "$GATEBOX" ]; then echo "gatebox: $GATEBOX screens each request first"; else echo "gatebox: off (all gates run here)"; fi
   tail -5 "$GATES_RESULTS" 2>/dev/null || true
 }
@@ -2001,51 +2110,14 @@ deploy_power_short() { # prints why the power can't carry a deploy, or nothing
   watts=$(pmset -g ac 2>/dev/null | sed -n 's/^ *Wattage = \([0-9]*\)W.*/\1/p')
   [ -z "$watts" ] || [ "$watts" -ge 20 ] || echo "battery ${pct}% on a ${watts} W charger"
 }
-carry_checkout() { # carry_checkout <dir> <to sha>: check out <to>; git never touches runtime data whose tracking changes
-  # GAU-211: data/bedrock/telemetry.jsonl was tracked and is now ignored, and the running backend
-  # appends to it by path (fs.appendFile). Across that commit a plain checkout refuses (changed
-  # file) or deletes it (unchanged), and going back silently replaces live's copy with the committed
-  # one (git overwrites ignored files). Moving it aside loses what is appended meanwhile, so the
-  # file never moves: for each data/ or ml/models/ path that only one side tracks, the index is set
-  # to what <to> has (git then keeps the working file as it is, same inode), and a path leaving the
-  # tree is excluded for this one command (else git refuses over an "untracked" file).
-  # Safety net: a hard link beside the file. If git removes the file all the same, the link goes
-  # back in its place. Nothing here deletes data: in doubt both copies stay and a person decides.
-  local dir=$1 to=$2 p f mode blob excl rc=0 _
-  local -a paths=()
-  while IFS= read -r p; do
-    f="$dir/$p"
-    if [ -e "$f.gauss-keep" ] && [ ! -e "$f" ]; then mv "$f.gauss-keep" "$f" || return 1; fi # an earlier run stopped before putting it back
-    [ -f "$f" ] || continue
-    if [ ! -e "$f.gauss-keep" ]; then ln "$f" "$f.gauss-keep" || return 1
-    elif ! [ "$f" -ef "$f.gauss-keep" ]; then
-      echo "$f.gauss-keep is live data left by an earlier checkout and differs from $p: keep the right one by hand (move it to $p), then retry." >&2; return 1
-    fi
-    paths+=("$p")
-  done < <(git -C "$dir" diff --name-only --no-renames --diff-filter=AD HEAD "$to" -- data ml/models)
-  excl=$(mktemp "${TMPDIR:-/tmp}/gauss-carry.XXXXXX") || return 1
-  for p in ${paths[@]+"${paths[@]}"}; do
-    if read -r mode _ blob _ < <(git -C "$dir" ls-tree "$to" -- "$p") && [ -n "$blob" ]; then
-      git -C "$dir" update-index --add --cacheinfo "$mode,$blob,$p" || rc=1
-    else
-      git -C "$dir" update-index --force-remove -- "$p" || rc=1; printf '/%s\n' "$p" >>"$excl"
-    fi
-  done
-  [ $rc != 0 ] || git -C "$dir" -c core.excludesFile="$excl" checkout -q --detach "$to" || rc=1
-  rm -f "$excl"
-  for p in ${paths[@]+"${paths[@]}"}; do
-    f="$dir/$p"
-    [ $rc = 0 ] || git -C "$dir" reset -q -- "$p" >/dev/null 2>&1 || true # refused: the index describes HEAD again
-    if [ "$f" -ef "$f.gauss-keep" ]; then rm -f "$f.gauss-keep" # untouched: drop the second name, the data stays
-    elif [ ! -e "$f" ] || [ "$(git -C "$dir" hash-object -- "$f")" = "$(git -C "$dir" rev-parse -q --verify "$to:$p")" ]; then
-      mv -f "$f.gauss-keep" "$f" || return 1 # git removed it, or wrote the committed copy (still in git) over it
-      echo "git touched $p during the checkout: live's copy is back in place." >&2
-    else
-      echo "warning: $p was replaced during the checkout (not by git); the earlier data is kept as $f.gauss-keep. Compare the two before the next deploy." >&2
-    fi
-  done
-  return $rc
+carry_checkout() { # shared runtime-data preservation, including npm deploy and rollback
+  # Keep a snapshot across activation/rollback even if the target predates the helper.
+  if [ -z "${CARRY_CHECKOUT_SCRIPT:-}" ]; then
+    CARRY_CHECKOUT_SCRIPT=$(cat "$(dirname "${BASH_SOURCE[0]}")/../release/protected-checkout.sh") || return 1
+  fi
+  bash -s -- "$@" <<<"$CARRY_CHECKOUT_SCRIPT"
 }
+
 switch_live() { # switch_live <dir> <from sha> <to sha>: check out, npm ci if the lockfile or Node changed, reinstall
   carry_checkout "$1" "$3" || return 1
   if [ ! -d "$1/node_modules" ] || ! git -C "$1" diff --quiet "$2" "$3" -- package-lock.json || node_changed "$1"; then
@@ -2642,7 +2714,7 @@ case "${1:-}" in
       record) gates_record "${3:-}" ;;
       enqueue) gates_enqueue "${@:3}" ;;
       run) gates_run "${3:-}" ;;
-      run-one) gates_run_one "${3:?}" "${4:-}" "${5:-}" ;;
+      run-one) gates_run_one "${3:?}" "${4:-}" "${5:-}" "${6:-}" ;;
       result) if [ "${3:-}" = status ]; then gates_status; else gates_show_result "${3:-}"; fi ;;
       passed) gates_passed "${3:-}" ;;
       why) gates_why "${3:-}" ;;
@@ -2650,6 +2722,7 @@ case "${1:-}" in
       queue) gates_queue ;;
       priority) gates_priority "${3:-}" "${4:-front}" ;;
       waiting) gates_waiting ;;
+      evidence) gates_resolve "${3:?usage: gates evidence <commit|checkout>}" && gate_record "$G_TREE" ;;
       *) for f in "$GATES_DIR"/*.json; do [ -f "$f" ] && gates_summary "$f"; done; true ;;
     esac
     ;;

@@ -230,13 +230,28 @@ jobs:
   status-check:
     name: Release Pipeline Status
     runs-on: ubuntu-latest
-    needs: [build, auto-version, database-migration-check, health-check]
+    needs: [build, auto-version, database-migration-check, health-check, validate-release-readiness]
     if: always()
     steps:
       - name: Check pipeline status
+        env:
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_EVENT: ${{ github.event_name }}
         run: |
-          if [ "${{ needs.build.result }}" != "success" ]; then
-            echo "❌ Build failed"
-            exit 1
+          for result in "${{ needs.build.result }}" "${{ needs.database-migration-check.result }}" "${{ needs.health-check.result }}"; do
+            [ "$result" = success ] || { echo "Mandatory release prerequisite: $result"; exit 1; }
+          done
+          # Readiness applies only to release tags; versioning only to pushes on main.
+          readiness="${{ needs.validate-release-readiness.result }}"
+          version="${{ needs.auto-version.result }}"
+          if [[ "$RELEASE_REF" == refs/tags/v* ]]; then
+            [ "$readiness" = success ] || exit 1
+          else
+            [ "$readiness" = skipped ] || exit 1
           fi
-          echo "✅ Release pipeline ready"
+          if [ "$RELEASE_EVENT" = push ] && [ "$RELEASE_REF" = refs/heads/main ]; then
+            [ "$version" = success ] || exit 1
+          else
+            [ "$version" = skipped ] || exit 1
+          fi
+          echo "Release pipeline prerequisites passed"
