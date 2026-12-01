@@ -18,10 +18,11 @@ users:
       - 'command="/usr/local/bin/gauss-gate-run",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDvjuRN/RphHGZOpc8w7dIKNPRK4Bg2zMVLXyRWBdA3C gauss-gatebox@judith'
 
 write_files:
+  # Security updates install by themselves, but the box never reboots by itself (Josh, 1 Dec 2026): a
+  # reboot ends any gate job. Kernel updates wait for a reboot someone chooses.
   - path: /etc/apt/apt.conf.d/52gauss-auto-reboot
     content: |
-      Unattended-Upgrade::Automatic-Reboot "true";
-      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+      Unattended-Upgrade::Automatic-Reboot "false";
   - path: /etc/ssh/sshd_config.d/90-gauss.conf
     content: |
       PasswordAuthentication no
@@ -32,41 +33,262 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/bash
-      # gauss-gate-run <owner/repo> <40-char sha> [ops]: run the gates on that exact commit, print the log,
-      # exit with the gates' status. Called only via the gate user's forced SSH command.
-      # "ops" (GAU-239, sent only for merge-train requests when the Mac's setting is on): after the gates pass,
-      # also run test:ops in a git checkout of the commit if every tool it needs is here, then print
-      # "ops rc=N in S s on <sha>", or "ops skipped: no <tools>". The exit status is still the gates' status.
+      # gauss-gate-run v3: the gate user's forced SSH command. Runs the gates on one exact commit of an allowlisted
+      # public repo as a durable job that outlives the SSH session (GAU-239 follow-up, 1 Dec 2026: on 25 Nov a cut
+      # SSH session ended the run on Talos, nothing was kept there, and the Mac ran the same gates again).
+      # Requests (SSH_ORIGINAL_COMMAND; anything else exits 64 "repo not allowed: <first word>"):
+      #   Pallas117/Constellation <sha40> [ops] [run=<hex>]  submit or attach. A job that is queued or running is
+      #        attached (never started twice); a finished job with the same run token (or none) prints its log and
+      #        exits with its stored status (no rerun); a different token reruns it (the old run is kept beside it).
+      #        Output as v2: the log, then "gates rc=N in S s on <sha>" and, with ops, "ops rc=N ..." / "ops skipped".
+      #   status <sha40> [ops]          one line: "job <id> none|queued|running|done|error|lost|gaveup [rc=N] secs=S log=B"
+      #   log <sha40> [ops] [n]         the last n (default 200, at most 2000) lines of that job's log
+      #   ping                          "ready v3 node=... disk_free=NG mem_avail=NG lock=free|held job=<id>|-" (0)
+      #                                 or "not-ready v3 <why> ..." (75)
+      # Exit: the gates' status (0, 1-63, 124 = time limit); 64 bad request; 65 sha not on GitHub; 69 fetch failed;
+      # 70 no work dir; 75 busy, lost three times, or not ready.
+      # Durable record per job: <home>/jobs/<sha>[-ops]/{state,pid,rc,run,result,log}. One heavy job at a time
+      # (flock on <home>/.lock, taken by the detached job). Each log is capped (first 6 MB + last 2000 lines).
+      # Finished jobs are kept 14 days and at least the newest 100; queued, running and lost jobs are never removed.
+      # A job's work tree (a copy of the commit plus node_modules) is removed when it ends; its log and status stay.
+      # It never reboots, shuts down, or uses sudo or systemctl.
       set -uo pipefail
-      read -r repo sha opt _ <<<"${SSH_ORIGINAL_COMMAND:-$*}"
-      case "$repo" in Pallas117/Constellation) ;; *) echo "repo not allowed: $repo"; exit 64 ;; esac
-      [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "need a full 40-char sha"; exit 64; }
-      case "${opt:-}" in "" | ops) ;; *) echo "option not allowed: $opt"; exit 64 ;; esac
-      exec 9>/home/gate/.lock; flock -w 3600 9 || { echo "busy"; exit 75; }
-      mirror=/home/gate/mirror/${repo//\//_}.git
-      [ -d "$mirror" ] || git clone -q --mirror "https://github.com/$repo.git" "$mirror"
-      git -C "$mirror" fetch -q origin "+refs/heads/*:refs/heads/*" "+refs/pull/*/head:refs/pull/*/head" || exit 69
-      git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "sha not on GitHub: $sha"; exit 65; }
-      work=$(mktemp -d /home/gate/work.XXXXXX); ops=""; trap 'rm -rf "$work" ${ops:+"$ops"}' EXIT
-      git -C "$mirror" archive "$sha" | tar -x -C "$work"
-      cd "$work" || exit 70
-      echo "gates on $repo@$sha ($(nproc) cpu, $(free -g | awk '/Mem/{print $2}') GB)"
-      start=$SECONDS
-      npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build
-      rc=$?
-      echo "gates rc=$rc in $((SECONDS - start)) s on $sha"
-      if [ "$rc" = 0 ] && [ "${opt:-}" = ops ]; then
-        # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
-        miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
-        if [ -n "$miss" ]; then echo "ops skipped: no$miss"; else
-          ops=$(mktemp -d /home/gate/ops.XXXXXX); start=$SECONDS; orc=0
-          if git clone -q --shared --no-checkout "$mirror" "$ops/c" && git -C "$ops/c" checkout -q --detach "$sha"; then
-            (cd "$ops/c" && timeout 900 npm run test:ops) || orc=$?
-          else orc=70; fi
-          echo "ops rc=$orc in $((SECONDS - start)) s on $sha"
-        fi
+      VERSION=v3
+      self=$(readlink -f "$0")
+      # Test overrides (gauss-gate-run.test.sh) apply only outside SSH: sshd always sets SSH_CONNECTION for the
+      # forced command, and accepts no client environment besides LANG/LC_* (Debian's AcceptEnv default).
+      if [ -z "${SSH_CONNECTION:-}" ] && [ -n "${GAUSS_GATE_TEST_HOME:-}" ]; then
+        GH=$GAUSS_GATE_TEST_HOME; ORIGIN_URL=${GAUSS_GATE_TEST_ORIGIN:-}; JOB_S=${GAUSS_GATE_TEST_JOB_S:-1800}
+        NAP=${GAUSS_GATE_TEST_NAP:-1}; MIN_DISK_G=${GAUSS_GATE_TEST_MIN_DISK_G:-5}; KEEP_N=${GAUSS_GATE_TEST_KEEP_N:-100}
+        KEEP_DAYS=${GAUSS_GATE_TEST_KEEP_DAYS:-14}; LOG_HEAD=${GAUSS_GATE_TEST_LOG_HEAD:-6291456}
+        export PATH="${GAUSS_GATE_TEST_PATH:+$GAUSS_GATE_TEST_PATH:}$PATH"
+      else
+        GH=/home/gate; ORIGIN_URL=""; JOB_S=1800; NAP=1; MIN_DISK_G=5; KEEP_N=100; KEEP_DAYS=14; LOG_HEAD=6291456
+        # Node 26 from /opt/node26 first where it exists (Talos); the system Node stays as it is.
+        export PATH=/opt/gate-venv/bin:/opt/node26/bin:/usr/local/bin:/usr/bin:/bin
       fi
-      exit $rc
+      JOBS=$GH/jobs; KEEP_LINES=2000; MAX_RESTARTS=2; LOCK_WAIT_S=3600
+      REPO=Pallas117/Constellation
+
+      put() { printf '%s\n' "$2" >"$1.$BASHPID.tmp" && mv -f "$1.$BASHPID.tmp" "$1"; } # put <file> <value>: atomic write
+      get() { cat "$1" 2>/dev/null || true; }
+      num() { local v; v=$(get "$1"); [[ "$v" =~ ^[0-9]+$ ]] && echo "$v" || echo 0; } # num <file>: its number, or 0
+      alive() { # alive <pid> <id>: that pid is this job's detached runner
+        [[ "${1:-}" =~ ^[0-9]+$ ]] && [ -r "/proc/$1/cmdline" ] && tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -cF "__job $2 " >/dev/null # grep -q could SIGPIPE tr under pipefail
+      }
+      state_of() { # state_of <id>: none|queued|running|done|error|gaveup|lost (queued/running with no runner = lost)
+        local d=$JOBS/$1 s
+        [ -d "$d" ] || { echo none; return; }
+        s=$(get "$d/state")
+        case "$s" in
+          queued | running) alive "$(get "$d/pid")" "$1" && echo "$s" || echo lost ;;
+          done | error | gaveup) echo "$s" ;;
+          *) echo lost ;;
+        esac
+      }
+
+      cap_log() { # stdin -> stdout: the first LOG_HEAD bytes, then only the last KEEP_LINES lines (printed at the end)
+        awk -v max="$LOG_HEAD" -v keep="$KEEP_LINES" '
+          !over && n + length($0) + 1 <= max { print; fflush(); n += length($0) + 1; next }
+          { over = 1; d++; r[d % keep] = $0 }
+          END { if (d) { s = d > keep ? d - keep + 1 : 1
+                         if (s > 1) print "[gauss-gate-run: log capped at " max " bytes; " s - 1 " lines dropped]"
+                         for (i = s; i <= d; i++) print r[i % keep] } }'
+      }
+
+      prune() { # under the heavy lock: finished jobs past KEEP_DAYS beyond the newest KEEP_N; v2's leftover trees
+        local n=0 st d
+        while IFS= read -r st; do
+          n=$((n + 1)); [ "$n" -le "$KEEP_N" ] && continue
+          case "$(get "$st")" in done | error | gaveup) ;; *) continue ;; esac
+          [ -n "$(find "$st" -mtime +"$KEEP_DAYS" 2>/dev/null)" ] || continue
+          d=${st%/state}; [ "${d#"$JOBS"/}" != "$d" ] && rm -rf -- "$d"
+        done < <(ls -1t "$JOBS"/*/state 2>/dev/null)
+        # v2 left work.XXXXXX/tmp.XXXXXX trees (no log was ever kept in them) when a run was cut off.
+        rm -rf "$GH"/work.?????? "$GH"/tmp.?????? "$GH"/ops.?????? 2>/dev/null
+      }
+
+      gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the result lines; sets RAN=1 once npm ran
+        local id=$1 sha=$2 opt=$3 d=$JOBS/$1 mirror=$GH/mirror/${REPO//\//_}.git url try rc orc start miss
+        url=${ORIGIN_URL:-https://github.com/$REPO.git}
+        for try in 1 2 3; do
+          { [ -d "$mirror" ] || git clone -q --mirror "$url" "$mirror"; } &&
+            git -C "$mirror" fetch -q origin "+refs/heads/*:refs/heads/*" "+refs/pull/*/head:refs/pull/*/head" && break
+          [ "$try" = 3 ] && { echo "fetch failed after 3 tries"; return 69; }
+          echo "fetch failed (try $try of 3); again in $(( (try == 1 ? 10 : 30) * NAP )) s"; sleep $(( (try == 1 ? 10 : 30) * NAP ))
+        done
+        git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "sha not on GitHub: $sha"; return 65; }
+        rm -rf "$d/work" "$d/tmp"; mkdir -p "$d/work" "$d/tmp" || return 70
+        export TMPDIR=$d/tmp # on disk: /tmp may be RAM (Talos has 7.4 GB)
+        git -C "$mirror" archive "$sha" | tar -x -C "$d/work" || return 70
+        cd "$d/work" || return 70
+        echo "gates on $REPO@$sha ($(nproc) cpu, $(free -g | awk '/Mem/{print $2}') GB, node $(node -v 2>/dev/null)) [$VERSION job $id]"
+        RAN=1; start=$SECONDS; rc=0
+        # timeout signals its whole process group, so test runners started by npm stop too.
+        timeout -k 30 "$JOB_S" bash -c 'npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build' || rc=$?
+        if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then rc=124; echo "gates rc=124 in $((SECONDS - start)) s on $sha (time limit ${JOB_S} s)"
+        else echo "gates rc=$rc in $((SECONDS - start)) s on $sha"; fi
+        if [ "$rc" = 0 ] && [ "$opt" = ops ]; then
+          # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
+          miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
+          if [ -n "$miss" ]; then echo "ops skipped: no$miss"; else
+            start=$SECONDS; orc=0
+            if git clone -q --shared --no-checkout "$mirror" "$d/work/.ops" && git -C "$d/work/.ops" checkout -q --detach "$sha"; then
+              (cd "$d/work/.ops" && timeout -k 30 900 npm run test:ops) || orc=$?
+            else orc=70; fi
+            echo "ops rc=$orc in $((SECONDS - start)) s on $sha"
+          fi
+        fi
+        return "$rc"
+      }
+
+      job_main() { # job_main <id> <sha> <opt>: the detached job (setsid, no terminal, no SSH channel)
+        local id=$1 sha=$2 opt=$3 d=$JOBS/$1 rc=75 ran=0 final
+        cd "$d" || exit 70
+        put "$d/pid" "$$"
+        # Everything the job prints goes through the cap into its log. A plain pipeline: bash waits for the
+        # cap to finish writing before the status below is set, so a reader never sees "done" before the log.
+        {
+          echo "[gauss-gate-run $VERSION] job $id queued $(date -u +%FT%TZ)"
+          exec 9>"$GH/.lock"
+          if flock -w "$LOCK_WAIT_S" 9; then
+            put "$d/state" running; put "$d/started" "$(date +%s)"
+            echo "[gauss-gate-run $VERSION] job $id running $(date -u +%FT%TZ)"
+            prune
+            RAN=0; rc=0; gates "$id" "$sha" "$opt" || rc=$?
+          else
+            echo "busy: another gate job held the lock for $LOCK_WAIT_S s"; RAN=0; rc=75
+          fi
+          cd "$d" || true; rm -rf "$d/work" "$d/tmp"
+          echo "[gauss-gate-run $VERSION] job $id ended rc=$rc $(date -u +%FT%TZ)"
+          put "$d/.exit" "$rc $RAN"
+        } 2>&1 | cap_log >>"$d/log"
+        read -r rc ran <"$d/.exit" 2>/dev/null || { rc=75; ran=0; }
+        grep -E '^(gates rc=|ops rc=|ops skipped)' "$d/log" >"$d/result.tmp" 2>/dev/null; mv -f "$d/result.tmp" "$d/result"
+        final=error; [ "$ran" = 1 ] && final=done
+        put "$d/rc" "$rc"; put "$d/ended" "$(date +%s)"; put "$d/state" "$final"
+        exit 0
+      }
+
+      start_job() { # start_job <id> <sha> <opt> <run>: under the submit lock; the job is not tied to this session
+        local d=$JOBS/$1
+        mkdir -p "$d"; put "$d/state" queued; put "$d/run" "$4"; put "$d/submitted" "$(date +%s)"; rm -f "$d/rc" "$d/result"
+        # fd 8 is the submit lock: the job must not inherit it, or every later submit would wait on it.
+        env -u SSH_ORIGINAL_COMMAND setsid "$self" __job "$1" "$2" "${3:--}" </dev/null >/dev/null 2>&1 8>&- 9>&- &
+        put "$d/pid" "$!" # setsid runs in place (a background child is no group leader), and the job rewrites it
+      }
+
+      attach() { # attach <id>: print the log from the start as it grows; exit with the job's status when it ends
+        local id=$1 d=$JOBS/$1 off=0 size s
+        while :; do
+          size=$(stat -c %s "$d/log" 2>/dev/null || echo 0)
+          if [ "$size" -gt "$off" ]; then tail -c +"$((off + 1))" "$d/log" | head -c "$((size - off))"; off=$size; fi
+          s=$(state_of "$id")
+          case "$s" in queued | running) sleep 1; continue ;; esac
+          size=$(stat -c %s "$d/log" 2>/dev/null || echo 0) # drain what was written as it ended
+          [ "$size" -gt "$off" ] && tail -c +"$((off + 1))" "$d/log" | head -c "$((size - off))"
+          case "$s" in
+            done | error) s=$(get "$d/rc"); exit "${s:-75}" ;;
+            gaveup) echo "job $id lost $((MAX_RESTARTS + 1)) times; not started again"; exit 75 ;;
+            *) echo "job $id lost (its runner is gone)"; exit 75 ;;
+          esac
+        done
+      }
+
+      submit() { # submit <sha> <opt> <run>
+        local sha=$1 opt=$2 run=$3 id d s r
+        id=$sha${opt:+-$opt}; d=$JOBS/$id
+        mkdir -p "$JOBS" || exit 70
+        exec 8>"$GH/.submit.lock"; flock -w 30 8 || { echo "busy: submit lock"; exit 75; }
+        s=$(state_of "$id")
+        case "$s" in
+          none) start_job "$id" "$sha" "$opt" "$run" ;;
+          queued | running) [ -n "$run" ] && [ "$run" != "$(get "$d/run")" ] && echo "[gauss-gate-run] attaching to the run already going for $id" ;;
+          done | error | gaveup)
+            if [ "$s" = error ] || { [ -n "$run" ] && [ "$run" != "$(get "$d/run")" ]; }; then
+              mv "$d" "$d.$(date +%s)" # a new run: keep the old one's log and status beside it
+              start_job "$id" "$sha" "$opt" "$run"
+            fi ;;
+          lost)
+            r=$(get "$d/restarts"); r=${r:-0}
+            rm -rf "$d/work" "$d/tmp"
+            if [ "$r" -ge "$MAX_RESTARTS" ]; then
+              echo "[gauss-gate-run] job $id lost again $(date -u +%FT%TZ) (no runner); work tree removed; giving up" >>"$d/log"
+              put "$d/rc" 75; put "$d/state" gaveup
+            else
+              echo "[gauss-gate-run] job $id lost $(date -u +%FT%TZ) (no runner); work tree removed; restart $((r + 1)) of $MAX_RESTARTS" >>"$d/log"
+              put "$d/restarts" "$((r + 1))"; start_job "$id" "$sha" "$opt" "$(get "$d/run")"
+            fi ;;
+        esac
+        exec 8>&-
+        attach "$id"
+      }
+
+      status() { # status <id>
+        local id=$1 d=$JOBS/$1 s rc secs=0 now
+        s=$(state_of "$id"); now=$(date +%s)
+        [ "$s" = none ] && { echo "job $id none"; return 0; }
+        rc=$(get "$d/rc")
+        case "$s" in
+          done | error | gaveup) secs=$(( $(num "$d/ended") - $(num "$d/started") )) ;;
+          running) secs=$(( now - $(num "$d/started") )) ;;
+          *) secs=$(( now - $(num "$d/submitted") )) ;;
+        esac
+        [ "$secs" -ge 0 ] 2>/dev/null || secs=0
+        echo "job $id $s${rc:+ rc=$rc} secs=${secs:-0} log=$(stat -c %s "$d/log" 2>/dev/null || echo 0)"
+      }
+
+      ping_box() {
+        local node disk mem lock=free job=- st why=""
+        node=$(node -v 2>/dev/null) || node=""
+        disk=$(df -Pk "$GH" 2>/dev/null | awk 'NR==2{print int($4/1048576)}'); disk=${disk:-0}
+        mem=$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo 2>/dev/null); mem=${mem:-0}
+        ( flock -n 9 ) 9>>"$GH/.lock" 2>/dev/null || lock=held
+        for st in "$JOBS"/*/state; do # the job whose runner is alive, not just a state file that says running
+          [ -e "$st" ] || break; [ "$(get "$st")" = running ] || continue
+          st=${st%/state}; st=${st##*/}; [ "$(state_of "$st")" = running ] && { job=$st; break; }
+        done
+        [ -n "$node" ] || why+=" no-node"
+        command -v git >/dev/null 2>&1 || why+=" no-git"
+        [ "$disk" -ge "$MIN_DISK_G" ] || why+=" low-disk"
+        mkdir -p "$JOBS" 2>/dev/null && [ -w "$JOBS" ] || why+=" jobs-not-writable"
+        if [ -z "$why" ]; then echo "ready $VERSION node=$node disk_free=${disk}G mem_avail=${mem}G lock=$lock job=$job"; return 0; fi
+        echo "not-ready $VERSION${why} node=${node:-none} disk_free=${disk}G mem_avail=${mem}G lock=$lock job=$job"; return 75
+      }
+
+      # Internal: the detached job. Only argv carries __job, and sshd never passes argv to a forced command.
+      if [ "${1:-}" = __job ] && [ -z "${SSH_ORIGINAL_COMMAND+x}" ]; then
+        [[ "${2:-}" =~ ^[0-9a-f]{40}(-ops)?$ ]] || exit 64
+        o=${4:-}; [ "$o" = - ] && o=""
+        job_main "$2" "$3" "$o"
+      fi
+
+      req=${SSH_ORIGINAL_COMMAND:-$*}
+      read -r w1 w2 w3 w4 w5 <<<"$req" # never expanded or evaluated: each word is matched below
+      sha_ok() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "need a full 40-char sha"; exit 64; }; }
+      w3=${w3:-}; w4=${w4:-}; w5=${w5:-}
+      case "${w1:-}" in
+        ping) [ -z "${w2:-}" ] || { echo "ping takes no arguments"; exit 64; }; ping_box; exit ;;
+        status)
+          sha_ok "${w2:-}"; case "$w3" in "" | ops) ;; *) echo "option not allowed: $w3"; exit 64 ;; esac
+          [ -z "$w4$w5" ] || { echo "too many words"; exit 64; }
+          status "$w2${w3:+-$w3}"; exit ;;
+        log)
+          sha_ok "${w2:-}"; o=""; n=200
+          if [ "$w3" = ops ]; then o=ops; w3=$w4; w4=$w5; w5=""; fi
+          if [ -n "$w3" ]; then [[ "$w3" =~ ^[0-9]{1,6}$ ]] || { echo "line count must be a number"; exit 64; }; n=$((10#$w3)); fi
+          [ -z "$w4$w5" ] || { echo "too many words"; exit 64; }
+          [ "$n" -gt 2000 ] && n=2000; [ "$n" -lt 1 ] && n=1
+          id=$w2${o:+-$o}; [ -f "$JOBS/$id/log" ] || { echo "job $id none"; exit 0; }
+          tail -n "$n" "$JOBS/$id/log"; exit 0 ;;
+        "$REPO")
+          sha_ok "${w2:-}"; o=""; run=""
+          if [ "$w3" = ops ]; then o=ops; w3=$w4; w4=$w5; w5=""; fi
+          if [ -n "$w3" ]; then [[ "$w3" =~ ^run=[0-9a-f]{8,32}$ ]] || { echo "option not allowed: $w3"; exit 64; }; run=${w3#run=}; fi
+          [ -z "$w4$w5" ] || { echo "too many words"; exit 64; }
+          submit "$w2" "$o" "$run" ;;
+        *) echo "repo not allowed: ${w1:-}"; exit 64 ;;
+      esac
 
 runcmd:
   # Node 26 LTS (.nvmrc) for this machine's architecture (arm64 on Oracle A1, x64 on DigitalOcean),

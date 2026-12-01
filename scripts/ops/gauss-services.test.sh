@@ -66,7 +66,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -723,7 +723,17 @@ rm -f "$(grep -l "sha=$N" "$GQ"/*.req)"
 # exit code; "say" adds the "gates rc=N in S s on <sha>" line gauss-gate-run prints after the gates ran
 # ("anon" leaves the commit out of it, as an older gauss-gate-run would).
 # With "ops" asked (GBOPS): pass, fail, skip (a tool missing), anon (no commit named), other (another commit); unset = an older gauss-gate-run.
-stub ssh 'echo "ssh $*" >>"$ACTIONS"; a=${@: -1}; read -r _ s o _ <<<"$a"; case "$GBRC" in hang) sleep 5; exit 0 ;; say*) r=${GBRC#say}; [ -f "$HOME/gatebox-out" ] && cat "$HOME/gatebox-out"; echo "gates rc=$r in 90 s on $s"
+stub tailscale 'echo "pong from talos (100.1.2.3) via ${TSVIA:-DERP(sin)} in 120ms"'
+stub ssh 'echo "ssh $*" >>"$ACTIONS"; a=${@: -1}; read -r _ s o _ <<<"$a"
+case "$a" in # v3 verbs; unset GBPING/GBSTATUS/GBID = a v2 runner, which refuses them
+  ping) [ -n "$GBPING" ] || { echo "repo not allowed: ping"; exit 64; }; echo "$GBPING"; case "$GBPING" in ready*) exit 0 ;; *) exit 75 ;; esac ;;
+  status*) [ -n "$GBSTATUS" ] || { echo "repo not allowed: status"; exit 64; }
+    n=$(cat "$HOME/gbst.n" 2>/dev/null || echo 0); echo $((n + 1)) >"$HOME/gbst.n"; w=($GBSTATUS); [ "$n" -lt "${#w[@]}" ] || n=$((${#w[@]} - 1))
+    [ "${w[$n]}" = down ] && exit 255; echo "job $s ${w[$n]} secs=1 log=1"; exit 0 ;;
+  id) [ -n "$GBID" ] && { echo "$GBID"; exit 0; }; echo "repo not allowed: id"; exit 64 ;;
+esac
+if [ -n "$GBSEQ" ]; then n=$(cat "$HOME/gbseq.n" 2>/dev/null || echo 0); echo $((n + 1)) >"$HOME/gbseq.n"; w=($GBSEQ); [ "$n" -lt "${#w[@]}" ] || n=$((${#w[@]} - 1)); GBRC=${w[$n]}; fi
+case "$GBRC" in hang) sleep 5; exit 0 ;; say*) r=${GBRC#say}; [ -f "$HOME/gatebox-out" ] && cat "$HOME/gatebox-out"; echo "gates rc=$r in 90 s on $s"
   if [ "$r" = 0 ] && [ "$o" = ops ]; then case "$GBOPS" in pass) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on $s" ;; fail) echo "gauss-services: 6 passed, 1 failed"; echo "ops rc=1 in 60 s on $s" ;;
     skip) echo "ops skipped: no plutil" ;; anon) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s" ;; other) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on 0000000000000000000000000000000000000000" ;; esac; fi; exit "$r" ;; anon*) r=${GBRC#anon}; echo "gates rc=$r in 90 s"; exit "$r" ;; *) echo "ssh: connect to host gatebox port 22: Operation timed out" >&2; exit "${GBRC:-255}" ;; esac'
 : >"$T/gatebox-key"
@@ -731,7 +741,7 @@ g checkout -q --detach "$E"; echo gb1 >"$LIVE/backend/server.ts"; g commit -qam 
 (cd "$LIVE" && run gates enqueue "$GB1" >/dev/null 2>&1)
 out=$(GAUSS_GATEBOX=gatebox GBRC=say1 run gates run 2>&1)
 [ "$(tail -1 "$GR" | cut -d' ' -f2,4-7)" = "$GB1 FAILED on gatebox gatebox" ] && [ -z "$(ls "$GQ")" ] && ! grep -q '^heavy ' "$T/actions" \
-  && grep -q "^ssh .*-o BatchMode=yes .*gate@gatebox Pallas117/Constellation $GB1\$" "$T/actions" && [ ! -f "$WD/gates/$(tree_of "$GB1").json" ]
+  && grep -q "^ssh .*-o BatchMode=yes .*gate@gatebox Pallas117/Constellation $GB1 run=[0-9a-f]*\$" "$T/actions" && [ ! -f "$WD/gates/$(tree_of "$GB1").json" ]
 expect "gates run: a commit the gatebox fails is FAILED without a local run, and no deploy record is written" $?
 # gates why: a gatebox failure is named in the result line, and diagnosed with the known cause and its fix
 printf '%s\n' 'ok 1' '✖ failing tests:' '' '✖ telemetry_descriptor.json is the current .proto (56.69ms)' >"$T/home/gatebox-out"
@@ -800,7 +810,7 @@ newgb() { g checkout -q --detach "$E"; echo "$1" >"$LIVE/backend/server.ts"; g c
 stub gbprobe 'echo "probe $1" >>"$ACTIONS"; [ "$1" = talos.local ]'
 GB6=$(newgb gb6); (cd "$LIVE" && run gates enqueue "$GB6" >/dev/null 2>&1)
 out=$(GAUSS_GATEBOX="192.0.2.9 talos.local" GAUSS_GATEBOX_PROBE="$T/bin/gbprobe" GBRC=say1 run gates run 2>&1)
-grep -q '^probe 192.0.2.9$' "$T/actions" && grep -q "^ssh .*-o HostKeyAlias=192.0.2.9 gate@talos.local Pallas117/Constellation $GB6\$" "$T/actions" \
+grep -q '^probe 192.0.2.9$' "$T/actions" && grep -q "^ssh .*-o HostKeyAlias=192.0.2.9 gate@talos.local Pallas117/Constellation $GB6 run=[0-9a-f]*\$" "$T/actions" \
   && [ "$(tail -1 "$GR" | cut -d' ' -f2,4-7)" = "$GB6 FAILED on gatebox talos.local" ]
 expect "gates run: the first gatebox address that answers is used, and its key is checked against the first address's" $?
 GB7=$(newgb gb7); (cd "$LIVE" && run gates enqueue "$GB7" >/dev/null 2>&1)
@@ -813,7 +823,7 @@ rm -f "$T/home/probes" "$WD/gates/gatebox.down"
 GB8=$(newgb gb8); (cd "$LIVE" && run gates enqueue "$GB8" >/dev/null 2>&1)
 out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_PROBE="$T/bin/gbslow" GAUSS_GATEBOX_WAIT_S=30 GAUSS_GATEBOX_POLL_S=1 GBRC=say1 run gates run 2>&1)
 [[ "$out" == *"gatebox (gatebox) not answering; waiting up to 1 min"* ]] && [[ "$out" == *"gatebox answered at gatebox"* ]] \
-  && grep -q "gate@gatebox Pallas117/Constellation $GB8\$" "$T/actions" && [ ! -f "$WD/gates/gatebox.down" ] \
+  && grep -q "gate@gatebox Pallas117/Constellation $GB8 run=[0-9a-f]*\$" "$T/actions" && [ ! -f "$WD/gates/gatebox.down" ] \
   && [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$GB8 FAILED" ]
 expect "gates run: a gatebox that answers again within the wait screens the commit (no local run)" $?
 # One that stays off is waited for once; the next request gates here at once.
@@ -1009,7 +1019,7 @@ expect "merge only: the ops tests run as a small job (may start on battery), not
 expect "merge only: no deploy record is written and nothing is installed" $?
 Q2=$(tc "$M1" q2.txt q2); mo "$Q2" gb-behind 22
 out=$(GBRC=say0 gbt run gates run 2>&1); N2=$(git --git-dir="$ORIGIN" rev-parse refs/heads/gb-behind)
-[ "$N2" != "$Q2" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M2" "$N2" && grep -q "^ssh .*gate@gatebox Pallas117/Constellation $N2\$" "$T/actions" \
+[ "$N2" != "$Q2" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M2" "$N2" && grep -q "^ssh .*gate@gatebox Pallas117/Constellation $N2 run=[0-9a-f]*\$" "$T/actions" \
   && ! grep -q "^ssh .* $Q2\$" "$T/actions" && grep -q "^[^ ]* $N2 [^ ]* PASSED merge only" "$GR" && train_held 22 "$N2"
 expect "merge only: main is merged in first, and the gatebox screens the head that lands" $?
 Q3=$(tc "$M2" q3.txt q3); mo "$Q3" gb-opsfail 23
@@ -1049,7 +1059,7 @@ expect "gates result status: says when a gatebox pass is trusted for merging" $?
 gbo() { GAUSS_GATEBOX_OPS=ops gbt "$@"; }
 O1=$(tc "$M2" o1.txt o1); mo "$O1" gbo-ok 71
 out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
-grep -q "^ssh .*gate@gatebox Pallas117/Constellation $O1 ops\$" "$T/actions" && ! grep -q '^heavy ' "$T/actions" && [ ! -f "$WD/gates/runs/$O1.ops.log" ] \
+grep -q "^ssh .*gate@gatebox Pallas117/Constellation $O1 ops run=[0-9a-f]*\$" "$T/actions" && ! grep -q '^heavy ' "$T/actions" && [ ! -f "$WD/gates/runs/$O1.ops.log" ] \
   && grep -q "^[^ ]* $O1 [^ ]* PASSED merge only, no deploy record: gatebox gatebox passed ${O1:0:7} (npm ci, test, quality:full, build, test:ops 7 passed, 0 failed); nothing ran here" "$GR" \
   && train_held 71 "$O1" && [ ! -f "$WD/gates/$(tree_of "$O1").json" ] && [ -z "$(ls "$GQ")" ]
 expect "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)" $?
@@ -1062,11 +1072,11 @@ done; [ $ok = 0 ]
 expect "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here" $?
 O3=$(tc "$M2" o3.txt o3); (cd "$LIVE" && run gates enqueue "$O3" >/dev/null 2>&1)
 out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
-grep -q "^ssh .* $O3\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$O3").json" ]
+grep -q "^ssh .* $O3 run=[0-9a-f]*\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$O3").json" ]
 expect "gatebox ops: a request without --pr never asks for them; the full gates run here for the deploy record" $?
 O4=$(tc "$M2" o4.txt o4); (cd "$LIVE" && run gates enqueue "$O4" >/dev/null 2>&1)
 out=$(GBRC=say0 GBOPS=pass GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_OPS=ops run gates run 2>&1)
-grep -q "^ssh .* $O4\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions"
+grep -q "^ssh .* $O4 run=[0-9a-f]*\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions"
 expect "gatebox ops: needs merge trust; without it the gatebox is only asked to screen" $?
 O5=$(tc "$M2" o5.txt o5); mo "$O5" gbo-nolog 73; req=$(ls "$GQ"/*.req)
 gbo run gates run-one "$req" --gatebox-passed "$O5" ops >/dev/null 2>&1; rc=$?
@@ -1088,6 +1098,63 @@ out2=$(SSH_ORIGINAL_COMMAND="Other/repo $O1 ops" bash "$GR_RUN" 2>&1); rc2=$?
 expect "gauss-gate-run: an option other than ops, or another repo, is refused before anything runs" $?
 out=$(bash "$(dirname "$SCRIPT")/gatebox/install-gate-run.sh" --dry-run 2>&1); [[ "$out" == *"+ sudo install -m 0755 -o root -g root "*"/usr/local/bin/gauss-gate-run"* ]]
 expect "install-gate-run.sh --dry-run: prints the sudo install for Josh and runs nothing" $?
+# gauss-gate-run v3 (1 Dec 2026): 25 Nov a cut SSH session ended the run on Talos and the Mac ran the same
+# gates again. Now the job outlives the session; the runner asks its status and reattaches instead.
+gbreset() { rm -f "$T/home/gbseq.n" "$T/home/gbst.n" "$WD/gates/gatebox.down"; }
+subs() { grep -c "gate@gatebox Pallas117/Constellation $1 " "$T/actions"; }
+gbreset; V1=$(newgb v3a); (cd "$LIVE" && run gates enqueue "$V1" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GBPING="ready v3 node=v26 disk_free=60G mem_avail=5G lock=free job=-" GBSEQ="255 say1" GBSTATUS="running" run gates run 2>&1)
+lg="$WD/gates/logs/gatebox-${V1:0:12}.log"
+[[ "$out" == *"connection lost (exit 255), the job is still running; reattaching"* ]] && [ "$(subs "$V1")" = 2 ] \
+  && [ "$(grep -o "$V1 run=[0-9a-f]*" "$T/actions" | sort -u | wc -l | tr -d ' ')" = 1 ] && ! grep -q '^heavy ' "$T/actions" \
+  && [ "$(tail -1 "$GR" | cut -d' ' -f2,4-7)" = "$V1 FAILED on gatebox gatebox" ]
+expect "gatebox v3: a dropped connection reattaches with the same run token; nothing runs here" $?
+grep -q '^=== attempt 1 ' "$lg" && grep -q '^=== attempt 2 ' "$lg" && grep -q "^gates rc=1 in 90 s on $V1" "$lg"
+expect "gatebox v3: every attempt is appended to the commit's log (a retry no longer overwrites it)" $?
+gbreset; V2=$(newgb v3b); (cd "$LIVE" && run gates enqueue "$V2" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TIMEOUT_S=1 GBSEQ="hang hang say1" GBSTATUS="running done" run gates run 2>&1)
+[ "$(subs "$V2")" = 3 ] && ! grep -q '^heavy ' "$T/actions" && [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$V2 FAILED" ] && [[ "$out" == *"the job is done; reattaching"* ]]
+expect "gatebox v3: a quiet connection (142) while the job runs waits for it, then fetches its result" $?
+gbreset; V3=$(newgb v3c); (cd "$LIVE" && run gates enqueue "$V3" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_WAIT_S=1 GAUSS_GATEBOX_RETRY_S=1 GBRC=255 GBSTATUS="down" run gates run 2>&1)
+[ "$(subs "$V3")" -ge 2 ] && [[ "$out" == *"gatebox could not screen ${V3:0:7} (exit 255"* ]] && grep -q '^heavy --wait' "$T/actions" \
+  && grep -q -- "-key gatebox-fallback -every 6h Gates on the Mac Talos could not check ${V3:0:7}" "$T/log"
+expect "gatebox v3: unreachable past the wait: retried with backoff, then gated here with one deduplicated text" $?
+gbreset; V4=$(newgb v3d); (cd "$LIVE" && run gates enqueue "$V4" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_JOB_S=0 GAUSS_GATEBOX_TIMEOUT_S=1 GBRC=hang GBSTATUS="running" run gates run 2>&1)
+[ "$(subs "$V4")" = 1 ] && [[ "$out" == *"exit 142: no answer in 1 s"* ]] && grep -q '^heavy --wait' "$T/actions"
+expect "gatebox v3: a job still running past GATEBOX_JOB_S is left there and gated here" $?
+gbreset; V5=$(newgb v3e); (cd "$LIVE" && run gates enqueue "$V5" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GBRC=say124 run gates run 2>&1)
+[ "$(tail -1 "$GR" | cut -d' ' -f2,4-7)" = "$V5 FAILED on gatebox gatebox" ] && grep -q "time limit on the gatebox" "$GR" && ! grep -q '^heavy ' "$T/actions"
+expect "gatebox v3: the gatebox's own time limit (rc 124) is a recorded failure, not a second run here" $?
+gbreset; V6=$(newgb v3f); (cd "$LIVE" && run gates enqueue "$V6" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GBPING="not-ready v3 low-disk node=v26 disk_free=2G mem_avail=5G lock=free job=-" GBRC=say1 run gates run 2>&1)
+[ "$(subs "$V6")" = 0 ] && [[ "$out" == *"(not-ready v3 low-disk); gating here"* ]] && grep -q -- "-key gatebox-fallback" "$T/log" && grep -q '^heavy --wait' "$T/actions"
+expect "gatebox v3: a box that says not-ready is not sent the commit" $?
+# gates box: the one status command (reach, tunnel, restricted ssh, runner); exit = the first failed stage
+RDY="ready v3 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
+out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" run gates box 2>&1); rc=$?
+[ $rc = 0 ] && [[ "$out" == *"1 reach   ok    gatebox port 22"* && "$out" == *"2 tunnel  ok    relay DERP(sin)"* \
+  && "$out" == *"3 ssh     ok    forced command only"* && "$out" == *"4 runner  ok    $RDY"* ]]; expect "gates box: four stages, all ok" $?
+out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" TSVIA="192.168.88.59:41641" run gates box 2>&1); [[ "$out" == *"2 tunnel  ok    direct (192.168.88.59:41641)"* ]]
+expect "gates box: a direct tailnet path is named" $?
+out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_PROBE="$T/bin/gbdown" run gates box 2>&1); rc=$?; [ $rc = 1 ] && [[ "$out" == *"1 reach   FAIL"* ]] && ! grep -q '^ssh ' "$T/actions"
+expect "gates box: unreachable stops at stage 1 (exit 1), no ssh" $?
+stub tsdown 'echo "timeout waiting for ping"; exit 1'
+out=$(GAUSS_GATEBOX=gatebox GAUSS_TAILSCALE="$T/bin/tsdown" run gates box 2>&1); rc=$?; [ $rc = 2 ] && [[ "$out" == *"2 tunnel  FAIL"* ]]
+expect "gates box: no tailscale reply stops at stage 2" $?
+out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" GBID="uid=997(gate) gid=970(gate)" run gates box 2>&1); rc=$?
+[ $rc = 3 ] && [[ "$out" == *"3 ssh     FAIL  a shell request was not refused"* ]] && grep -q -- "-level urgent -key gatebox-forced-command -every 6h" "$T/log"
+expect "gates box: a gate login that runs a shell command fails stage 3 with an urgent text" $?
+out=$(GAUSS_GATEBOX=gatebox run gates box 2>&1); rc=$?; [ $rc = 4 ] && [[ "$out" == *"4 runner  FAIL  old gauss-gate-run (v2)"* ]]
+expect "gates box: a v2 runner passes stage 3 and fails stage 4 with the install hint" $?
+out=$(GAUSS_GATEBOX=gatebox GBPING="not-ready v3 no-node node=none" run gates box 2>&1); rc=$?; [ $rc = 4 ] && [[ "$out" == *"4 runner  FAIL  not-ready v3 no-node"* ]]
+expect "gates box: a runner that is not ready fails stage 4" $?
+! grep -vE '^\s*#' "$GR_RUN" | grep -Ec '\b(reboot|shutdown|poweroff|halt|sudo|systemctl)\b' >/dev/null \
+  && ! sed -n '/^gatebox_ssh()/,/^gates_box()/p;/^gates_box()/,/^}/p' "$SCRIPT" | grep -vE '^\s*#' | grep -Ec '\b(reboot|shutdown|poweroff|sudo|systemctl)\b' >/dev/null
+expect "gatebox: the runner and the Mac's gatebox code never reboot, shut down, or call sudo/systemctl" $?
+gbreset
 rm -f "$GQ"/*.req
 # 26 Nov: approved PRs the gatebox would pass waited six hours behind a full gate the Mac could not admit.
 O1=$(tc "$M2" o1.txt o1); (cd "$LIVE" && run gates enqueue "$O1" >/dev/null 2>&1); O2=$(tc "$M2" o2.txt o2); mo "$O2" gb-overtake 29
@@ -1096,7 +1163,7 @@ grep -q "^heavy --wait 5 --name gates --label gate queue ${O1:0:7}" "$T/actions"
   && [ "$(grep -m1 -n " $O2 [^ ]* HELD passed, not merged" "$GR" | cut -d: -f1)" -lt "$(grep -n " $O1 [^ ]* HELD not admitted" "$GR" | cut -d: -f1)" ] \
   && grep -q "^[^ ]* $O1 [^ ]* DEFERRED not admitted: claude-heavy gave up after 5 min .*0 of 3" "$GR" && [ "$(grep -c " $O1 [^ ]* DEFERRED " "$GR")" = 3 ]
 expect "gates run: a merge-only request the gatebox passed overtakes a full gate the Mac cannot admit (short wait, not counted)" $?
-[ "$(grep -c "^ssh .* $O1\$" "$T/actions")" = 1 ] && [ -z "$(ls "$GQ")" ]
+[ "$(grep -c "^ssh .* $O1 run=[0-9a-f]*\$" "$T/actions")" = 1 ] && [ -z "$(ls "$GQ")" ]
 expect "gates run: a deferred request keeps the gatebox's pass of its exact commit (screened once)" $?
 # 24 Nov: the runner read the gatebox file once, at its start. The file was pointed at a new address while
 # it ran, and every later request was still gated here, on the old address's outage.
