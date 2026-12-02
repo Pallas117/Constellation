@@ -2076,7 +2076,9 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
     return 1
   fi
-  if gh pr merge "$pr" --repo "$TRAIN_REPO" --merge --match-head-commit "$sha" >/dev/null 2>&1; then
+  local mout mrc=0 # a hung call over the hotspot must not stall the runner; keep GitHub's reason
+  mout=$(limited "${GAUSS_TRAIN_MERGE_S:-60}" gh pr merge "$pr" --repo "$TRAIN_REPO" --merge --match-head-commit "$sha" 2>&1 >/dev/null) || mrc=$?
+  if [ "$mrc" = 0 ]; then
     gates_result "$sha" "$tree" MERGED "PR #$pr merged by the train after its gate passed on ${sha:0:7} (GitHub enforced gauss/gates, strict)"
     rm -f "$GATES_DIR/held/$pr"
     # PRs stacked on this one now belong on main (their next queued run merges main in).
@@ -2086,15 +2088,29 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     phone -key "train-merged" -every 1m "Gauss: merged #$pr" "PR #$pr passed its checks and is merged into main."
     return 0
   fi
-  gates_result "$sha" "$tree" HELD "passed, but GitHub refused the merge (gauss/gates or current base)"
+  mout=${mout%%$'\n'*}; mout=${mout:0:140}
+  # A timeout (142) may come after GitHub merged: the PR state, not the exit code, says what happened.
+  if [ "$mrc" = 142 ] && [ "$(gh pr view "$pr" --repo "$TRAIN_REPO" --json state -q .state 2>/dev/null)" = MERGED ]; then
+    gates_result "$sha" "$tree" MERGED "PR #$pr merged by the train after its gate passed on ${sha:0:7} (confirmed after a slow reply)"
+    rm -f "$GATES_DIR/held/$pr"
+    return 0
+  fi
+  gates_result "$sha" "$tree" HELD "passed, but GitHub refused the merge (exit $mrc${mout:+: $mout})"
+  # Strict current-base: main moved after the run. Same as the client-side check above: re-queue it.
+  if git --git-dir="$repo" fetch -q origin 2>/dev/null && ! git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha"; then
+    train_requeue "$pr" "$sha" "$tree" "$repo"
+  fi
   return 1
 }
 
-train_enforced() { # exit 0 only if GitHub's effective rules on main require gauss/gates with strict current-base
-  local out
+train_enforced() { # exit 0 only if GitHub's effective rules on main require gauss/gates with strict current-base,
+  # from a ruleset the runner's own login can never bypass. Any failure (offline, timeout, junk) fails closed.
+  local out id
   out=$(limited "${GAUSS_GATES_STATUS_S:-30}" gh api "repos/$TRAIN_REPO/rules/branches/main" \
-    --jq '.[] | select(.type == "required_status_checks") | select(.parameters.strict_required_status_checks_policy == true) | .parameters.required_status_checks[].context' 2>/dev/null) || return 1
-  [[ $'\n'"$out"$'\n' == *$'\n'"gauss/gates"$'\n'* ]]
+    --jq '.[] | select(.type == "required_status_checks") | select(.parameters.strict_required_status_checks_policy == true) | "\(.ruleset_id) \(.parameters.required_status_checks[].context)"' 2>/dev/null) || return 1
+  id=$(printf '%s\n' "$out" | sed -n 's/^\([0-9][0-9]*\) gauss\/gates$/\1/p' | sed -n 1p)
+  [ -n "$id" ] || return 1
+  [ "$(limited "${GAUSS_GATES_STATUS_S:-30}" gh api "repos/$TRAIN_REPO/rulesets/$id" --jq .current_user_can_bypass 2>/dev/null)" = never ]
 }
 
 gates_show_result() { # gates_show_result <checkout-dir>|<commit>: the latest line for that tree; exit 0 passed, 1 failed/none, 3 queued

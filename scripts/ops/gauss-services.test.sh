@@ -942,7 +942,8 @@ cat >"$T/bin/gh" <<GHSTUB
 case "\$1 \$2" in
   "pr view") read -r st br base dr ms <"$GHD/pr\$3" || exit 1
     echo "\$st \$(git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br") \$br \$base \$dr \$ms" ;;
-  "pr merge") echo "gh merge \$3 \${@: -1}" >>"\$ACTIONS"; [ ! -f "$GHD/merge-refused" ] || exit 1; exit \${GHMERGEFAIL:-0} ;;
+  "pr merge") echo "gh merge \$3 \${@: -1}" >>"\$ACTIONS"; echo "gh merge-args \$*" >>"\$ACTIONS"
+    [ ! -f "$GHD/merge-refused" ] || { echo "Required status check \"gauss/gates\" is expected." >&2; exit 1; }; exit \${GHMERGEFAIL:-0} ;;
   "pr list") base=\$(printf '%s\n' "\$@" | grep -A1 -x -- --base | tail -1)
     if [ -n "\$base" ]; then cat "$GHD/children-\$base" 2>/dev/null; else cat "$GHD/open" 2>/dev/null; fi ;;
   "pr edit") echo "gh retarget \$3" >>"\$ACTIONS" ;;
@@ -950,8 +951,10 @@ case "\$1 \$2" in
     [ ! -f "$GHD/api-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     st=; ctx=; desc=; for x in "\$@"; do case "\$x" in state=*) st=\${x#state=} ;; context=*) ctx=\${x#context=} ;; description=*) desc=\${x#description=} ;; esac; done
     echo "\${4##*/} \$st \$ctx \$desc|\$4" >>"$GHD/statuses" ;;
-  "api repos/"*/rules/branches/main) # GAU-256: required contexts with strict on (already filtered by --jq); none = not enforced
-    [ -f "$GHD/rules" ] || exit 1; cat "$GHD/rules" ;;
+  "api repos/"*/rules/branches/main|"api repos/"*/rulesets/*) # GAU-256: the caller's own --jq runs on a JSON fixture; none = offline
+    q=; prev=; for x in "\$@"; do [ "\$prev" = --jq ] && q=\$x; prev=\$x; done
+    case "\$2" in */rules/branches/main) f="$GHD/rules.json" ;; *) f="$GHD/ruleset.json" ;; esac
+    [ -f "\$f" ] || { echo "error connecting to api.github.com" >&2; exit 1; }; jq -r "\$q" "\$f" ;;
   *) exit 1 ;;
 esac
 GHSTUB
@@ -1389,27 +1392,43 @@ expect "gates waiting: lists open PRs whose head passed (with the next step), an
 rm -f "$GHD/open"
 # GAU-256 (3 Dec): the train merges again, but only while GitHub itself reports gauss/gates as a
 # required check with strict current-base, and never while Josh's train-hold marker exists.
+rules() { # rules <context> <strict true|false>: GitHub's effective-rules JSON for main (ruleset 7)
+  printf '[{"type":"pull_request","ruleset_id":7},{"type":"required_status_checks","ruleset_id":7,"parameters":{"strict_required_status_checks_policy":%s,"required_status_checks":[{"context":"%s"}]}}]\n' "$2" "$1" >"$GHD/rules.json"
+}
+bypass() { printf '{"id":7,"current_user_can_bypass":"%s"}\n' "$1" >"$GHD/ruleset.json"; }
 EN1=$(tc "$RM" enforced-1.txt e1); EN2=$(tc "$RM" enforced-2.txt e2); EN3=$(tc "$RM" enforced-3.txt e3); EN4=$(tc "$RM" enforced-4.txt e4)
-g push -q origin "$EN1:refs/heads/enf1" "$EN2:refs/heads/enf2" "$EN3:refs/heads/enf3" "$EN4:refs/heads/enf4" && g fetch -q origin
-for n in 1 2 3 4; do echo "OPEN enf$n main false CLEAN" >"$GHD/pr5$n"; done
-printf 'gauss/gates\n' >"$GHD/rules"; mkdir -p "$T/home/.claude"; : >"$GHD/statuses"
+EN5=$(tc "$RM" enforced-5.txt e5); EN6=$(tc "$RM" enforced-6.txt e6); EN7=$(tc "$RM" enforced-7.txt e7)
+g push -q origin "$EN1:refs/heads/enf1" "$EN2:refs/heads/enf2" "$EN3:refs/heads/enf3" "$EN4:refs/heads/enf4" \
+  "$EN5:refs/heads/enf5" "$EN6:refs/heads/enf6" "$EN7:refs/heads/enf7" && g fetch -q origin
+for n in 1 2 3 4 5 6 7; do echo "OPEN enf$n main false CLEAN" >"$GHD/pr5$n"; done
+rules gauss/gates true; bypass never; mkdir -p "$T/home/.claude"; : >"$GHD/statuses"
 (cd "$LIVE" && run gates enqueue "$EN1" --pr 51 >/dev/null 2>&1); run gates run >/dev/null 2>&1; acts=$(cat "$T/actions")
 grep -q "^[^ ]* $EN1 [^ ]* MERGED PR #51 merged by the train" "$GR" && [[ "$acts" == *"gh merge 51 $EN1"* ]] \
-  && grep -q "^$EN1 success gauss/gates " "$GHD/statuses"
+  && [[ "$acts" == *"--match-head-commit $EN1"* ]] && grep -q "^$EN1 success gauss/gates " "$GHD/statuses"
 expect "train: with gauss/gates required (strict) on main, a passed head is merged at that exact sha" $?
 : >"$T/home/.claude/train-hold"
 (cd "$LIVE" && run gates enqueue "$EN2" --pr 52 >/dev/null 2>&1); run gates run >/dev/null 2>&1; acts=$(cat "$T/actions")
 grep -q "^[^ ]* $EN2 [^ ]* HELD passed, not merged: train hold (Josh lifts it)" "$GR" && [[ "$acts" != *"gh merge 52"* ]] \
   && [[ "$(run gates result status 2>&1)" == *"automatic merging: HELD by the train hold"* ]]
 expect "train: Josh's train-hold marker stops the merge even when GitHub enforces the check" $?
-rm -f "$T/home/.claude/train-hold"; printf 'some/other-check\n' >"$GHD/rules"
+rm -f "$T/home/.claude/train-hold"; rules some/other-check true
 (cd "$LIVE" && run gates enqueue "$EN3" --pr 53 >/dev/null 2>&1); run gates run >/dev/null 2>&1
-train_held 53 "$EN3"; expect "train: a ruleset without gauss/gates (strict) keeps merges held" $?
-printf 'gauss/gates\n' >"$GHD/rules"; : >"$GHD/merge-refused"
+train_held 53 "$EN3"; expect "train: a ruleset without gauss/gates keeps merges held" $?
+rules gauss/gates false
+(cd "$LIVE" && run gates enqueue "$EN5" --pr 55 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 55 "$EN5"; expect "train: gauss/gates without strict current-base keeps merges held" $?
+rules gauss/gates true; bypass always
+(cd "$LIVE" && run gates enqueue "$EN6" --pr 56 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 56 "$EN6"; expect "train: a ruleset the runner's login can bypass keeps merges held" $?
+bypass never; rm -f "$GHD/rules.json"
+(cd "$LIVE" && run gates enqueue "$EN7" --pr 57 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 57 "$EN7"; expect "train: GitHub unreachable for the rules fails closed (held)" $?
+rules gauss/gates true; : >"$GHD/merge-refused"
 (cd "$LIVE" && run gates enqueue "$EN4" --pr 54 >/dev/null 2>&1); run gates run >/dev/null 2>&1
-grep -q "^[^ ]* $EN4 [^ ]* HELD passed, but GitHub refused the merge" "$GR" && ! grep -q "^[^ ]* $EN4 [^ ]* MERGED" "$GR"
-expect "train: a merge GitHub refuses is recorded HELD, not merged" $?
-rm -f "$GHD/rules" "$GHD/merge-refused" "$GQ"/*.req
+grep -q "^[^ ]* $EN4 [^ ]* HELD passed, but GitHub refused the merge (exit 1: Required status check \"gauss/gates\" is expected.)" "$GR" \
+  && ! grep -q "^[^ ]* $EN4 [^ ]* MERGED" "$GR"
+expect "train: a merge GitHub refuses is recorded HELD with GitHub's reason, not merged" $?
+rm -f "$GHD/rules.json" "$GHD/ruleset.json" "$GHD/merge-refused" "$GQ"/*.req
 g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$T/home/.gitconfig"
 
 # Fleet memory watch (GAU-240): the guard texts when another mesh device's memory is at risk or
