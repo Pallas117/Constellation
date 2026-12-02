@@ -1246,6 +1246,22 @@
       ]
     },
     {
+      "id": "REQ-OPS-015",
+      "title": "The gate runner runs only origin/main's code",
+      "statement": "On every enqueue the gate runner's code shall be refreshed only from origin/main of the repository, fetched at that moment, never from the enqueuing checkout; if the fetch fails the current runner shall be kept; and the status shall name the origin/main commit the runner's code came from.",
+      "rationale": "On 2026-12-02 an enqueue from an unmerged autofix branch (9723eae) made that branch's script the merge train's runner (GAU-256).",
+      "parent": "GAU-256",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "gates runner: an enqueue from a branch checkout leaves the runner on origin/main's code",
+        "gates runner: an enqueue fetches origin/main and moves the runner to main's new code",
+        "gates runner: a failed fetch keeps the current runner",
+        "gates runner: a runner.sh changed by hand is put back to origin/main's code",
+        "gates result status: names the origin/main commit the runner's code came from"
+      ]
+    },
+    {
       "id": "REQ-OPS-013",
       "title": "Ops tests on the gatebox only by an exact pass",
       "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, and shall otherwise run the ops tests on this Mac; it shall never write a deploy record from the gatebox, and the gatebox's forced command shall refuse any option but ops.",

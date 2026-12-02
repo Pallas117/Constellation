@@ -61,13 +61,20 @@ printf '#!/bin/bash\necho sample >>"$HOME/mem-samples"\n' >"$T/home/.local/bin/m
 chmod +x "$T/home/.local/bin/local-coder" "$T/home/.local/bin/disk-cleanup" "$T/home/.local/bin/mem-guard"
 mkdir -p "$T/diag"
 
+# The gate runner's code comes from origin/main of a repo (GAU-256): by default a local one whose
+# origin/main holds this script, so no test fetches from GitHub.
+RM="$T/runner-main"; git init -q --bare "$T/runner-main-origin.git"; git init -q -b main "$RM"; mkdir -p "$RM/scripts/ops"
+cp "$SCRIPT" "$RM/scripts/ops/gauss-services.sh"
+git -C "$RM" add -A; git -C "$RM" -c user.email=t@t -c user.name=t commit -qm main
+git -C "$RM" remote add origin "$T/runner-main-origin.git"; git -C "$RM" push -q origin main 2>/dev/null; git -C "$RM" fetch -q origin
+
 run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
   : >"$T/log"; : >"$T/kicks"; : >"$T/actions"
   env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" ARGO="$T/bin/argo" LOG="$T/log" KICKS="$T/kicks" GAUSS_PUBLIC_URL=http://127.0.0.1:8080 \
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GAUSS_GATES_RUNNER_REPO="${GAUSS_GATES_RUNNER_REPO:-$RM}" GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -882,29 +889,31 @@ out=$(cd "$LIVE" && run gates enqueue "$H1" 2>&1); kill "$LIVE_RUNNER" 2>/dev/nu
 [[ "$out" == *"working (pid $LIVE_RUNNER)"* ]] && cmp -s "$SCRIPT" "$WD/gates/runner.sh"
 expect "gates enqueue: refreshes the runner's copy even while a runner is working" $?
 rm -rf "$WD/gates/runner" "$GQ"/*.req
-# The runner's copy only moves forward (2026-11-03: an older branch's enqueue replaced the merge
-# train's runner). A repo whose history carries the script: main M0, the runner's source N1, C1 on
-# top of it, and an older branch O1 beside them; a checkout of each runs its own copy.
+# The runner's copy only comes from origin/main, never from the enqueuing checkout (2026-11-03: an older
+# branch replaced the merge train's runner; 2026-12-02, GAU-256: an unmerged autofix branch did).
+# A repo with an origin: main M0, a branch B1 on top of it, then main moves to C1.
 RR="$T/runner-repo"; rr() { git -C "$RR" -c user.email=t@t -c user.name=t "$@"; }
 rcommit() { cp "$SCRIPT" "$RR/scripts/ops/gauss-services.sh"; echo "# $1" >>"$RR/scripts/ops/gauss-services.sh"; rr add -A; rr commit -qm "$1"; rr rev-parse HEAD; }
-git init -q "$RR"; mkdir -p "$RR/scripts/ops"
-M0=$(rcommit m0); N1=$(rcommit n1); C1=$(rcommit c1); rr checkout -q --detach "$M0"; O1=$(rcommit o1); rr update-ref refs/remotes/origin/main "$M0"
-for x in M0 N1 C1 O1; do rr worktree add -q --detach "$T/rr-$x" "${!x}"; done
-runner_from() { (cd "$LIVE" && SCRIPT="$T/rr-$1/scripts/ops/gauss-services.sh" run gates enqueue "$H1" 2>&1); }
-runs() { [ "$(git -C "$T/rr-$1" show HEAD:scripts/ops/gauss-services.sh | shasum)" = "$(shasum <"$WD/gates/runner.sh")" ] && grep -qx "sha=${!1}" "$WD/gates/runner.src"; }
+git init -q --bare "$T/runner-origin.git"; git init -q -b main "$RR"; mkdir -p "$RR/scripts/ops"; rr remote add origin "$T/runner-origin.git"
+M0=$(rcommit m0); rr push -q origin main 2>/dev/null; B1=$(rcommit b1); rr checkout -q --detach "$M0"; rr branch -qf main "$M0"
+rr worktree add -q --detach "$T/rr-B1" "$B1"
+runner_from() { (cd "$LIVE" && GAUSS_GATES_RUNNER_REPO="$T/rr-B1" SCRIPT="$T/rr-B1/scripts/ops/gauss-services.sh" run gates enqueue "$H1" 2>&1); }
+runs() { [ "$(rr show "$1:scripts/ops/gauss-services.sh" | shasum)" = "$(shasum <"$WD/gates/runner.sh")" ] && grep -qx "sha=$1" "$WD/gates/runner.src"; }
 rm -f "$WD/gates/runner.src"; echo old >"$WD/gates/runner.sh"
-runner_from N1 >/dev/null; runs N1; expect "gates runner: with no runner.src, an enqueue refreshes the copy as before and records its commit" $?
-out=$(runner_from O1); runs N1 && [[ "$out" == *"Runner kept: it runs ${N1:0:7} and this checkout (${O1:0:7}) doesn't contain it."* ]]
-expect "gates runner: an older branch's enqueue keeps a newer runner, and says why" $?
-out=$(runner_from C1); runs C1 && [[ "$out" != *"Runner kept"* ]]; expect "gates runner: a checkout that contains the runner's commit refreshes it" $?
-runner_from M0 >/dev/null; runs M0; expect "gates runner: origin/main's script always refreshes it" $?
-runner_from C1 >/dev/null; echo "# edited" >>"$T/rr-C1/scripts/ops/gauss-services.sh"
-out=$(runner_from C1); runs C1 && [[ "$out" == *"Runner kept: it runs ${C1:0:7} and this script isn't committed as is."* ]]
-expect "gates runner: a script with uncommitted changes doesn't replace a recorded runner" $?
-git -C "$T/rr-C1" checkout -q -- scripts/ops/gauss-services.sh
-echo "# by hand" >>"$WD/gates/runner.sh"; runner_from O1 >/dev/null; runs O1
-expect "gates runner: a runner.sh changed without runner.src (by hand, or an older script) refreshes as before" $?
-out=$(run gates result status); [[ "$out" == *"runner code: ${O1:0:7} (from $T/rr-O1/scripts/ops)"* ]]; expect "gates result status: names the commit the runner's code came from" $?
+runner_from >/dev/null; runs "$M0" && ! runs "$B1"
+expect "gates runner: an enqueue from a branch checkout leaves the runner on origin/main's code" $?
+rr checkout -q --detach "$B1"; C1=$(rcommit c1); rr push -q origin "$C1:refs/heads/main" 2>/dev/null; rr update-ref refs/remotes/origin/main "$M0"
+out=$(runner_from); runs "$C1" && [[ "$out" != *"Runner kept"* ]]
+expect "gates runner: an enqueue fetches origin/main and moves the runner to main's new code" $?
+cp "$WD/gates/runner.sh" "$T/runner-before"; rr remote set-url origin "$T/no-such-origin.git"; rr update-ref refs/remotes/origin/main "$B1"
+out=$(runner_from); cmp -s "$T/runner-before" "$WD/gates/runner.sh" && grep -qx "sha=$C1" "$WD/gates/runner.src" \
+  && [[ "$out" == *"Runner kept: git fetch of origin/main failed, so the runner stays on ${C1:0:7}, its current code."* ]]
+expect "gates runner: a failed fetch keeps the current runner" $?
+rr remote set-url origin "$T/runner-origin.git"
+echo "# by hand" >>"$WD/gates/runner.sh"; runner_from >/dev/null; runs "$C1"
+expect "gates runner: a runner.sh changed by hand is put back to origin/main's code" $?
+out=$(run gates result status); [[ "$out" == *"runner code: ${C1:0:7} (from origin/main)"* ]]
+expect "gates result status: names the origin/main commit the runner's code came from" $?
 rm -f "$GQ"/*.req
 n=$(wc -l <"$GR"); out=$(run gates run-one "$GQ/withdrawn.req" 2>&1); [ $? = 0 ] && [[ "$out" == *"withdrawn"* ]] && [ "$(wc -l <"$GR")" = "$n" ]
 expect "gates run-one: a request withdrawn while waiting is skipped, with no result line" $?

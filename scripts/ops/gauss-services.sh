@@ -1298,33 +1298,37 @@ gates_runner_src() { # the commit the runner's copy came from, while runner.src 
 # The runner outlives the checkout that queued it (sessions' worktrees get removed): it runs a copy,
 # renamed into place so a runner still reading the old copy keeps it. Refreshed on enqueue, even with
 # a runner alive (2026-10-31: a runner that never idles kept running old queue code for days); the
-# runner re-runs itself when it sees the new copy. Only forward (2026-11-03: an enqueue from an older
-# branch replaced the merge-train runner of PR #218 with its own script): runner.src names the commit
-# the copy came from, and only a checkout whose HEAD contains it, or origin/main's script, replaces it.
+# runner re-runs itself when it sees the new copy. The copy only ever comes from origin/main, fetched
+# now, never from the enqueuing checkout (2026-11-03: an older branch replaced the merge train's runner;
+# 2026-12-02, GAU-256: an unmerged autofix branch's script, 9723eae, became the runner). If the fetch
+# fails the current runner is kept. runner.src names the origin/main commit the copy came from.
+# GAUSS_GATES_RUNNER_REPO: the repo to read origin/main from (default: the repo holding this script).
 gates_refresh_runner() {
-  local run="$GATES_DIR/runner.sh" dir pre blob head="" main="" was why
-  blob=$(git hash-object --no-filters "$0") && dir=$(cd "$(dirname "$0")" && pwd) || return 1
-  if pre=$(git -C "$dir" rev-parse --show-prefix 2>/dev/null); then
-    # The commit only vouches for this script if it is committed as is (no edits since).
-    [ "$(git -C "$dir" rev-parse -q --verify "HEAD:$pre${0##*/}" || true)" = "$blob" ] && head=$(git -C "$dir" rev-parse HEAD)
-    main=$(git -C "$dir" rev-parse -q --verify "refs/remotes/origin/main:$pre${0##*/}") || main=""
+  local run="$GATES_DIR/runner.sh" repo path sha blob tmp
+  repo=${GAUSS_GATES_RUNNER_REPO:-$(cd "$(dirname "$0")" && pwd)}
+  path="scripts/ops/gauss-services.sh"
+  if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+    [ -f "$run" ] && { echo "Runner kept: $repo isn't a git checkout, so origin/main's script can't be read."; return 0; }
+    echo "No gate runner: $repo isn't a git checkout, so origin/main's script can't be read." >&2; return 1
   fi
-  was=$(gates_runner_src) || was="" # none or stale (runner.sh changed without it): refresh as before
-  if cmp -s "$0" "$run"; then
-    [ -n "$was" ] && return 0 # same code, already recorded
-  elif [ -n "$was" ] && [ "$blob" != "$main" ] \
-    && ! { [ -n "$head" ] && git -C "$dir" merge-base --is-ancestor "$was" "$head" 2>/dev/null; }; then
-    if [ -n "$head" ]; then why="this checkout (${head:0:7}) doesn't contain it"; else why="this script isn't committed as is"; fi
-    echo "Runner kept: it runs ${was:0:7} and $why. A checkout that contains ${was:0:7}, or origin/main's script, updates it."
-    return 0
-  else
-    cp "$0" "$run.$$" && mv -f "$run.$$" "$run" || return 1
+  if ! GIT_TERMINAL_PROMPT=0 perl -e 'alarm shift; exec @ARGV' 30 git -C "$repo" fetch -q origin main 2>/dev/null; then
+    if [ -f "$run" ]; then
+      sha=$(gates_runner_src) || sha=""
+      echo "Runner kept: git fetch of origin/main failed, so the runner stays on ${sha:+${sha:0:7}, }its current code."
+      return 0
+    fi
+    echo "(git fetch failed; installing the runner from the origin/main already in $repo)"
   fi
-  if [ -n "$head" ]; then
-    printf 'sha=%s\nblob=%s\nfrom=%s\nat=%s\n' "$head" "$blob" "$dir" "$(date +%s)" >"$GATES_SRC.$$" && mv -f "$GATES_SRC.$$" "$GATES_SRC"
-  else
-    rm -f "$GATES_SRC" # unknown origin: the next checkout refreshes it as before
-  fi
+  sha=$(git -C "$repo" rev-parse -q --verify "refs/remotes/origin/main^{commit}") \
+    && blob=$(git -C "$repo" rev-parse -q --verify "$sha:$path") || {
+    [ -f "$run" ] && { echo "Runner kept: no $path on origin/main in $repo."; return 0; }
+    echo "No gate runner: no $path on origin/main in $repo." >&2; return 1
+  }
+  [ "$(gates_runner_src)" = "$sha" ] && [ "$(req_get "$GATES_SRC" blob)" = "$blob" ] && return 0 # already main's code
+  tmp="$run.$$"
+  git -C "$repo" cat-file blob "$blob" >"$tmp" && [ "$(git hash-object --no-filters "$tmp")" = "$blob" ] \
+    && mv -f "$tmp" "$run" || { rm -f "$tmp"; return 1; }
+  printf 'sha=%s\nblob=%s\nfrom=%s\nat=%s\n' "$sha" "$blob" "origin/main" "$(date +%s)" >"$GATES_SRC.$$" && mv -f "$GATES_SRC.$$" "$GATES_SRC"
 }
 
 gates_start() { # start the one runner, detached from this session (own session id, no terminal), if none runs
