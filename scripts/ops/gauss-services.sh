@@ -1355,6 +1355,13 @@ gates_runner_src() { # the commit the runner's copy came from, while runner.src 
 # Code from a commit that is not on origin/main is always replaced; along main it only moves forward,
 # so a checkout with a stale origin/main can't roll it back.
 GATES_PIN="$GATES_DIR/control.pin" # sha=<commit on origin/main>: the reviewed revision the runner runs
+# The oldest commit a pin may name: the runner-pin code itself (GAU-258), so a pin can never reinstall the
+# older runner that took its script from the enqueuing checkout. Empty turns the floor off (tests only).
+GATES_PIN_FLOOR="${GAUSS_GATES_PIN_FLOOR-db5314ce6e387232f15c93dfa40c09914bf9357b}"
+
+gates_pin_floor_ok() { # gates_pin_floor_ok <dir> <sha>: the pin contains the floor commit (a missing floor fails closed)
+  [ -z "$GATES_PIN_FLOOR" ] || git -C "$1" merge-base --is-ancestor "$GATES_PIN_FLOOR" "$2" 2>/dev/null
+}
 
 gates_control_rev() { # gates_control_rev <dir>: the control commit for checkouts of <dir>'s repo (pin, else origin/main)
   local dir=$1 pin main
@@ -1362,6 +1369,7 @@ gates_control_rev() { # gates_control_rev <dir>: the control commit for checkout
   if [ -f "$GATES_PIN" ]; then
     pin=$(req_get "$GATES_PIN" sha)
     [[ "$pin" =~ ^[0-9a-f]{40}$ ]] && git -C "$dir" merge-base --is-ancestor "$pin" "$main" 2>/dev/null || return 2
+    gates_pin_floor_ok "$dir" "$pin" || return 3
     echo "$pin"
   else
     echo "$main"
@@ -1377,6 +1385,7 @@ gates_refresh_runner() {
   want=$(gates_control_rev "$dir") || rc=$?
   if [ "$rc" != 0 ]; then
     if [ "$rc" = 2 ]; then echo "Gate runner pin $(req_get "$GATES_PIN" sha | cut -c1-7) is not on origin/main here: not refreshing." >&2
+    elif [ "$rc" = 3 ]; then echo "Gate runner pin $(req_get "$GATES_PIN" sha | cut -c1-7) is older than the runner-pin code (GAU-258): not refreshing." >&2
     else echo "No origin/main in $dir: not refreshing the gate runner." >&2; fi
     [ -f "$run" ] && return 0 || return 1
   fi
@@ -1386,6 +1395,12 @@ gates_refresh_runner() {
   # Only forward along main without a pin: a copy this code installed (ctl=1: it came from a control revision,
   # so it was on origin/main when installed) that is newer than this checkout's origin/main stays. A copy
   # without ctl=1 (an older script's, or written by hand) is never trusted to be reviewed, so it is replaced.
+  # A repo without the runner's commit (a separate clone) can't tell which is newer: keep the runner.
+  if [ -n "$was" ] && [ ! -f "$GATES_PIN" ] && [ "$(req_get "$GATES_SRC" ctl)" = 1 ] \
+    && ! git -C "$dir" cat-file -e "$was^{commit}" 2>/dev/null; then
+    echo "Runner kept: it runs ${was:0:7}, which this checkout's repo doesn't have, so it can't tell which is newer. Fetch to update it."
+    return 0
+  fi
   if [ -n "$was" ] && [ ! -f "$GATES_PIN" ] && [ "$(req_get "$GATES_SRC" ctl)" = 1 ] \
     && git -C "$dir" merge-base --is-ancestor "$want" "$was" 2>/dev/null; then
     echo "Runner kept: it runs ${was:0:7} (on main), newer than this checkout's origin/main ${want:0:7}. Fetch to update it."
@@ -1406,6 +1421,7 @@ gates_pin() { # gates_pin <sha>|--clear|status: set the reviewed control revisio
     *) git -C "$dir" fetch -q origin main 2>/dev/null || echo "warning: fetch failed; checking against this checkout's origin/main (main is never rewritten)." >&2
        sha=$(git -C "$dir" rev-parse -q --verify "$arg^{commit}") || { echo "Unknown commit: $arg" >&2; return 1; }
        git -C "$dir" merge-base --is-ancestor "$sha" refs/remotes/origin/main || { echo "Refused: ${sha:0:7} is not on origin/main (only reviewed, merged code may run the train)." >&2; return 1; }
+       gates_pin_floor_ok "$dir" "$sha" || { echo "Refused: ${sha:0:7} is older than the runner-pin code (GAU-258, ${GATES_PIN_FLOOR:0:7}): it would reinstall the old runner." >&2; return 1; }
        mkdir -p "$GATES_DIR"
        printf 'sha=%s\nby=%s\nat=%s\n' "$sha" "$(id -un)" "$(date -u +%FT%TZ)" >"$GATES_PIN.$$" && mv -f "$GATES_PIN.$$" "$GATES_PIN"
        echo "Pinned the gate runner to ${sha:0:7}; the next enqueue or 'gates restart' installs it." ;;
