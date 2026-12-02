@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2219,7 +2219,7 @@
       ]
     },
     {
-      "id": "REQ-OPS-014",
+      "id": "REQ-OPS-017",
       "title": "Model dispatcher keeps sensitive data local",
       "statement": "gauss-dispatch shall route each task to the Mac local model, the Talos model or a cloud recommendation by an ordered written rule table, shall send data that gauss-guard marks SENSITIVE (or cannot check) only to the Mac local model and never cache it, shall call only loopback endpoints, shall log route, rule and prompt sha256 without prompt text, and shall answer a repeated identical prompt from a 0600 cache with a TTL and size cap.",
       "rationale": "Josh approved design (c) on 26 Nov 2026 (tensor-state and model-routing decision page, section 4 step 2): cheap local answers first, sensitive files never leave the Mac, and repeated questions cost nothing.",
