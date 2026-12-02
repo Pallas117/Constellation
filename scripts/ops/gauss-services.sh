@@ -25,6 +25,7 @@
 #     GATES_CAUSES with its date, so the same failure is named next time. That list is how failures go down.
 #   scripts/ops/gauss-services.sh gates passed <commit>    exit 0 only if that commit's exact tree has a passing record (for scripts)
 #   scripts/ops/gauss-services.sh gates restart            stop a stuck runner and its run without a result (requests stay queued), clear a dead owner's gate lock, start a fresh runner
+#   scripts/ops/gauss-services.sh gates pin <sha>|--clear|status   run the gate runner from that reviewed commit on origin/main (default: origin/main; never a candidate checkout's script)
 #   scripts/ops/gauss-services.sh gates box                the remote gate path: reach, tunnel, restricted ssh, runner (exit = first failed stage)
 #   scripts/ops/gauss-services.sh events [--since 2h] [--json]     timeline: watchdog, failover, deploys, alerts, boots (events.jsonl)
 #
@@ -1348,31 +1349,83 @@ gates_runner_src() { # the commit the runner's copy came from, while runner.src 
 # a runner alive (2026-10-31: a runner that never idles kept running old queue code for days); the
 # runner re-runs itself when it sees the new copy. Only forward (2026-11-03: an enqueue from an older
 # branch replaced the merge-train runner of PR #218 with its own script): runner.src names the commit
-# the copy came from, and only a checkout whose HEAD contains it, or origin/main's script, replaces it.
+# the copy came from. GAU-258 (2 Dec): the runner merges PRs, so it must never run a candidate's
+# code. The copy is taken from git's object store at the control revision, never from the enqueuing
+# checkout's file: the pinned commit (`gates pin <sha>`, which must be on origin/main) or else origin/main.
+# Code from a commit that is not on origin/main is always replaced; along main it only moves forward,
+# so a checkout with a stale origin/main can't roll it back.
+GATES_PIN="$GATES_DIR/control.pin" # sha=<commit on origin/main>: the reviewed revision the runner runs
+# The oldest commit a pin may name: the runner-pin code itself (GAU-258), so a pin can never reinstall the
+# older runner that took its script from the enqueuing checkout. Empty turns the floor off (tests only).
+GATES_PIN_FLOOR="${GAUSS_GATES_PIN_FLOOR-db5314ce6e387232f15c93dfa40c09914bf9357b}"
+
+gates_pin_floor_ok() { # gates_pin_floor_ok <dir> <sha>: the pin contains the floor commit (a missing floor fails closed)
+  [ -z "$GATES_PIN_FLOOR" ] || git -C "$1" merge-base --is-ancestor "$GATES_PIN_FLOOR" "$2" 2>/dev/null
+}
+
+gates_control_rev() { # gates_control_rev <dir>: the control commit for checkouts of <dir>'s repo (pin, else origin/main)
+  local dir=$1 pin main
+  main=$(git -C "$dir" rev-parse -q --verify 'refs/remotes/origin/main^{commit}') || return 1
+  if [ -f "$GATES_PIN" ]; then
+    pin=$(req_get "$GATES_PIN" sha)
+    [[ "$pin" =~ ^[0-9a-f]{40}$ ]] && git -C "$dir" merge-base --is-ancestor "$pin" "$main" 2>/dev/null || return 2
+    gates_pin_floor_ok "$dir" "$pin" || return 3
+    echo "$pin"
+  else
+    echo "$main"
+  fi
+}
+
 gates_refresh_runner() {
-  local run="$GATES_DIR/runner.sh" dir pre blob head="" main="" was why
-  blob=$(git hash-object --no-filters "$0") && dir=$(cd "$(dirname "$0")" && pwd) || return 1
-  if pre=$(git -C "$dir" rev-parse --show-prefix 2>/dev/null); then
-    # The commit only vouches for this script if it is committed as is (no edits since).
-    [ "$(git -C "$dir" rev-parse -q --verify "HEAD:$pre${0##*/}" || true)" = "$blob" ] && head=$(git -C "$dir" rev-parse HEAD)
-    main=$(git -C "$dir" rev-parse -q --verify "refs/remotes/origin/main:$pre${0##*/}") || main=""
+  local run="$GATES_DIR/runner.sh" dir pre path want blob was rc=0 main
+  dir=$(cd "$(dirname "$0")" && pwd) && pre=$(git -C "$dir" rev-parse --show-prefix 2>/dev/null) || {
+    [ -f "$run" ] && { echo "Runner kept: $0 is not in a git checkout, so it can't name the control revision."; return 0; }
+    echo "No gate runner installed: $0 is not in a git checkout." >&2; return 1; }
+  path="$pre${0##*/}"
+  want=$(gates_control_rev "$dir") || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ "$rc" = 2 ]; then echo "Gate runner pin $(req_get "$GATES_PIN" sha | cut -c1-7) is not on origin/main here: not refreshing." >&2
+    elif [ "$rc" = 3 ]; then echo "Gate runner pin $(req_get "$GATES_PIN" sha | cut -c1-7) is older than the runner-pin code (GAU-258): not refreshing." >&2
+    else echo "No origin/main in $dir: not refreshing the gate runner." >&2; fi
+    [ -f "$run" ] && return 0 || return 1
   fi
-  was=$(gates_runner_src) || was="" # none or stale (runner.sh changed without it): refresh as before
-  if cmp -s "$0" "$run"; then
-    [ -n "$was" ] && return 0 # same code, already recorded
-  elif [ -n "$was" ] && [ "$blob" != "$main" ] \
-    && ! { [ -n "$head" ] && git -C "$dir" merge-base --is-ancestor "$was" "$head" 2>/dev/null; }; then
-    if [ -n "$head" ]; then why="this checkout (${head:0:7}) doesn't contain it"; else why="this script isn't committed as is"; fi
-    echo "Runner kept: it runs ${was:0:7} and $why. A checkout that contains ${was:0:7}, or origin/main's script, updates it."
+  blob=$(git -C "$dir" rev-parse -q --verify "$want:$path") || { echo "No $path at ${want:0:7}: gate runner not refreshed." >&2; [ -f "$run" ]; return; }
+  was=$(gates_runner_src) || was="" # none or stale (runner.sh changed without it): replace
+  [ "$was" = "$want" ] && return 0 # already the control revision
+  # Only forward along main without a pin: a copy this code installed (ctl=1: it came from a control revision,
+  # so it was on origin/main when installed) that is newer than this checkout's origin/main stays. A copy
+  # without ctl=1 (an older script's, or written by hand) is never trusted to be reviewed, so it is replaced.
+  # A repo without the runner's commit (a separate clone) can't tell which is newer: keep the runner.
+  if [ -n "$was" ] && [ ! -f "$GATES_PIN" ] && [ "$(req_get "$GATES_SRC" ctl)" = 1 ] \
+    && ! git -C "$dir" cat-file -e "$was^{commit}" 2>/dev/null; then
+    echo "Runner kept: it runs ${was:0:7}, which this checkout's repo doesn't have, so it can't tell which is newer. Fetch to update it."
     return 0
-  else
-    cp "$0" "$run.$$" && mv -f "$run.$$" "$run" || return 1
   fi
-  if [ -n "$head" ]; then
-    printf 'sha=%s\nblob=%s\nfrom=%s\nat=%s\n' "$head" "$blob" "$dir" "$(date +%s)" >"$GATES_SRC.$$" && mv -f "$GATES_SRC.$$" "$GATES_SRC"
-  else
-    rm -f "$GATES_SRC" # unknown origin: the next checkout refreshes it as before
+  if [ -n "$was" ] && [ ! -f "$GATES_PIN" ] && [ "$(req_get "$GATES_SRC" ctl)" = 1 ] \
+    && git -C "$dir" merge-base --is-ancestor "$want" "$was" 2>/dev/null; then
+    echo "Runner kept: it runs ${was:0:7} (on main), newer than this checkout's origin/main ${want:0:7}. Fetch to update it."
+    return 0
   fi
+  git -C "$dir" cat-file blob "$blob" >"$run.$$" && chmod +x "$run.$$" && mv -f "$run.$$" "$run" || { rm -f "$run.$$"; return 1; }
+  printf 'sha=%s\nblob=%s\nfrom=%s\nat=%s\nctl=1\n' "$want" "$blob" "$dir" "$(date +%s)" >"$GATES_SRC.$$" && mv -f "$GATES_SRC.$$" "$GATES_SRC"
+  [ -z "$was" ] || echo "Gate runner now runs ${want:0:7} (was ${was:0:7})$([ -f "$GATES_PIN" ] && echo ', pinned')."
+}
+
+gates_pin() { # gates_pin <sha>|--clear|status: set the reviewed control revision the runner runs (a person's step)
+  local arg=${1:-status} dir sha
+  dir=$(cd "$(dirname "$0")" && pwd)
+  case $arg in
+    status) if [ -f "$GATES_PIN" ]; then echo "gate runner pinned to $(req_get "$GATES_PIN" sha) (by $(req_get "$GATES_PIN" by) at $(req_get "$GATES_PIN" at))"
+            else echo "gate runner follows origin/main (no pin)"; fi ;;
+    --clear) rm -f "$GATES_PIN"; echo "Pin cleared: the runner follows origin/main from the next enqueue." ;;
+    *) git -C "$dir" fetch -q origin main 2>/dev/null || echo "warning: fetch failed; checking against this checkout's origin/main (main is never rewritten)." >&2
+       sha=$(git -C "$dir" rev-parse -q --verify "$arg^{commit}") || { echo "Unknown commit: $arg" >&2; return 1; }
+       git -C "$dir" merge-base --is-ancestor "$sha" refs/remotes/origin/main || { echo "Refused: ${sha:0:7} is not on origin/main (only reviewed, merged code may run the train)." >&2; return 1; }
+       gates_pin_floor_ok "$dir" "$sha" || { echo "Refused: ${sha:0:7} is older than the runner-pin code (GAU-258, ${GATES_PIN_FLOOR:0:7}): it would reinstall the old runner." >&2; return 1; }
+       mkdir -p "$GATES_DIR"
+       printf 'sha=%s\nby=%s\nat=%s\n' "$sha" "$(id -un)" "$(date -u +%FT%TZ)" >"$GATES_PIN.$$" && mv -f "$GATES_PIN.$$" "$GATES_PIN"
+       echo "Pinned the gate runner to ${sha:0:7}; the next enqueue or 'gates restart' installs it." ;;
+  esac
 }
 
 gates_start() { # start the one runner, detached from this session (own session id, no terminal), if none runs
@@ -2179,6 +2232,7 @@ gates_status() {
   local f n=0 p
   if p=$(gates_runner_pid); then echo "runner: working (pid $p)"; else echo "runner: not running"; fi
   if p=$(gates_runner_src) && [ -n "$p" ]; then echo "runner code: ${p:0:7} (from $(req_get "$GATES_SRC" from))"; else echo "runner code: not recorded"; fi
+  gates_pin status
   for f in "$GATES_QUEUE"/*.req; do
     [ -f "$f" ] || continue; n=$((n + 1))
     echo "queued: $(req_get "$f" sha | cut -c1-7) by $(req_get "$f" by) since $(epoch_date "$(req_get "$f" queued)" '+%F %H:%M')"
@@ -2891,6 +2945,7 @@ case "${1:-}" in
       passed) gates_passed "${3:-}" ;;
       why) gates_why "${3:-}" ;;
       restart) gates_restart ;;
+      pin) gates_pin "${3:-status}" ;;
       box) gates_box ;;
       queue) gates_queue ;;
       priority) gates_priority "${3:-}" "${4:-front}" ;;
