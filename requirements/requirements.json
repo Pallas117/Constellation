@@ -1666,6 +1666,20 @@
       ]
     },
     {
+      "id": "REQ-WEB-006",
+      "title": "Follow and share links are plain links from one list",
+      "statement": "The website shall build its follow strip and share links from the one list in website/worker/social.js, render no link for an entry whose URL is empty or is not https on that channel's own host, show the strip on no signed-in, operator-only or Turnstone page, and add no script, frame, embed or third-party resource for them.",
+      "rationale": "Visitors can reach the social channels without any tracker, SDK or pixel, and a missing or mistyped handle never produces a dead or misdirected link.",
+      "parent": "GAU-228",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "follow strip: one list drives every public page; an empty or off-host entry renders no link",
+        "share links: plain share URLs tagged utm_source=share on the storm story and the sample report",
+        "follow and share add no script, frame, embed, form or third-party resource to any page"
+      ]
+    },
+    {
       "id": "REQ-ARG-004",
       "title": "Argo names the link problem",
       "statement": "Argo shall classify each network probe into one of eleven classes (OK, OFFLINE, CAPTIVE, DNS, DEAD_PROXY, STALE_DAEMON, TLS_INTERCEPT, PORT_BLOCK, REGION, WPAD_RISK, WIFI_RISK), choosing the most fundamental failure first.",
