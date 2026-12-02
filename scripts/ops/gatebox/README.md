@@ -15,7 +15,7 @@ On 25 Nov a cut SSH session ended the run on Talos (the job was the session's ow
 | `Pallas117/Constellation <sha40> [ops] [run=<hex>]` | Submit or attach. A queued or running job is attached, never started twice. A finished job with the same run token (or none) prints its log and exits with its stored status; a new token reruns it and keeps the old run beside it. Same output lines as before. |
 | `status <sha40> [ops]` | `job <id> none\|queued\|running\|done\|error\|lost\|gaveup [rc=N] secs=S log=B` |
 | `log <sha40> [ops] [n]` | the last n lines (at most 2000) |
-| `ping` | `ready v3 node=… disk_free=…G mem_avail=…G lock=free\|held job=<id>\|-`, or `not-ready v3 <why> …` (exit 75) |
+| `ping` | `ready v4 node=… disk_free=…G mem_avail=…G lock=free\|held job=<id>\|-`, or `not-ready v4 <why> …` (exit 75) |
 
 - Record per job: `/home/gate/jobs/<sha>[-ops]/` (`state`, `pid`, `rc`, `run`, `result`, `log`). The work tree is removed when the job ends; the log and status stay. Logs are capped (first 6 MB, then the last 2000 lines). Finished jobs stay 14 days and at least the newest 100; queued, running and lost jobs are never removed.
 - One heavy job at a time (the detached job takes `/home/gate/.lock`). A time limit of 30 min on the box itself: `gates rc=124 … (time limit 1800 s)` is a recorded failure.
@@ -44,6 +44,15 @@ bash scripts/ops/gatebox/install-gate-run.sh             # runs gauss-gate-run.t
 ```
 
 It keeps the old copy as `/usr/local/bin/gauss-gate-run.bak-<date>` and prints the undo line (`sudo cp -p <bak> /usr/local/bin/gauss-gate-run`). `/home/gate/jobs` is inert after a rollback. Either side may be updated first: v3 answers the old request with the old lines, and the Mac detects a v2 runner.
+
+## Full request (gauss-gate-run v4, GAU-278, 2 Dec 2026)
+
+`Pallas117/Constellation <sha40> full [run=<hex>]` runs `ops`, then `npm run test:ui:gate` and the VCRM step in the same checkout. It prints `full rc=N in S s on <sha> tree=<tree>`, or `full skipped: <why>`.
+
+- **Browser:** Playwright uses `PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`. The runner requires that directory to exist and to be read-only for the gate user (root-owned), and it never installs browsers. Josh installs the directory with the root kit's `--gate-browser` section, which checks the files against pinned sha256 hashes.
+- **Order and skips:** a UI failure stops it before the VCRM. An ops failure, or a missing or writable browser dir, skips it.
+- **No deploy record:** a full pass is evidence only. `deploy` still needs a record written by `gates record`. Letting a v4 full pass count needs a separate reviewed change, which would check the runner pin, the exact sha and tree, and the parsed VCRM.
+- **Compatibility:** v4 answers v3 requests unchanged, and `gates box` accepts `ready v3` and `ready v4`.
 
 ## Wiring on the Mac
 

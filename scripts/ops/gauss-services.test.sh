@@ -1159,6 +1159,9 @@ RDY="ready v3 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
 out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" run gates box 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$out" == *"1 reach   ok    gatebox port 22"* && "$out" == *"2 tunnel  ok    relay DERP(sin)"* \
   && "$out" == *"3 ssh     ok    forced command only"* && "$out" == *"4 runner  ok    $RDY"* ]]; expect "gates box: four stages, all ok" $?
+RDY4="ready v4 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
+out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY4" run gates box 2>&1); rc=$?; [ $rc = 0 ] && [[ "$out" == *"4 runner  ok    $RDY4"* ]]
+expect "gates box: a v4 runner (GAU-278 full request) is ok" $?
 out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" TSVIA="192.168.88.59:41641" run gates box 2>&1); [[ "$out" == *"2 tunnel  ok    direct (192.168.88.59:41641)"* ]]
 expect "gates box: a direct tailnet path is named" $?
 out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_PROBE="$T/bin/gbdown" run gates box 2>&1); rc=$?; [ $rc = 1 ] && [[ "$out" == *"1 reach   FAIL"* ]] && ! grep -q '^ssh ' "$T/actions"
