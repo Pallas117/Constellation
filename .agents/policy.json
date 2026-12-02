@@ -1,0 +1,75 @@
+{
+  "policy": "gauss-agent-policy",
+  "version": "1.0.0",
+  "note": "Shared, non-secret rules for every AI coding agent in this repo (Claude Code, Codex, opencode, Cursor, Gemini, local models). Public: no device, network, person or credential names. Machine-specific settings live in a private local overlay that this repo never contains. Check with: npm run dev:doctor (or node scripts/agents/agent-doctor.mjs).",
+  "precedence": [
+    "holds: a hold file on the machine always wins (no merges or releases while it exists)",
+    "private machine policy (local overlay and the owner's global instructions): never overwritten from this repo",
+    "this file",
+    "client adapters (CLAUDE.md, AGENTS.md blocks, client config): may only narrow what this file allows"
+  ],
+  "secret_paths": [
+    ".env",
+    ".env.*",
+    "!.env.example",
+    ".auth.db",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "id_rsa*",
+    "id_ed25519*",
+    ".ssh/*",
+    "auth.json",
+    "oauth_creds.json",
+    "credentials.json",
+    "*token*.json"
+  ],
+  "claude_repo_deny_required": [
+    "Read(./.env)",
+    "Read(./.auth.db)"
+  ],
+  "egress_allow": [
+    "registry.npmjs.org",
+    "github.com",
+    "api.github.com",
+    "codeload.github.com",
+    "objects.githubusercontent.com"
+  ],
+  "profiles": {
+    "inspect": {
+      "summary": "Read and report. No writes outside the agent's scratch dir, no network, no git writes.",
+      "write": "none",
+      "network": "none",
+      "git": ["status", "log", "diff", "show", "fetch"],
+      "automatic_allowed": true,
+      "requires": ["policy", "secret_deny", "guard", "no_halt"]
+    },
+    "bounded-develop": {
+      "summary": "Edit and test inside one git worktree on its own branch; push that branch; open draft PRs. Network only to the egress allowlist. Heavy jobs through the machine's job guard. Checkpoint before long steps.",
+      "write": "worktree",
+      "network": "allowlist",
+      "git": ["status", "log", "diff", "show", "fetch", "commit", "push-own-branch", "draft-pr"],
+      "automatic_allowed": true,
+      "requires": ["policy", "secret_deny", "guard", "no_halt", "checkpoint", "budget"]
+    },
+    "release-admin": {
+      "summary": "Merge, deploy, change credentials, permissions or exposure. Never automatic: a named human approves each action in the session.",
+      "write": "repo",
+      "network": "allowlist",
+      "git": ["merge", "deploy", "tag"],
+      "automatic_allowed": false,
+      "requires": ["policy", "secret_deny", "guard", "no_halt", "checkpoint", "budget", "no_hold", "human_approval"]
+    }
+  },
+  "local_overlay": {
+    "env": "GAUSS_AGENT_LOCAL",
+    "default": "~/.config/gauss/agent-local.json",
+    "keys": {
+      "holds": "list of hold files; any that exists blocks release-admin and merges",
+      "halt_dir": "directory where a guard writes <session>.halt after a failed consequential command",
+      "budget_file": "JSON {\"remaining\": <number>, \"unit\": \"usd|runs\"}; remaining <= 0 means exhausted",
+      "checkpoint_command": "command that saves resumable state before long steps",
+      "guard_commands": "commands that must appear in the client's pre-tool hooks"
+    }
+  }
+}
