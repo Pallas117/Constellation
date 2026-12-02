@@ -877,34 +877,47 @@ out=$(cd "$LIVE" && run gates enqueue "$H2" 2>&1)
 expect "gates enqueue: a branch whose head moved still supersedes its old queued head, pushed or not" $?
 g update-ref -d refs/heads/topic; g update-ref -d refs/remotes/origin/topic
 rm -f "$GQ"/*.req
-sleep 30 & LIVE_RUNNER=$!; mkdir -p "$WD/gates/runner"; echo "$LIVE_RUNNER" >"$WD/gates/runner/pid"; echo old >"$WD/gates/runner.sh"
-out=$(cd "$LIVE" && run gates enqueue "$H1" 2>&1); kill "$LIVE_RUNNER" 2>/dev/null; wait "$LIVE_RUNNER" 2>/dev/null
-[[ "$out" == *"working (pid $LIVE_RUNNER)"* ]] && cmp -s "$SCRIPT" "$WD/gates/runner.sh"
-expect "gates enqueue: refreshes the runner's copy even while a runner is working" $?
-rm -rf "$WD/gates/runner" "$GQ"/*.req
-# The runner's copy only moves forward (2026-11-03: an older branch's enqueue replaced the merge
-# train's runner). A repo whose history carries the script: main M0, the runner's source N1, C1 on
-# top of it, and an older branch O1 beside them; a checkout of each runs its own copy.
+# The runner merges PRs, so it never runs a candidate's code (GAU-258, 2 Dec; before that 2026-11-03: an
+# older branch's enqueue replaced the merge train's runner). A repo whose history carries the script: main M0
+# then M1, a candidate N1 on top of M0 (not on main), C1 on top of N1, and an older branch O1; every commit's
+# script differs. The runner's copy comes from git at the control revision: a pin on main, else origin/main.
 RR="$T/runner-repo"; rr() { git -C "$RR" -c user.email=t@t -c user.name=t "$@"; }
 rcommit() { cp "$SCRIPT" "$RR/scripts/ops/gauss-services.sh"; echo "# $1" >>"$RR/scripts/ops/gauss-services.sh"; rr add -A; rr commit -qm "$1"; rr rev-parse HEAD; }
 git init -q "$RR"; mkdir -p "$RR/scripts/ops"
-M0=$(rcommit m0); N1=$(rcommit n1); C1=$(rcommit c1); rr checkout -q --detach "$M0"; O1=$(rcommit o1); rr update-ref refs/remotes/origin/main "$M0"
-for x in M0 N1 C1 O1; do rr worktree add -q --detach "$T/rr-$x" "${!x}"; done
+O1=$(rcommit o1); M0=$(rcommit m0); N1=$(rcommit n1); C1=$(rcommit c1); rr checkout -q --detach "$M0"; M1=$(rcommit m1)
+rr update-ref refs/remotes/origin/main "$M0"
+for x in M0 N1 C1 O1 M1; do rr worktree add -q --detach "$T/rr-$x" "${!x}"; done
 runner_from() { (cd "$LIVE" && SCRIPT="$T/rr-$1/scripts/ops/gauss-services.sh" run gates enqueue "$H1" 2>&1); }
-runs() { [ "$(git -C "$T/rr-$1" show HEAD:scripts/ops/gauss-services.sh | shasum)" = "$(shasum <"$WD/gates/runner.sh")" ] && grep -qx "sha=${!1}" "$WD/gates/runner.src"; }
-rm -f "$WD/gates/runner.src"; echo old >"$WD/gates/runner.sh"
-runner_from N1 >/dev/null; runs N1; expect "gates runner: with no runner.src, an enqueue refreshes the copy as before and records its commit" $?
-out=$(runner_from O1); runs N1 && [[ "$out" == *"Runner kept: it runs ${N1:0:7} and this checkout (${O1:0:7}) doesn't contain it."* ]]
-expect "gates runner: an older branch's enqueue keeps a newer runner, and says why" $?
-out=$(runner_from C1); runs C1 && [[ "$out" != *"Runner kept"* ]]; expect "gates runner: a checkout that contains the runner's commit refreshes it" $?
-runner_from M0 >/dev/null; runs M0; expect "gates runner: origin/main's script always refreshes it" $?
-runner_from C1 >/dev/null; echo "# edited" >>"$T/rr-C1/scripts/ops/gauss-services.sh"
-out=$(runner_from C1); runs C1 && [[ "$out" == *"Runner kept: it runs ${C1:0:7} and this script isn't committed as is."* ]]
-expect "gates runner: a script with uncommitted changes doesn't replace a recorded runner" $?
-git -C "$T/rr-C1" checkout -q -- scripts/ops/gauss-services.sh
-echo "# by hand" >>"$WD/gates/runner.sh"; runner_from O1 >/dev/null; runs O1
-expect "gates runner: a runner.sh changed without runner.src (by hand, or an older script) refreshes as before" $?
-out=$(run gates result status); [[ "$out" == *"runner code: ${O1:0:7} (from $T/rr-O1/scripts/ops)"* ]]; expect "gates result status: names the commit the runner's code came from" $?
+in_rr() { local at=$1; shift; (cd "$LIVE" && SCRIPT="$T/rr-$at/scripts/ops/gauss-services.sh" run "$@" 2>&1); }
+runs() { [ "$(git -C "$RR" show "${!1}:scripts/ops/gauss-services.sh" | shasum)" = "$(shasum <"$WD/gates/runner.sh")" ] && grep -qx "sha=${!1}" "$WD/gates/runner.src"; }
+sleep 30 & LIVE_RUNNER=$!; mkdir -p "$WD/gates/runner"; echo "$LIVE_RUNNER" >"$WD/gates/runner/pid"; echo old >"$WD/gates/runner.sh"; rm -f "$WD/gates/runner.src"
+out=$(runner_from N1); kill "$LIVE_RUNNER" 2>/dev/null; wait "$LIVE_RUNNER" 2>/dev/null
+[[ "$out" == *"working (pid $LIVE_RUNNER)"* ]] && runs M0
+expect "gates runner: a candidate's enqueue installs origin/main's script from git, not its own (even while a runner works)" $?
+rm -rf "$WD/gates/runner" "$GQ"/*.req
+echo "# edited" >>"$T/rr-M0/scripts/ops/gauss-services.sh"; rm -f "$WD/gates/runner.src"; runner_from M0 >/dev/null; runs M0
+expect "gates runner: uncommitted edits in the enqueuing checkout never reach the runner" $?
+git -C "$T/rr-M0" checkout -q -- scripts/ops/gauss-services.sh
+runner_from C1 >/dev/null; runs M0; expect "gates runner: a checkout that contains the runner's commit still can't install its own script" $?
+git -C "$RR" show "$N1:scripts/ops/gauss-services.sh" >"$WD/gates/runner.sh"
+printf 'sha=%s\nblob=%s\n' "$N1" "$(git -C "$RR" rev-parse "$N1:scripts/ops/gauss-services.sh")" >"$WD/gates/runner.src"
+out=$(runner_from O1); runs M0 && [[ "$out" == *"now runs ${M0:0:7} (was ${N1:0:7})"* ]]
+expect "gates runner: a runner from a commit not on main is replaced by main's" $?
+rr update-ref refs/remotes/origin/main "$M1"; runner_from O1 >/dev/null; runs M1; expect "gates runner: follows origin/main forward" $?
+rr update-ref refs/remotes/origin/main "$M0"; out=$(runner_from O1); runs M1 && [[ "$out" == *"Runner kept: it runs ${M1:0:7} (on main), newer than this checkout's origin/main ${M0:0:7}"* ]]
+expect "gates runner: a stale origin/main never rolls the runner back" $?
+rr update-ref refs/remotes/origin/main "$M1"
+out=$(in_rr M1 gates pin "$N1"); [ ! -f "$WD/gates/control.pin" ] && [[ "$out" == *"Refused: ${N1:0:7} is not on origin/main"* ]]
+expect "gates pin: refuses a commit that is not on origin/main" $?
+out=$(in_rr M1 gates pin "$M0"); [[ "$out" == *"Pinned the gate runner to ${M0:0:7}"* ]] && runner_from C1 >/dev/null && runs M0
+expect "gates pin: the runner runs the pinned reviewed commit, even behind origin/main" $?
+out=$(run gates result status); [[ "$out" == *"runner code: ${M0:0:7} (from $T/rr-C1/scripts/ops)"* ]] && [[ "$out" == *"gate runner pinned to $M0"* ]]
+expect "gates result status: names the runner's commit and its pin" $?
+printf 'sha=%s\n' "$N1" >"$WD/gates/control.pin"; out=$(runner_from C1); runs M0 && [[ "$out" == *"pin ${N1:0:7} is not on origin/main here: not refreshing"* ]]
+expect "gates runner: a pin edited by hand to a commit off main is not installed" $?
+in_rr M1 gates pin --clear >/dev/null; runner_from O1 >/dev/null; runs M1; expect "gates pin --clear: the runner follows origin/main again" $?
+echo "# by hand" >>"$WD/gates/runner.sh"; runner_from O1 >/dev/null; runs M1
+expect "gates runner: a runner.sh changed by hand is replaced with the control revision's" $?
 rm -f "$GQ"/*.req
 n=$(wc -l <"$GR"); out=$(run gates run-one "$GQ/withdrawn.req" 2>&1); [ $? = 0 ] && [[ "$out" == *"withdrawn"* ]] && [ "$(wc -l <"$GR")" = "$n" ]
 expect "gates run-one: a request withdrawn while waiting is skipped, with no result line" $?
