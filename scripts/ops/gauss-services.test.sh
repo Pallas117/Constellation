@@ -54,6 +54,14 @@ stub pgrep 'if [ "$1" = -x ]; then [ -n "${LEAKY:-}" ] && [ "$2" = "$LEAKY" ] &&
 [ "${MLX:-0}" = 1 ] && [[ "$*" == *mlx_lm.server* && "$*" == *"--port ${MLXPORT:-8089}"* ]]'
 stub footprint '[ "$*" = "-p 4242" ] && printf "Gauss\n    phys_footprint: %s\n    phys_footprint_peak: 9 GB\n" "${LEAKFP:-12 MB}"'
 stub pkill 'echo "pkill $*" >>"$ACTIONS"'
+# Linux gatebox (GAU-270): Debian/Kali's /usr/bin/plutil is GNUstep's, not Apple's. Off macOS, an
+# Apple-compatible subset (plistlib) stands in, both for the script (PATH) and for this file's own calls.
+if [ "$(uname -s)" != Darwin ]; then
+  printf '#!/bin/bash\nexec python3 %q "$@"\n' "$(dirname "$SCRIPT")/plutil-compat.py" >"$T/bin/plutil"; chmod +x "$T/bin/plutil"
+  plutil() { "$T/bin/plutil" "$@"; }
+fi
+# Portable "N seconds ago" in a date(1) format: BSD date -v / -r and GNU date -d differ.
+ago() { local e=$(( $(date +%s) - $1 )); shift; if date --version >/dev/null 2>&1; then date -d "@$e" "$@"; else date -r "$e" "$@"; fi; } # ago <secs> [-u] +FMT
 mkdir -p "$T/home/.local/bin"
 printf '#!/bin/bash\necho "local-coder $*" >>"$ACTIONS"\n' >"$T/home/.local/bin/local-coder"
 printf '#!/bin/bash\necho "disk-cleanup $*" >>"$ACTIONS"\n' >"$T/home/.local/bin/disk-cleanup"
@@ -176,12 +184,12 @@ SWAPLAST="$T/swaplast" SWAPUSED=2200 run awake guard
 
 # mem-guard's samples: what to close (sustained warn and swap climbing are Argo's guard texts, GAU-165)
 M="$T/home/Library/Logs/gauss/memory.tsv"; mkdir -p "${M%/*}"
-sample() { printf '%s\t%s\t40\t1.3\t1.8\t1.1\t2.8\t6\t%s\t15\t9.4\t8\t40\t2.2\t1.3\t1.2\t0.4\t0.1\t0.4\t0.4\t4.7\t5.5\t0.1\n' "$(date -v-"$1"M '+%F %T')" "$2" "$3"; }
+sample() { printf '%s\t%s\t40\t1.3\t1.8\t1.1\t2.8\t6\t%s\t15\t9.4\t8\t40\t2.2\t1.3\t1.2\t0.4\t0.1\t0.4\t0.4\t4.7\t5.5\t0.1\n' "$(ago $(( $1 * 60 )) '+%F %T')" "$2" "$3"; }
 { printf 'ts\tlevel\tfree_pct\twired\tanon\tfile\tcmp_occ\tcmp_data\tswap\tdisk\tdemand\tram\tswapped_pct\tclaude_app\tcowork_vm\tclaude_code\tgauss_live\tdev\tvpn\twhatsapp\tbrowser\tmacos\tapps\n'
   sample 32 2 2.0; sample 21 2 2.4; sample 11 2 2.8; sample 1 2 3.2; } >"$M"
 SWAPUSED=4300 run awake guard
 grep -q "Gauss: swap 4.2 GB" "$T/log" && grep -q "Close: browser tabs 4.7 GB" "$T/log"; expect "high swap: the text says what to close" $?
-touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$M"
+touch -t "$(ago 7200 '+%Y%m%d%H%M')" "$M"
 SWAPUSED=4300 run awake guard
 grep -q "Close: node 2.0 GB" "$T/log"; expect "a stale sample (2 h old) is not used; falls back to the biggest process" $?
 rm -f "$M"
@@ -419,7 +427,7 @@ grep -q "${C:0:7} failed, rolled back to ${Bc:0:7}" "$T/home/Library/Logs/gauss/
 # Service logs (4 Nov 2026: backend.log 12 MB, never rotated): over the cap, copied to .1 and emptied in place.
 LG="$T/home/Library/Logs/gauss"; head -c 6000000 /dev/zero | tr '\0' 'x' >"$LG/backend.log"; echo small >"$LG/frontend.log"; echo keep >"$LG/memory.tsv.test"
 run awake guard >/dev/null 2>&1
-[ ! -s "$LG/backend.log" ] && [ "$(stat -f %z "$LG/backend.log.1")" = 6000000 ] && [ "$(cat "$LG/frontend.log")" = small ] && [ ! -e "$LG/frontend.log.1" ] && [ -s "$LG/memory.tsv.test" ]
+[ ! -s "$LG/backend.log" ] && [ "$(wc -c <"$LG/backend.log.1" | tr -d ' ')" = 6000000 ] && [ "$(cat "$LG/frontend.log")" = small ] && [ ! -e "$LG/frontend.log.1" ] && [ -s "$LG/memory.tsv.test" ]
 expect "service logs over 5 MB are rotated to .1 and emptied; small ones and other tools' files are left" $?
 rm -f "$LG/backend.log.1" "$LG/memory.tsv.test"
 ev 'any(e["event"]=="deploy" and e["result"]=="ok" and e["live_sha"]=="'"$Bc"'" and e["from"]=="'"$A"'" and e["fallback_sha"]=="'"$A"'" for e in E)'
@@ -482,7 +490,7 @@ main_at "$D"; run deploy "$D" --no-fallback >/dev/null 2>&1; head_is "$D"; expec
 # place by path while the deploy runs, so the file itself must stay where it is (same inode, never moved):
 # a plain checkout refuses going forward (changed file) and going back silently writes the committed copy
 # over live's (git overwrites ignored files).
-tel="$LIVE/data/bedrock/telemetry.jsonl"; ino() { stat -f %i "$1"; }
+tel="$LIVE/data/bedrock/telemetry.jsonl"; ino() { ls -i "$1" | awk '{print $1}'; }
 kept() { [ "$(cat "$tel")" = "$before" ] && [ "$(ino "$tel")" = "$inode" ] && [ ! -e "$tel.gauss-keep" ]; } # same data, same file, no link left
 saved=$(cat "$tel"); g checkout -q --detach "$D"; g rm -q --cached data/bedrock/telemetry.jsonl; echo data/bedrock/telemetry.jsonl >>"$LIVE/.gitignore"
 g add .gitignore; g commit -qm untrack; U=$(g rev-parse HEAD)
@@ -589,7 +597,7 @@ out=$(run check | plain); [[ "$out" == *"✗ live = ${E:0:7}, deployed "*"EMERGE
 out=$(run deploy "$D" --emergency 2>&1); [ $? = 2 ] && [[ "$out" == *"needs a reason"* ]]; expect "--emergency needs a reason" $?
 # check: space-weather data. A stale point is upstream's fault when NOAA's active spacecraft has no plasma
 # while a standby one is current; it stays ✗ when NOAA has newer active data than our ingest (GAU: 17 Nov 2026).
-now_z() { date -u -v"$1" +%Y-%m-%dT%H:%M:%S; }
+now_z() { local m=${1#-}; ago $(( ${m%M} * 60 )) -u +%Y-%m-%dT%H:%M:%S; } # now_z -<N>M: N minutes ago, UTC
 rtsw() { # rtsw <active-plasma-age> <standby-age> <active-newest-age>: rows as NOAA lists them (newest first)
   printf '[{"time_tag":"%s","active":true,"source":"SOLAR1","proton_speed":null,"proton_density":null},{"time_tag":"%s","active":false,"source":"ACE","proton_speed":400,"proton_density":5},{"time_tag":"%s","active":true,"source":"SOLAR1","proton_speed":410,"proton_density":6}]' \
     "$(now_z "-${3}M")" "$(now_z "-${2}M")" "$(now_z "-${1}M")"
@@ -1119,7 +1127,11 @@ out=$(SSH_ORIGINAL_COMMAND="Pallas117/Constellation $O1 rm" bash "$GR_RUN" 2>&1)
 out2=$(SSH_ORIGINAL_COMMAND="Other/repo $O1 ops" bash "$GR_RUN" 2>&1); rc2=$?
 [ $rc = 64 ] && [[ "$out" == "option not allowed: rm" ]] && [ $rc2 = 64 ] && [[ "$out2" == "repo not allowed: Other/repo" ]]
 expect "gauss-gate-run: an option other than ops, or another repo, is refused before anything runs" $?
-out=$(bash "$(dirname "$SCRIPT")/gatebox/install-gate-run.sh" --dry-run 2>&1); [[ "$out" == *"+ sudo install -m 0755 -o root -g root "*"/usr/local/bin/gauss-gate-run"* ]]
+# A copy whose target is a temp path: on a gatebox that already runs this version (Talos) the real
+# target matches and the installer stops early ("already this version") before printing the install.
+IGR="$T/igr"; mkdir -p "$IGR"; cp "$(dirname "$SCRIPT")"/gatebox/gauss-gate-run* "$(dirname "$SCRIPT")/gatebox/install-gate-run.sh" "$IGR/"
+sed -i.bak "s#^dst=/usr/local/bin/gauss-gate-run\$#dst=$IGR/none/gauss-gate-run#" "$IGR/install-gate-run.sh"
+out=$(bash "$IGR/install-gate-run.sh" --dry-run 2>&1); [[ "$out" == *"+ sudo install -m 0755 -o root -g root "*"$IGR/none/gauss-gate-run"* ]]
 expect "install-gate-run.sh --dry-run: prints the sudo install for Josh and runs nothing" $?
 # gauss-gate-run v3 (1 Dec 2026): 25 Nov a cut SSH session ended the run on Talos and the Mac ran the same
 # gates again. Now the job outlives the session; the runner asks its status and reattaches instead.
@@ -1160,6 +1172,9 @@ RDY="ready v3 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
 out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" run gates box 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$out" == *"1 reach   ok    gatebox port 22"* && "$out" == *"2 tunnel  ok    relay DERP(sin)"* \
   && "$out" == *"3 ssh     ok    forced command only"* && "$out" == *"4 runner  ok    $RDY"* ]]; expect "gates box: four stages, all ok" $?
+RDY4="ready v4 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
+out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY4" run gates box 2>&1); rc=$?; [ $rc = 0 ] && [[ "$out" == *"4 runner  ok    $RDY4"* ]]
+expect "gates box: a v4 runner (GAU-278 full request) is ok" $?
 out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" TSVIA="192.168.88.59:41641" run gates box 2>&1); [[ "$out" == *"2 tunnel  ok    direct (192.168.88.59:41641)"* ]]
 expect "gates box: a direct tailnet path is named" $?
 out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_PROBE="$T/bin/gbdown" run gates box 2>&1); rc=$?; [ $rc = 1 ] && [[ "$out" == *"1 reach   FAIL"* ]] && ! grep -q '^ssh ' "$T/actions"
@@ -1374,7 +1389,7 @@ g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$
 
 # Fleet memory watch (GAU-240): the guard texts when another mesh device's memory is at risk or
 # critical, from the file the hub keeps; stale states, this Mac and junk are ignored.
-FM="$T/fleet-memory.json"; fmnow=$(date -u +%Y-%m-%dT%H:%M:%SZ); fmold=$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ); fmme=$(hostname -s | tr '[:upper:]' '[:lower:]')
+FM="$T/fleet-memory.json"; fmnow=$(date -u +%Y-%m-%dT%H:%M:%SZ); fmold=$(ago 3600 -u +%Y-%m-%dT%H:%M:%SZ); fmme=$(hostname -s | tr '[:upper:]' '[:lower:]')
 printf '{"at":"%s","staleAfterMs":900000,"devices":[{"name":"devbox","state":"critical","why":["memory pressure critical"],"reportedAt":"%s"},{"name":"labbox","state":"risk","why":["swap climbing at warn","<b>x</b>"],"reportedAt":"%s"},{"name":"oldbox","state":"critical","why":["memory pressure critical"],"reportedAt":"%s"},{"name":"%s","state":"critical","why":["memory pressure critical"],"reportedAt":"%s"},{"name":"calm","state":"ok","why":[],"reportedAt":"%s"},{"name":"Bad Name;x","state":"critical","why":[],"reportedAt":"%s"}]}' \
   "$fmnow" "$fmnow" "$fmnow" "$fmold" "$fmme" "$fmnow" "$fmnow" "$fmnow" >"$FM"
 GAUSS_FLEET_MEMORY="$FM" run awake guard
