@@ -28,8 +28,9 @@ denied to every profile for read and write.
 `policy`, `secret_deny` and `guard` enforced by the client; plus, from the machine's local overlay,
 `no_halt` (no halted session), `checkpoint` (a checkpoint command exists) and `budget` (machine-readable,
 above zero). Release/Admin also needs `no_hold` and `human_approval`, so it is never automatic. A
-missing prerequisite (including a missing overlay) reports **BLOCKED**, and
-`--require-automatic` exits 2 so a launcher can refuse to start.
+missing **or unverifiable** prerequisite (no overlay, unreadable halt dir, invalid budget) reports
+**BLOCKED**. `--require-automatic --client <name>` exits 2 unless that client is ALLOWED (without
+`--client`: unless every detected client is), so a launcher can refuse to start.
 
 ## Local overlay (private, per machine; never committed)
 `$GAUSS_AGENT_LOCAL` or `~/.config/gauss/agent-local.json`:
@@ -43,11 +44,13 @@ missing prerequisite (including a missing overlay) reports **BLOCKED**, and
 ## Documented vs technically enforced (v1)
 | Control | Claude Code | Codex | opencode / Cursor / Gemini |
 |---|---|---|---|
-| Secret paths | **enforced** in this repo by `.claude/settings.json` deny rules (test-checked) | documented only | documented only |
-| Egress allowlist | documented (no sandbox) | enforced only when `sandbox_mode` is `read-only` or `workspace-write` | Cursor: when its sandbox is on; others documented |
-| Pre-tool guard, halt, budget | enforced by machine hooks when the overlay names them | none | none |
-| Automatic-mode gate | **reported** by agent-doctor; enforced only where a launcher calls `--require-automatic` | same | same |
-| Profiles | documented; `--can` answers per action | same | same |
+| Secret paths | **partial**: `.claude/settings.json` denies the Read tool on `.env*` and `.auth.db` only (test-checked); Bash (`cat .env`) and the other patterns are not covered unless the sandbox is on | documented only | documented only |
+| Egress allowlist | documented (enforced only with the sandbox on) | enforced only when `sandbox_mode` is `read-only` or `workspace-write` | Cursor: when its sandbox is on; others documented |
+| Pre-tool guard | whatever the machine's hooks do; agent-doctor only checks that the named guard really runs on Bash (not disabled, matcher covers Bash, command is the guard) | none | none |
+| Halt, budget, holds | read by agent-doctor from the overlay; enforced only by the machine's own hooks and launchers, not by this repo | same | same |
+| Automatic-mode gate | **reported**; enforced only where a launcher calls `--require-automatic --client <name>` (nothing does yet) | same | same |
+| Profiles | documented; `--can` answers per action (advisory until a hook calls it) | same | same |
 
 agent-doctor is report-only: it changes no client setting, and it never opens a file that matches
-`secret_paths`.
+`secret_paths`, directly or through a symlink; a config it cannot parse is reported without echoing
+its content.
