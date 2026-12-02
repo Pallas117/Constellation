@@ -284,23 +284,27 @@ const fxMountLUKS = `22 1 253:1 / / rw,relatime shared:1 - ext4 /dev/mapper/vg-r
 `
 
 func TestPostureLinuxDisk(t *testing.T) {
+	// Two named maps, not one multi-value return of literals: gofmt 1.26 (Mac) and 1.27 (Talos)
+	// indent that return differently, and the Argo check runs gofmt on both (GAU-270).
 	lvmOnLUKS := func() (map[string]string, map[string][]string) {
-		return map[string]string{
-				"/proc/self/mountinfo":           fxMountLUKS,
-				"/sys/dev/block/253:1/dm/uuid":   "LVM-abcdefSECRET\n",
-				"/sys/class/block/dm-0/dm/uuid":  "CRYPT-LUKS2-0123456789abcdefSECRET-luks\n",
-				"/sys/class/block/nvme0n1p3/dev": "259:3\n",
-				"/sys/dev/block/259:5/dev":       "259:5\n",
-				"/sys/dev/block/8:2/dev":         "8:2\n",
-				"/sys/dev/block/253:7/dm/uuid":   "CRYPT-LUKS2-fedcba-home\n",
-				"/sys/class/block/nvme0n1p9/dev": "259:9\n",
-				"/sys/class/block/md0/dev":       "9:0\n",
-				"/sys/class/block/sda1/dev":      "8:1\n",
-				"/sys/class/block/dm-5/dm/uuid":  "CRYPT-LUKS1-aaaa-x\n",
-			}, map[string][]string{
-				"/sys/dev/block/253:1/slaves":  {"dm-0"},
-				"/sys/class/block/dm-0/slaves": {"nvme0n1p3"},
-			}
+		files := map[string]string{
+			"/proc/self/mountinfo":           fxMountLUKS,
+			"/sys/dev/block/253:1/dm/uuid":   "LVM-abcdefSECRET\n",
+			"/sys/class/block/dm-0/dm/uuid":  "CRYPT-LUKS2-0123456789abcdefSECRET-luks\n",
+			"/sys/class/block/nvme0n1p3/dev": "259:3\n",
+			"/sys/dev/block/259:5/dev":       "259:5\n",
+			"/sys/dev/block/8:2/dev":         "8:2\n",
+			"/sys/dev/block/253:7/dm/uuid":   "CRYPT-LUKS2-fedcba-home\n",
+			"/sys/class/block/nvme0n1p9/dev": "259:9\n",
+			"/sys/class/block/md0/dev":       "9:0\n",
+			"/sys/class/block/sda1/dev":      "8:1\n",
+			"/sys/class/block/dm-5/dm/uuid":  "CRYPT-LUKS1-aaaa-x\n",
+		}
+		slaves := map[string][]string{
+			"/sys/dev/block/253:1/slaves":  {"dm-0"},
+			"/sys/class/block/dm-0/slaves": {"nvme0n1p3"},
+		}
+		return files, slaves
 	}
 	t.Run("lvm on luks", func(t *testing.T) {
 		f, d := lvmOnLUKS()

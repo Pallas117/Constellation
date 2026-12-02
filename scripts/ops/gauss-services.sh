@@ -66,6 +66,19 @@
 # which allows exactly `pmset -a disablesleep 0|1` and `pmset sleepnow` without a password.
 set -euo pipefail
 
+# Portability (GAU-270): macOS ships BSD stat/date/sed/mktemp; a Linux gatebox (Talos, Kali) ships GNU ones,
+# which accept some of the same flags with a different meaning (GNU `stat -f` = filesystem info, GNU
+# `date -r X` = the date of FILE X). Pick each form once by probing the tool, never by trusting the flags.
+if stat --version >/dev/null 2>&1; then # GNU coreutils
+  f_size() { stat -c %s "$1"; }; f_mtime() { stat -c %Y "$1"; }; f_inode() { stat -c %i "$1"; }
+else
+  f_size() { stat -f %z "$1"; }; f_mtime() { stat -f %m "$1"; }; f_inode() { stat -f %i "$1"; }
+fi
+if date --version >/dev/null 2>&1; then epoch_date() { local e=$1; shift; date -d "@$e" "$@"; } # epoch_date <epoch> [-u] [+FMT]
+else epoch_date() { local e=$1; shift; date -r "$e" "$@"; }; fi
+if sed --version >/dev/null 2>&1; then sed_i() { sed -i "$@"; }; else sed_i() { sed -i '' "$@"; }; fi
+tmp_file() { mktemp "${TMPDIR:-/tmp}/$1.XXXXXX"; } # BSD `mktemp [-d] -t name` fails on GNU ("too few X's")
+
 AGENTS="$HOME/Library/LaunchAgents"
 LOGS="$HOME/Library/Logs/gauss"
 UID_DOMAIN="gui/$(id -u)"
@@ -267,7 +280,7 @@ gatebox_reach() { # gatebox_reach: print an address that answers, waiting for it
   if h=$(gatebox_pick); then rm -f "$down"; echo "$h"; return 0; fi
   now=$(date +%s); since=$(cat "$down" 2>/dev/null || true)
   if [[ "$since" =~ ^[0-9]+$ ]] && [ $((now - since)) -ge "$GATEBOX_WAIT_S" ]; then
-    echo "$(date '+%F %T') gatebox ($GATEBOX) has not answered since $(date -r "$since" '+%H:%M'); gating here" >&2
+    echo "$(date '+%F %T') gatebox ($GATEBOX) has not answered since $(epoch_date "$since" '+%H:%M'); gating here" >&2
     return 1
   fi
   [[ "$since" =~ ^[0-9]+$ ]] || { since=$now; mkdir -p "$GATES_DIR"; echo "$since" >"$down"; }
@@ -386,7 +399,7 @@ rotate_logs() {
   local n f
   for n in $ROTATED_LOGS; do
     f="$LOGS/$n.log"
-    [ -f "$f" ] && [ $(( $(stat -f %z "$f" 2>/dev/null || echo 0) / 1024 )) -ge "$LOG_MAX_KB" ] || continue
+    [ -f "$f" ] && [ $(( $(f_size "$f" 2>/dev/null || echo 0) / 1024 )) -ge "$LOG_MAX_KB" ] || continue
     cp -p "$f" "$f.1" 2>/dev/null && : >"$f"
   done
   return 0
@@ -426,7 +439,7 @@ event() { # event <event> <label> <reason> [key=text | key:=json]...: append one
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_str "$(hostname -s 2>/dev/null || true)")" "$(json_str "$name")" "$(json_str "$label")" \
     "$(json_str "$reason")" "$(json_opt "$sha")" "$(json_opt "$fb")" "$(json_num "$level")" "$(json_num "$swap")" "$(json_num "$pct")" "$ac" "$extra")
   mkdir -p "$(dirname "$EVENTS")" 2>/dev/null || return 0
-  if [ $(( $(stat -f %z "$EVENTS" 2>/dev/null || echo 0) / 1024 )) -ge "$EVENTS_MAX_KB" ]; then mv -f "$EVENTS" "$EVENTS.1" 2>/dev/null || true; fi
+  if [ $(( $(f_size "$EVENTS" 2>/dev/null || echo 0) / 1024 )) -ge "$EVENTS_MAX_KB" ]; then mv -f "$EVENTS" "$EVENTS.1" 2>/dev/null || true; fi
   printf '%s\n' "$line" >>"$EVENTS" 2>/dev/null || true
   return 0
 }
@@ -446,7 +459,7 @@ boot_epoch() { sysctl -n kern.boottime 2>/dev/null | sed -nE 's/^[{] sec = ([0-9
 # Minutes since the Mac last woke (kern.waketime); a huge number when unknown. Peers can't have
 # checked in while the Mac slept, so the watchdog gives them that long again before restarting.
 awake_min() { local w; w=$(sysctl -n kern.waketime 2>/dev/null | sed -nE 's/^[{] sec = ([0-9]+),.*/\1/p'); [ -n "$w" ] || { echo 99999; return; }; echo $(( ($(date +%s) - w) / 60 )); }
-iso_utc() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+iso_utc() { epoch_date "$1" -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Boot breadcrumb. The 2026-10-21 reset left no panic report, an empty unified log and nothing
 # in `last`. So on the first guard run after kern.boottime changes, record what we still know:
@@ -460,14 +473,14 @@ boot_check() {
   [[ "$prev" =~ ^[0-9]+$ ]] || return 0 # first run ever: nothing to compare with
   # Runs before watch_peers touches the heartbeat, so its mtime is the last minute the old boot was alive.
   local seen="" seen_hm="?" last_ev="" mem="" mem_level="" mem_swap="" reports="" cause="" ref d f
-  if [ -e "$GUARD_HEARTBEAT" ]; then seen=$(iso_utc "$(stat -f %m "$GUARD_HEARTBEAT")"); seen_hm=$(date -r "$(stat -f %m "$GUARD_HEARTBEAT")" +%H:%M); fi
+  if [ -e "$GUARD_HEARTBEAT" ]; then seen=$(iso_utc "$(f_mtime "$GUARD_HEARTBEAT")"); seen_hm=$(epoch_date "$(f_mtime "$GUARD_HEARTBEAT")" +%H:%M); fi
   last_ev=$(tail -1 "$EVENTS" 2>/dev/null | sed -nE 's/^[{]"ts":"([^"]+)".*/\1/p' || true)
   mem=$(tail -1 "$MEMORY_TSV" 2>/dev/null | grep -v '^ts' || true)
   if [ -n "$mem" ]; then
     mem_level=$(cut -f2 <<<"$mem"); mem_swap=$(cut -f9 <<<"$mem")
     mem="$(cut -f1 <<<"$mem") pressure $(pressure_name "$mem_level"), swap ${mem_swap} GB"
   fi
-  ref=$(mktemp) && touch -t "$(date -r "$prev" +%Y%m%d%H%M.%S)" "$ref"
+  ref=$(mktemp) && touch -t "$(epoch_date "$prev" +%Y%m%d%H%M.%S)" "$ref"
   local IFS=:
   for d in $DIAG_DIRS; do
     for f in $(find "$d" -maxdepth 1 \( -name '*.panic' -o -name 'JetsamEvent*' \) -newer "$ref" 2>/dev/null | tr '\n' ':'); do
@@ -476,7 +489,7 @@ boot_check() {
   done
   unset IFS; rm -f "$ref"
   cause=$(pmset -g log 2>/dev/null | grep 'Shutdown Cause' | tail -1 | sed -nE 's/.*Cause: *(-?[0-9]+).*/\1/p' || true)
-  local summary="restarted at ~$(date -r "$now" +%H:%M) (last seen ${seen_hm}"
+  local summary="restarted at ~$(epoch_date "$now" +%H:%M) (last seen ${seen_hm}"
   [ -n "$mem_level" ] && summary+=", pressure $(pressure_name "$mem_level"), swap ${mem_swap} GB"
   summary+="; reports: ${reports:-none}; shutdown cause: ${cause:-unknown})"
   event boot "" "$summary" prev_boot="$(iso_utc "$prev")" boot="$(iso_utc "$now")" last_seen="$seen" \
@@ -748,7 +761,7 @@ memory_alerts() { # memory_alerts <pressure level> <swap used MB>
 # mesh-heal when theirs go stale, and the services after two failed health
 # checks in a row. At most WATCH_MAX_KICKS restarts per job per hour, then
 # it only alerts: something that dies on start needs a human.
-mtime_age_min() { local m; m=$(stat -f %m "$1" 2>/dev/null) || { echo 99999; return; }; echo $(( ($(date +%s) - m) / 60 )); }
+mtime_age_min() { local m; m=$(f_mtime "$1" 2>/dev/null) || { echo 99999; return; }; echo $(( ($(date +%s) - m) / 60 )); }
 loaded() { launchctl print "$UID_DOMAIN/$1" >/dev/null 2>&1; }
 
 recent_kicks() { { awk -v l="$1" -v n="$(date +%s)" '$1==l && n-$2<3600' "$WATCH_KICKS" 2>/dev/null || true; } | wc -l | tr -d ' '; }
@@ -878,7 +891,7 @@ fallback_off() { # back to live; the guard gets a fresh set of restarts for it
 
 fallback_state() { # "ok|no <description>" for status and check
   if fallback_active; then echo "no serving from fallback since $(cut -d' ' -f1-2 "$FALLBACK_STATE/active" 2>/dev/null): fix live, then '$0 fallback off'"
-  elif fallback_ready; then echo "ok fallback ready: ${READY_SHA:0:7}, prepared $(date -r "$READY_AT" '+%F %H:%M') (cold standby)"
+  elif fallback_ready; then echo "ok fallback ready: ${READY_SHA:0:7}, prepared $(epoch_date "$READY_AT" '+%F %H:%M') (cold standby)"
   else echo "ok fallback: none prepared (warning: '$0 fallback prepare <dir>' before the next deploy)"
   fi
 }
@@ -1173,6 +1186,38 @@ gates_result() { # gates_result <sha> <tree> <STATUS> <detail>: the one line a s
   mkdir -p "$GATES_DIR"
   printf '%s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" >>"$GATES_RESULTS"
   event gates_result "${1:0:7}" "$3 ${1:0:7}: $4" sha="$1" tree="$2" status="$3"
+  # GAU-256: merge-train requests (GATES_STATUS_PR, set per request by the runner) carry a gauss/gates
+  # commit status, so a GitHub ruleset can require a tested tree. Plain requests post nothing.
+  if [ -n "${GATES_STATUS_PR:-}" ]; then
+    case $3 in
+      PASSED) gates_status_post "$1" success "$(gates_status_passed "$2")" ;;
+      SKIPPED) [[ "$4" != "already passed"* ]] || gates_status_post "$1" success "$(gates_status_passed "$2")" ;;
+      FAILED) gates_status_post "$1" failure "tree ${2:0:7} failed the gates (gates why ${1:0:7})" ;;
+    esac
+  fi
+  return 0
+}
+
+gates_status_passed() { echo "tree ${1:0:7} passed: npm test, quality:full, build, ops"; } # the success text
+
+gates_status_post() { # gates_status_post <sha> <pending|success|failure|error> <description>: never fails the caller
+  # POST repos/<TRAIN_REPO>/statuses/<sha>, context gauss/gates, with the runner's own gh login. The repo is
+  # public, so the description is fixed text plus short hashes: no paths, hosts or log lines. GitHub
+  # unreachable (hotspot) is logged and the gate result stands; a missing status only blocks a merge.
+  local sha=$1 state=$2 desc=${3:0:140} out rc=0
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "gauss/gates status not posted: bad sha '${sha:0:40}'" >&2; return 0; }
+  case $state in pending|success|failure|error) ;; *) echo "gauss/gates status not posted: bad state '$state'" >&2; return 0 ;; esac
+  command -v gh >/dev/null 2>&1 || { echo "gauss/gates status not posted for ${sha:0:7}: no gh" >&2; event gates_status "${sha:0:7}" "no gh: $state not posted" sha="$sha" state="$state" posted=no; return 0; }
+  out=$(limited "${GAUSS_GATES_STATUS_S:-30}" gh api -X POST "repos/$TRAIN_REPO/statuses/$sha" \
+    -f state="$state" -f context=gauss/gates -f description="$desc" 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" = 0 ]; then
+    event gates_status "${sha:0:7}" "$state posted" sha="$sha" state="$state" posted=yes
+  else
+    out=${out%%$'\n'*}; out=${out:0:160}
+    echo "$(date '+%F %T') gauss/gates $state for ${sha:0:7} not posted (exit $rc): $out" >&2
+    event gates_status "${sha:0:7}" "$state not posted (exit $rc)" sha="$sha" state="$state" posted=no rc:="$rc"
+  fi
+  return 0
 }
 
 gates_queued() { # gates_queued <tree>: the queued request for that tree, by its tree= line: train_sync moves a request
@@ -1260,6 +1305,7 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     git --git-dir="$G_REPO" fetch -q origin 2>/dev/null || { echo "Fetch failed: not reusing cached main or merge evidence." >&2; return 1; }
     if git --git-dir="$G_REPO" merge-base --is-ancestor refs/remotes/origin/main "$sha" 2>/dev/null; then
       echo "Already passed: ${sha:0:7} (tree ${tree:0:7}); merging PR #$pr if the train's rules hold."
+      gates_status_post "$sha" success "$(gates_status_passed "$tree")" # GAU-256: the head GitHub would merge
       if train_merge "$pr" "$sha" "$tree" "$G_REPO"; then echo "Merged PR #$pr."
       else echo "Not merged: $(tail -1 "$GATES_RESULTS" | cut -d' ' -f4-)"; fi
       return 0
@@ -1284,6 +1330,8 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     gates_supersede "$sha" "$f"
     echo "Queued ${sha:0:7} (tree ${tree:0:7}); $(ls "$GATES_QUEUE" | grep -c '\.req$') in the queue."
   fi
+  # GAU-256: a train request is pending on GitHub until the runner posts its verdict.
+  [ -z "$pr" ] || gates_status_post "$(req_get "$f" sha)" pending "queued for the gates (tree ${tree:0:7})"
   echo "Result later (any session, or the ledger): $0 gates result ${sha:0:7}   (or: tail -1 \"$GATES_RESULTS\")"
   gates_start
 }
@@ -1540,7 +1588,7 @@ gates_box() {
   fi
   printf '3 ssh     ok    forced command only (shell request refused)\n'
   case "$ping" in
-    "ready v3 "*) printf '4 runner  ok    %s\n' "$ping" ;;
+    "ready v3 "* | "ready v4 "*) printf '4 runner  ok    %s\n' "$ping" ;; # v4 (GAU-278): adds the "full" request
     "not-ready "*) printf '4 runner  FAIL  %s\n' "$ping"; return 4 ;;
     "repo not allowed: ping"*) printf '4 runner  FAIL  old gauss-gate-run (v2): no durable jobs; install v3 (scripts/ops/gatebox/install-gate-run.sh)\n'; return 4 ;;
     *) printf '4 runner  FAIL  no answer to ping (%s)\n' "${ping:-empty}"; return 4 ;;
@@ -1633,7 +1681,7 @@ gates_after_pass() { # gates_after_pass <sha> [<pr>]: run the after-pass hook (G
   [ -x "$GATES_HOOK" ] || return 0
   local rc=0 out
   echo "$(date '+%F %T') after-pass hook for ${1:0:7}${2:+ (PR #$2)} ..."
-  out=$(mktemp -t gauss-hook) || return 0
+  out=$(tmp_file gauss-hook) || return 0
   # Its own process group, killed whole after GATES_HOOK_S (limited); output to a file, not a pipe, so a
   # child that outlives it (a hung gh) can't hold the queue.
   limited "$GATES_HOOK_S" "$GATES_HOOK" "$1" ${2:+"$2"} >"$out" 2>&1 || rc=$?
@@ -1680,6 +1728,7 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       exec /bin/bash "$self" gates run $once
     fi
     sha=$(req_get "$req" sha); tree=$(req_get "$req" tree); queued=$(req_get "$req" queued)
+    GATES_STATUS_PR=$(req_get "$req" pr) # GAU-256: a gatebox FAILED for a train request posts its status
     # The gatebox addresses and trust line as they are now, not as they were when this runner started.
     # A new address list is a new machine as far as the outage wait goes.
     was="$GATEBOX|$GATEBOX_TRUST"; gatebox_load
@@ -1794,6 +1843,7 @@ gates_run_one() { # gates_run_one <request>: check out, install if the lockfile 
   # Withdrawn while claude-heavy waited (a session re-queued a new head): nothing to run.
   [ -f "$req" ] || { echo "Request $(basename "$req") was withdrawn; skipping."; return 0; }
   local pr; pr=$(req_get "$req" pr)
+  GATES_STATUS_PR=$pr # GAU-256: this run's PASSED/FAILED goes to GitHub as gauss/gates (train requests only)
   if [ -n "$pr" ]; then # merge train: test what would land, not a head main has moved past
     train_sync "$req" || return 0 # withdrawn: closed PR, moved head or a conflict (result written)
     # Already gated (passed, then held as a draft or for GitHub's state): no second 5-30 min run.
@@ -1991,12 +2041,12 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   [ "$base" = main ] || return 0 # stacked: gated as it is; it syncs once its base has merged
   train_waits "$req" "$head" "$draft" "$repo" && return 1
   git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha" && return 0
-  w=$(mktemp -d -t gauss-train)/w
+  w=$(mktemp -d "${TMPDIR:-/tmp}/gauss-train.XXXXXX")/w
   git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { echo "could not prepare a merge of main; gating as queued"; return 0; }
   if { git -C "$w" merge -q --no-edit -m "Merge origin/main into $branch (merge train)" refs/remotes/origin/main >/dev/null 2>&1 \
        || train_versions "$w"; } \
      && new=$(git -C "$w" rev-parse HEAD) && git -C "$w" push -q origin "$new:refs/heads/$branch" 2>/dev/null; then
-    sed -i '' -e "s/^sha=.*/sha=$new/" -e "s/^tree=.*/tree=$(git -C "$w" rev-parse "$new^{tree}")/" "$req"
+    sed_i -e "s/^sha=.*/sha=$new/" -e "s/^tree=.*/tree=$(git -C "$w" rev-parse "$new^{tree}")/" "$req"
     gates_result "$sha" "$tree" MOVED "merged main into PR #$pr: gating ${new:0:7} instead"
     echo "Merged main into PR #$pr: ${sha:0:7} -> ${new:0:7}"
   else
@@ -2065,7 +2115,7 @@ gates_show_result() { # gates_show_result <checkout-dir>|<commit>: the latest li
     # The earlier verdict goes first; the QUEUED line stays last, where scripts read it.
     line=$(awk -v t="$tree" '(index($2, t) == 1 || index($3, t) == 1) && $4 != "REQUEUED"' "$GATES_RESULTS" 2>/dev/null | tail -1)
     [ -n "$line" ] && echo "earlier: $line"
-    echo "QUEUED ${tree:0:7} since $(date -r "$(req_get "$f" queued)" '+%F %H:%M') by $(req_get "$f" by); runner: $(gates_runner_pid >/dev/null && echo working || echo 'not running (the awake guard restarts it within a minute)')"
+    echo "QUEUED ${tree:0:7} since $(epoch_date "$(req_get "$f" queued)" '+%F %H:%M') by $(req_get "$f" by); runner: $(gates_runner_pid >/dev/null && echo working || echo 'not running (the awake guard restarts it within a minute)')"
     return 3
   fi
   line=$(awk -v t="$tree" 'index($2, t) == 1 || index($3, t) == 1' "$GATES_RESULTS" 2>/dev/null | tail -1)
@@ -2169,7 +2219,7 @@ gates_status() {
   gates_pin status
   for f in "$GATES_QUEUE"/*.req; do
     [ -f "$f" ] || continue; n=$((n + 1))
-    echo "queued: $(req_get "$f" sha | cut -c1-7) by $(req_get "$f" by) since $(date -r "$(req_get "$f" queued)" '+%F %H:%M')"
+    echo "queued: $(req_get "$f" sha | cut -c1-7) by $(req_get "$f" by) since $(epoch_date "$(req_get "$f" queued)" '+%F %H:%M')"
   done
   [ $n -gt 0 ] || echo "queue: empty"
   echo "automatic merging: HELD until server-side current-base and tested-tree enforcement is verified"

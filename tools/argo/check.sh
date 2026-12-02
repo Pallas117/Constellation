@@ -14,7 +14,7 @@
 # Usage: tools/argo/check.sh            (from anywhere)
 set -euo pipefail
 cd "$(dirname "$0")"
-tmp=$(mktemp -d -t argo-check)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/argo-check.XXXXXX") # GNU-safe (GAU-270)
 trap 'rm -rf "$tmp"' EXIT
 step() { printf '== argo check: %s\n' "$*"; }
 

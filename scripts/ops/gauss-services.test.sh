@@ -54,6 +54,14 @@ stub pgrep 'if [ "$1" = -x ]; then [ -n "${LEAKY:-}" ] && [ "$2" = "$LEAKY" ] &&
 [ "${MLX:-0}" = 1 ] && [[ "$*" == *mlx_lm.server* && "$*" == *"--port ${MLXPORT:-8089}"* ]]'
 stub footprint '[ "$*" = "-p 4242" ] && printf "Gauss\n    phys_footprint: %s\n    phys_footprint_peak: 9 GB\n" "${LEAKFP:-12 MB}"'
 stub pkill 'echo "pkill $*" >>"$ACTIONS"'
+# Linux gatebox (GAU-270): Debian/Kali's /usr/bin/plutil is GNUstep's, not Apple's. Off macOS, an
+# Apple-compatible subset (plistlib) stands in, both for the script (PATH) and for this file's own calls.
+if [ "$(uname -s)" != Darwin ]; then
+  printf '#!/bin/bash\nexec python3 %q "$@"\n' "$(dirname "$SCRIPT")/plutil-compat.py" >"$T/bin/plutil"; chmod +x "$T/bin/plutil"
+  plutil() { "$T/bin/plutil" "$@"; }
+fi
+# Portable "N seconds ago" in a date(1) format: BSD date -v / -r and GNU date -d differ.
+ago() { local e=$(( $(date +%s) - $1 )); shift; if date --version >/dev/null 2>&1; then date -d "@$e" "$@"; else date -r "$e" "$@"; fi; } # ago <secs> [-u] +FMT
 mkdir -p "$T/home/.local/bin"
 printf '#!/bin/bash\necho "local-coder $*" >>"$ACTIONS"\n' >"$T/home/.local/bin/local-coder"
 printf '#!/bin/bash\necho "disk-cleanup $*" >>"$ACTIONS"\n' >"$T/home/.local/bin/disk-cleanup"
@@ -176,12 +184,12 @@ SWAPLAST="$T/swaplast" SWAPUSED=2200 run awake guard
 
 # mem-guard's samples: what to close (sustained warn and swap climbing are Argo's guard texts, GAU-165)
 M="$T/home/Library/Logs/gauss/memory.tsv"; mkdir -p "${M%/*}"
-sample() { printf '%s\t%s\t40\t1.3\t1.8\t1.1\t2.8\t6\t%s\t15\t9.4\t8\t40\t2.2\t1.3\t1.2\t0.4\t0.1\t0.4\t0.4\t4.7\t5.5\t0.1\n' "$(date -v-"$1"M '+%F %T')" "$2" "$3"; }
+sample() { printf '%s\t%s\t40\t1.3\t1.8\t1.1\t2.8\t6\t%s\t15\t9.4\t8\t40\t2.2\t1.3\t1.2\t0.4\t0.1\t0.4\t0.4\t4.7\t5.5\t0.1\n' "$(ago $(( $1 * 60 )) '+%F %T')" "$2" "$3"; }
 { printf 'ts\tlevel\tfree_pct\twired\tanon\tfile\tcmp_occ\tcmp_data\tswap\tdisk\tdemand\tram\tswapped_pct\tclaude_app\tcowork_vm\tclaude_code\tgauss_live\tdev\tvpn\twhatsapp\tbrowser\tmacos\tapps\n'
   sample 32 2 2.0; sample 21 2 2.4; sample 11 2 2.8; sample 1 2 3.2; } >"$M"
 SWAPUSED=4300 run awake guard
 grep -q "Gauss: swap 4.2 GB" "$T/log" && grep -q "Close: browser tabs 4.7 GB" "$T/log"; expect "high swap: the text says what to close" $?
-touch -t "$(date -v-2H '+%Y%m%d%H%M')" "$M"
+touch -t "$(ago 7200 '+%Y%m%d%H%M')" "$M"
 SWAPUSED=4300 run awake guard
 grep -q "Close: node 2.0 GB" "$T/log"; expect "a stale sample (2 h old) is not used; falls back to the biggest process" $?
 rm -f "$M"
@@ -419,7 +427,7 @@ grep -q "${C:0:7} failed, rolled back to ${Bc:0:7}" "$T/home/Library/Logs/gauss/
 # Service logs (4 Nov 2026: backend.log 12 MB, never rotated): over the cap, copied to .1 and emptied in place.
 LG="$T/home/Library/Logs/gauss"; head -c 6000000 /dev/zero | tr '\0' 'x' >"$LG/backend.log"; echo small >"$LG/frontend.log"; echo keep >"$LG/memory.tsv.test"
 run awake guard >/dev/null 2>&1
-[ ! -s "$LG/backend.log" ] && [ "$(stat -f %z "$LG/backend.log.1")" = 6000000 ] && [ "$(cat "$LG/frontend.log")" = small ] && [ ! -e "$LG/frontend.log.1" ] && [ -s "$LG/memory.tsv.test" ]
+[ ! -s "$LG/backend.log" ] && [ "$(wc -c <"$LG/backend.log.1" | tr -d ' ')" = 6000000 ] && [ "$(cat "$LG/frontend.log")" = small ] && [ ! -e "$LG/frontend.log.1" ] && [ -s "$LG/memory.tsv.test" ]
 expect "service logs over 5 MB are rotated to .1 and emptied; small ones and other tools' files are left" $?
 rm -f "$LG/backend.log.1" "$LG/memory.tsv.test"
 ev 'any(e["event"]=="deploy" and e["result"]=="ok" and e["live_sha"]=="'"$Bc"'" and e["from"]=="'"$A"'" and e["fallback_sha"]=="'"$A"'" for e in E)'
@@ -482,7 +490,7 @@ main_at "$D"; run deploy "$D" --no-fallback >/dev/null 2>&1; head_is "$D"; expec
 # place by path while the deploy runs, so the file itself must stay where it is (same inode, never moved):
 # a plain checkout refuses going forward (changed file) and going back silently writes the committed copy
 # over live's (git overwrites ignored files).
-tel="$LIVE/data/bedrock/telemetry.jsonl"; ino() { stat -f %i "$1"; }
+tel="$LIVE/data/bedrock/telemetry.jsonl"; ino() { ls -i "$1" | awk '{print $1}'; }
 kept() { [ "$(cat "$tel")" = "$before" ] && [ "$(ino "$tel")" = "$inode" ] && [ ! -e "$tel.gauss-keep" ]; } # same data, same file, no link left
 saved=$(cat "$tel"); g checkout -q --detach "$D"; g rm -q --cached data/bedrock/telemetry.jsonl; echo data/bedrock/telemetry.jsonl >>"$LIVE/.gitignore"
 g add .gitignore; g commit -qm untrack; U=$(g rev-parse HEAD)
@@ -589,7 +597,7 @@ out=$(run check | plain); [[ "$out" == *"✗ live = ${E:0:7}, deployed "*"EMERGE
 out=$(run deploy "$D" --emergency 2>&1); [ $? = 2 ] && [[ "$out" == *"needs a reason"* ]]; expect "--emergency needs a reason" $?
 # check: space-weather data. A stale point is upstream's fault when NOAA's active spacecraft has no plasma
 # while a standby one is current; it stays ✗ when NOAA has newer active data than our ingest (GAU: 17 Nov 2026).
-now_z() { date -u -v"$1" +%Y-%m-%dT%H:%M:%S; }
+now_z() { local m=${1#-}; ago $(( ${m%M} * 60 )) -u +%Y-%m-%dT%H:%M:%S; } # now_z -<N>M: N minutes ago, UTC
 rtsw() { # rtsw <active-plasma-age> <standby-age> <active-newest-age>: rows as NOAA lists them (newest first)
   printf '[{"time_tag":"%s","active":true,"source":"SOLAR1","proton_speed":null,"proton_density":null},{"time_tag":"%s","active":false,"source":"ACE","proton_speed":400,"proton_density":5},{"time_tag":"%s","active":true,"source":"SOLAR1","proton_speed":410,"proton_density":6}]' \
     "$(now_z "-${3}M")" "$(now_z "-${2}M")" "$(now_z "-${1}M")"
@@ -951,6 +959,10 @@ case "\$1 \$2" in
   "pr list") base=\$(printf '%s\n' "\$@" | grep -A1 -x -- --base | tail -1)
     if [ -n "\$base" ]; then cat "$GHD/children-\$base" 2>/dev/null; else cat "$GHD/open" 2>/dev/null; fi ;;
   "pr edit") echo "gh retarget \$3" >>"\$ACTIONS" ;;
+  "api -X") # GAU-256 commit statuses: "<sha> <state> <context> <description>" per post; api-down = no network
+    [ ! -f "$GHD/api-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    st=; ctx=; desc=; for x in "\$@"; do case "\$x" in state=*) st=\${x#state=} ;; context=*) ctx=\${x#context=} ;; description=*) desc=\${x#description=} ;; esac; done
+    echo "\${4##*/} \$st \$ctx \$desc|\$4" >>"$GHD/statuses" ;;
   *) exit 1 ;;
 esac
 GHSTUB
@@ -988,6 +1000,14 @@ grep -q "^[^ ]* $P4 [^ ]* SKIPPED PR #12 moved on to ${P4b:0:7}" "$GR" && ! grep
 expect "train: a request whose PR moved on is dropped without a run" $?
 out=$(cd "$LIVE" && run gates result "$N1"); [ $? = 0 ] && [[ "$out" == *HELD* ]]; expect "train: gates result keeps a held run as a gate pass" $?
 [ -z "$(ls "$GQ")" ] && [ -z "$(g worktree list | grep gauss-train)" ]; expect "train: queue drained, scratch worktrees removed" $?
+# GAU-256: train requests carry a gauss/gates commit status on the exact sha; plain requests post nothing.
+st_of() { grep "^$1 " "$GHD/statuses" 2>/dev/null | cut -d' ' -f2-3 | tr '\n' ' '; } # st_of <sha>: "state context ..." in order
+[[ "$(st_of "$P1")" == "pending gauss/gates "* ]] && grep -q "^$P1 pending gauss/gates queued for the gates (tree $(tree_of "$P1" | cut -c1-7))|repos/Pallas117/Constellation/statuses/$P1$" "$GHD/statuses"
+expect "train status: enqueue --pr posts pending (gauss/gates) on the queued sha" $?
+grep -q "^$N1 success gauss/gates tree $(tree_of "$N1" | cut -c1-7) passed: npm test, quality:full, build, ops|repos/Pallas117/Constellation/statuses/$N1$" "$GHD/statuses"
+expect "train status: a pass posts success on the gated head, naming its tree" $?
+! grep -q "^$P3 \(success\|failure\)" "$GHD/statuses" && ! grep -q "^$P4 \(success\|failure\)" "$GHD/statuses"
+expect "train status: requests that were never gated post no verdict" $?
 echo "OPEN train main true CLEAN" >"$GHD/pr13"; git --git-dir="$ORIGIN" update-ref refs/heads/train "$N1"
 # 25 Nov: a draft can't merge, so it is not gated: one SKIPPED line, no run, no note, no push; a plain sha enqueue still gates.
 P5=$(tc "$N1" f5.txt x); g push -q origin "$P5:refs/heads/train"; echo "OPEN train main true CLEAN" >"$GHD/pr13"
@@ -997,6 +1017,7 @@ n=$(grep -c "PASSED" "$GR"); (cd "$LIVE" && run gates enqueue "$P5" --pr 13 >/de
 expect "train: a draft is not gated: one SKIPPED line, nothing run or pushed" $?
 (cd "$LIVE" && run gates enqueue "$P5" >/dev/null 2>&1); run gates run >/dev/null 2>&1
 grep -q "^[^ ]* $P5 [^ ]* PASSED" "$GR"; expect "train: a plain sha enqueue (no PR) of the same commit is still gated" $?
+! grep -q "^$P5 \(success\|failure\)" "$GHD/statuses"; expect "train status: a plain request (no --pr) posts no commit status" $?
 echo "OPEN train main false BLOCKED" >"$GHD/pr13"
 (cd "$LIVE" && run gates enqueue "$P5" --pr 13 >/dev/null 2>&1); run gates run >/dev/null 2>&1
 grep -q "^[^ ]* $P5 [^ ]* HELD passed, not merged: GitHub says BLOCKED" "$GR"; expect "train: a ready PR that GitHub won't merge passes but is held" $?
@@ -1119,7 +1140,11 @@ out=$(SSH_ORIGINAL_COMMAND="Pallas117/Constellation $O1 rm" bash "$GR_RUN" 2>&1)
 out2=$(SSH_ORIGINAL_COMMAND="Other/repo $O1 ops" bash "$GR_RUN" 2>&1); rc2=$?
 [ $rc = 64 ] && [[ "$out" == "option not allowed: rm" ]] && [ $rc2 = 64 ] && [[ "$out2" == "repo not allowed: Other/repo" ]]
 expect "gauss-gate-run: an option other than ops, or another repo, is refused before anything runs" $?
-out=$(bash "$(dirname "$SCRIPT")/gatebox/install-gate-run.sh" --dry-run 2>&1); [[ "$out" == *"+ sudo install -m 0755 -o root -g root "*"/usr/local/bin/gauss-gate-run"* ]]
+# A copy whose target is a temp path: on a gatebox that already runs this version (Talos) the real
+# target matches and the installer stops early ("already this version") before printing the install.
+IGR="$T/igr"; mkdir -p "$IGR"; cp "$(dirname "$SCRIPT")"/gatebox/gauss-gate-run* "$(dirname "$SCRIPT")/gatebox/install-gate-run.sh" "$IGR/"
+sed -i.bak "s#^dst=/usr/local/bin/gauss-gate-run\$#dst=$IGR/none/gauss-gate-run#" "$IGR/install-gate-run.sh"
+out=$(bash "$IGR/install-gate-run.sh" --dry-run 2>&1); [[ "$out" == *"+ sudo install -m 0755 -o root -g root "*"$IGR/none/gauss-gate-run"* ]]
 expect "install-gate-run.sh --dry-run: prints the sudo install for Josh and runs nothing" $?
 # gauss-gate-run v3 (1 Dec 2026): 25 Nov a cut SSH session ended the run on Talos and the Mac ran the same
 # gates again. Now the job outlives the session; the runner asks its status and reattaches instead.
@@ -1160,6 +1185,9 @@ RDY="ready v3 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
 out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" run gates box 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$out" == *"1 reach   ok    gatebox port 22"* && "$out" == *"2 tunnel  ok    relay DERP(sin)"* \
   && "$out" == *"3 ssh     ok    forced command only"* && "$out" == *"4 runner  ok    $RDY"* ]]; expect "gates box: four stages, all ok" $?
+RDY4="ready v4 node=v26.0.0 disk_free=60G mem_avail=5G lock=free job=-"
+out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY4" run gates box 2>&1); rc=$?; [ $rc = 0 ] && [[ "$out" == *"4 runner  ok    $RDY4"* ]]
+expect "gates box: a v4 runner (GAU-278 full request) is ok" $?
 out=$(GAUSS_GATEBOX=gatebox GBPING="$RDY" TSVIA="192.168.88.59:41641" run gates box 2>&1); [[ "$out" == *"2 tunnel  ok    direct (192.168.88.59:41641)"* ]]
 expect "gates box: a direct tailnet path is named" $?
 out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_PROBE="$T/bin/gbdown" run gates box 2>&1); rc=$?; [ $rc = 1 ] && [[ "$out" == *"1 reach   FAIL"* ]] && ! grep -q '^ssh ' "$T/actions"
@@ -1251,6 +1279,16 @@ grep -qx "hook $P10 41" "$T/hook.log" && grep -qx "hook $P11 42" "$T/hook.log" &
 expect "gates run: the after-pass hook runs after each pass (held or merged), before the next request starts" $?
 : >"$T/hook.log"; (cd "$LIVE" && run gates enqueue "$P12" --pr 43 >/dev/null 2>&1); GATEFAIL=test run gates run >/dev/null 2>&1
 grep -q "^[^ ]* $P12 [^ ]* FAILED" "$GR" && [ ! -s "$T/hook.log" ]; expect "gates run: no after-pass hook after a failed gate" $?
+p12f=$(grep "^[^ ]* $P12 [^ ]* FAILED" "$GR" | tail -1 | cut -d' ' -f2)
+grep -q "^$p12f failure gauss/gates tree $(tree_of "$p12f" | cut -c1-7) failed the gates (gates why ${p12f:0:7})|repos/Pallas117/Constellation/statuses/$p12f$" "$GHD/statuses" \
+  && ! grep -q "^$p12f success" "$GHD/statuses" && ! grep -q "^$p12f [^|]*\(/Users\|/var/\|/tmp/\)" "$GHD/statuses"
+expect "train status: a failed gate posts failure on the exact sha (no paths in the public description)" $?
+P16=$(tc "$M3" f16.txt f16); g push -q origin "$P16:refs/heads/q16" && g fetch -q origin; echo "OPEN q16 main false CLEAN" >"$GHD/pr45"
+touch "$GHD/api-down"; out=$( (cd "$LIVE" && run gates enqueue "$P16" --pr 45 2>&1); echo "enqueue rc=$?"; run gates run 2>&1; echo "run rc=$?"); rm -f "$GHD/api-down"
+[[ "$out" == *"enqueue rc=0"* && "$out" == *"run rc=0"* && "$out" == *"gauss/gates pending for ${P16:0:7} not posted (exit 1): error connecting"* \
+  && "$out" == *"gauss/gates success for ${P16:0:7} not posted"* ]] && grep -q "^[^ ]* $P16 [^ ]* PASSED" "$GR" && ! grep -q "^$P16 " "$GHD/statuses" \
+  && grep -q '"gates_status".*"posted":"no"' "$EV" && [ -z "$(ls "$GQ")" ]
+expect "train status: GitHub unreachable is logged and the gate result stands" $?
 printf '#!/bin/bash\nsleep 60 &\necho $! >>"%s"\nsleep 60\n' "$T/hook-kids" >"$HOOKD/after-pass"; P13=$(tc "$M3" f13.txt f13); P14=$(tc "$M3" f14.txt f14)
 (cd "$LIVE" && run gates enqueue "$P13" >/dev/null 2>&1; run gates enqueue "$P14" >/dev/null 2>&1)
 t0=$SECONDS; out=$(GAUSS_GATES_HOOK_S=1 run gates run 2>&1); rc=$?
@@ -1364,7 +1402,7 @@ g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$
 
 # Fleet memory watch (GAU-240): the guard texts when another mesh device's memory is at risk or
 # critical, from the file the hub keeps; stale states, this Mac and junk are ignored.
-FM="$T/fleet-memory.json"; fmnow=$(date -u +%Y-%m-%dT%H:%M:%SZ); fmold=$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ); fmme=$(hostname -s | tr '[:upper:]' '[:lower:]')
+FM="$T/fleet-memory.json"; fmnow=$(date -u +%Y-%m-%dT%H:%M:%SZ); fmold=$(ago 3600 -u +%Y-%m-%dT%H:%M:%SZ); fmme=$(hostname -s | tr '[:upper:]' '[:lower:]')
 printf '{"at":"%s","staleAfterMs":900000,"devices":[{"name":"devbox","state":"critical","why":["memory pressure critical"],"reportedAt":"%s"},{"name":"labbox","state":"risk","why":["swap climbing at warn","<b>x</b>"],"reportedAt":"%s"},{"name":"oldbox","state":"critical","why":["memory pressure critical"],"reportedAt":"%s"},{"name":"%s","state":"critical","why":["memory pressure critical"],"reportedAt":"%s"},{"name":"calm","state":"ok","why":[],"reportedAt":"%s"},{"name":"Bad Name;x","state":"critical","why":[],"reportedAt":"%s"}]}' \
   "$fmnow" "$fmnow" "$fmnow" "$fmold" "$fmme" "$fmnow" "$fmnow" "$fmnow" >"$FM"
 GAUSS_FLEET_MEMORY="$FM" run awake guard
