@@ -1925,6 +1925,7 @@ gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo
 # TRAIN_HOLD (auth, RBAC, crypto/TLS, secrets, CyberTiger, keys); those pass and wait for Josh.
 # Only fast-forward pushes of a merge commit to the PR's own branch; never a force push.
 TRAIN_REPO="${GAUSS_TRAIN_REPO:-Pallas117/Constellation}"
+TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's merge hold: while it exists the train never merges
 TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.}"
 
 train_pr() { # train_pr <pr>: "state head branch base draft merge-state" on one line, or fail
@@ -2062,12 +2063,38 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     [[ "$why" == "main moved during the run"* ]] && train_requeue "$pr" "$sha" "$tree" "$repo"
     return 1
   fi
-  # The PR merge API's expected head does not pin main. A second fetch, local lock,
-  # or checking the merge after it happened cannot prevent an untested tree landing.
-  # No automatic merge until server-side current-base/tested-tree enforcement is
-  # provisioned and verified, including mandatory Mac checks (GAU-256 / GAU-258).
-  gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
+  # The PR merge API's expected head does not pin main, and a local lock or a second fetch cannot
+  # stop an untested tree landing. Only GitHub can: ruleset 25709236 requires gauss/gates (posted for
+  # this exact head by this runner) with strict current-base (GAU-256, 3 Dec 2026). The train merges
+  # only while GitHub reports that rule, read fresh for every merge, and never while Josh's
+  # train-hold marker exists. A refused merge is HELD, never retried.
+  if [ -e "$TRAIN_HOLD_FILE" ]; then
+    gates_result "$sha" "$tree" HELD "passed, not merged: train hold (Josh lifts it)"
+    return 1
+  fi
+  if ! train_enforced; then
+    gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
+    return 1
+  fi
+  if gh pr merge "$pr" --repo "$TRAIN_REPO" --merge --match-head-commit "$sha" >/dev/null 2>&1; then
+    gates_result "$sha" "$tree" MERGED "PR #$pr merged by the train after its gate passed on ${sha:0:7} (GitHub enforced gauss/gates, strict)"
+    rm -f "$GATES_DIR/held/$pr"
+    # PRs stacked on this one now belong on main (their next queued run merges main in).
+    for child in $(gh pr list --repo "$TRAIN_REPO" --base "$branch" --state open --json number -q '.[].number' 2>/dev/null); do
+      gh pr edit "$child" --repo "$TRAIN_REPO" --base main >/dev/null 2>&1 && echo "Retargeted PR #$child to main."
+    done
+    phone -key "train-merged" -every 1m "Gauss: merged #$pr" "PR #$pr passed its checks and is merged into main."
+    return 0
+  fi
+  gates_result "$sha" "$tree" HELD "passed, but GitHub refused the merge (gauss/gates or current base)"
   return 1
+}
+
+train_enforced() { # exit 0 only if GitHub's effective rules on main require gauss/gates with strict current-base
+  local out
+  out=$(limited "${GAUSS_GATES_STATUS_S:-30}" gh api "repos/$TRAIN_REPO/rules/branches/main" \
+    --jq '.[] | select(.type == "required_status_checks") | select(.parameters.strict_required_status_checks_policy == true) | .parameters.required_status_checks[].context' 2>/dev/null) || return 1
+  [[ $'\n'"$out"$'\n' == *$'\n'"gauss/gates"$'\n'* ]]
 }
 
 gates_show_result() { # gates_show_result <checkout-dir>|<commit>: the latest line for that tree; exit 0 passed, 1 failed/none, 3 queued
@@ -2184,7 +2211,9 @@ gates_status() {
     echo "queued: $(req_get "$f" sha | cut -c1-7) by $(req_get "$f" by) since $(epoch_date "$(req_get "$f" queued)" '+%F %H:%M')"
   done
   [ $n -gt 0 ] || echo "queue: empty"
-  echo "automatic merging: HELD until server-side current-base and tested-tree enforcement is verified"
+  if [ -e "$TRAIN_HOLD_FILE" ]; then echo "automatic merging: HELD by the train hold ($TRAIN_HOLD_FILE; Josh lifts it)"
+  elif train_enforced; then echo "automatic merging: on; GitHub requires gauss/gates with strict current-base on main"
+  else echo "automatic merging: HELD until server-side current-base and tested-tree enforcement is verified"; fi
   if gatebox_ops; then echo "gatebox: $GATEBOX screens each request first; a pass supplies merge-only evidence after the ops tests, there when it has the tools, else here (no deploy record)"
   elif gatebox_trusted; then echo "gatebox: $GATEBOX screens each request first; a pass supplies merge-only evidence after the ops tests here (no deploy record)"
   elif [ -n "$GATEBOX" ]; then echo "gatebox: $GATEBOX screens each request first"; else echo "gatebox: off (all gates run here)"; fi
