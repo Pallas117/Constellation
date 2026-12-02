@@ -1516,7 +1516,7 @@ gates_box() {
   fi
   printf '3 ssh     ok    forced command only (shell request refused)\n'
   case "$ping" in
-    "ready v3 "*) printf '4 runner  ok    %s\n' "$ping" ;;
+    "ready v3 "* | "ready v4 "*) printf '4 runner  ok    %s\n' "$ping" ;; # v4 (GAU-278): adds the "full" request
     "not-ready "*) printf '4 runner  FAIL  %s\n' "$ping"; return 4 ;;
     "repo not allowed: ping"*) printf '4 runner  FAIL  old gauss-gate-run (v2): no durable jobs; install v3 (scripts/ops/gatebox/install-gate-run.sh)\n'; return 4 ;;
     *) printf '4 runner  FAIL  no answer to ping (%s)\n' "${ping:-empty}"; return 4 ;;
