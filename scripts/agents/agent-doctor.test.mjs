@@ -83,6 +83,10 @@ test('a symlink inside the worktree cannot be used to write outside it', () => {
   const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-')); const out = fs.mkdtempSync(path.join(os.tmpdir(), 'out-'));
   fs.symlinkSync(out, path.join(wt, 'link'));
   assert.equal(decide(policy, 'bounded-develop', 'write', 'link/.zshrc', { worktree: wt }).allow, false);
+  fs.symlinkSync(path.join(out, 'not-yet'), path.join(wt, 'dangling'));
+  assert.equal(decide(policy, 'bounded-develop', 'write', 'dangling', { worktree: wt }).allow, false, 'dangling link');
+  fs.symlinkSync('sub/file', path.join(wt, 'inner'));
+  assert.equal(decide(policy, 'bounded-develop', 'write', 'inner', { worktree: wt }).allow, true, 'link that stays inside');
 });
 
 test('denied secret access: secret paths are refused for read and write, examples are not', () => {
@@ -124,10 +128,19 @@ test('a malformed overlay is reported, not a crash, and blocks automatic mode', 
   assert.equal(r.status, 0); assert.match(r.stdout, /overlay is not valid JSON/); assert.match(r.stdout, /claude: automatic BLOCKED/);
 });
 
+test('an unreadable overlay says unreadable, not secret', { skip: process.getuid?.() === 0 && 'root reads everything' }, () => {
+  const f = fixture(); fs.chmodSync(f.overlay, 0o000);
+  const r = go(f);
+  fs.chmodSync(f.overlay, 0o600);
+  assert.match(r.overlay.problem, /overlay unreadable \(EACCES\)/);
+  assert.equal(claude(r).automatic, 'BLOCKED');
+});
+
 test('forbidden egress: no network for inspect; allowlist only, no userinfo tricks', () => {
   assert.equal(decide(policy, 'inspect', 'net', 'registry.npmjs.org').allow, false);
   for (const t of ['https://example.com/upload', 'evil.github.com.example.net', 'paste.example.org:443',
-    'https://github.com:443@evil.com/x', 'https://github.com:x@evil.example/', 'https://user@github.com/', 'http://[::1]/', 'not a url']) {
+    'https://github.com:443@evil.com/x', 'https://github.com:x@evil.example/', 'https://user@github.com/', 'http://[::1]/', 'not a url',
+    'https://github.com\\@evil.com/', 'github.com\nevil.example']) {
     assert.equal(decide(policy, 'bounded-develop', 'net', t).allow, false, t);
   }
 });
@@ -160,6 +173,8 @@ test('a guard that never runs is not counted: disabled hooks, wrong matcher, sho
     () => ({ disableAllHooks: true }),
     (g) => ({ hooks: { PreToolUse: [{ matcher: 'NoSuchTool', hooks: [{ type: 'command', command: g }] }] } }),
     (g) => ({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `true || ${g}` }] }] } }),
+    (g) => ({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${g}\nexit 0` }] }] } }),
+    (g) => ({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${g} > /dev/null` }] }] } }),
   ];
   for (const hookSettings of cases) {
     const v = claude(go(fixture({ hookSettings })));
@@ -205,6 +220,7 @@ test('clients without enforced guards or secret deny stay BLOCKED (codex: docume
 test('config parsing: jsonc comments after values, single-quoted toml', () => {
   assert.equal(parseJsonc('{"approvalMode": "auto", // note\n "u": "http://x" /* c */}').approvalMode, 'auto');
   assert.equal(parseJsonc('{"u": "http://x//y",}').u, 'http://x//y');
+  assert.equal(parseJsonc('{"s": "a,}", "t": [1,],}').s, 'a,}', 'trailing-comma removal never edits strings');
   const f = fixture(); fs.writeFileSync(path.join(f.home, '.codex/config.toml'), "approval_policy = 'never'\n");
   const cx = go(f).clients.find((c) => c.client === 'codex');
   assert.equal(cx.mode, 'never'); assert.equal(cx.automatic_on, true);

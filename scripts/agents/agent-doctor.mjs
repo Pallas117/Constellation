@@ -67,8 +67,10 @@ export function readConfig(policy, file) {
   return fs.readFileSync(real, 'utf8');
 }
 
-function readSafe(policy, file) { // like readConfig, but a refusal is reported, not thrown
-  try { return { text: readConfig(policy, file) }; } catch (e) { return { text: null, refused: e.message }; }
+function readSafe(policy, file) { // like readConfig, but a refusal or I/O error is reported, not thrown
+  try { return { text: readConfig(policy, file) }; } catch (e) {
+    return String(e.message).startsWith('refused') ? { text: null, refused: e.message } : { text: null, unreadable: e.code || 'error' };
+  }
 }
 
 function parseJsonSafe(text) { try { return JSON.parse(text); } catch { return undefined; } } // never echoes content
@@ -81,25 +83,35 @@ export function loadOverlay(policy, home, env = process.env) {
   if (!file) return { _path: '(unset)', _missing: true };
   const r = readSafe(policy, file);
   if (r.refused) return { _path: file, _missing: true, _problem: 'overlay refused (secret path)' };
+  if (r.unreadable) return { _path: file, _missing: true, _problem: `overlay unreadable (${r.unreadable})` };
   if (r.text == null) return { _path: file, _missing: true };
   const o = parseJsonSafe(r.text);
   if (!o || typeof o !== 'object' || Array.isArray(o)) return { _path: file, _missing: true, _problem: 'overlay is not valid JSON' };
   return { ...o, _path: file, _sha: sha(r.text) };
 }
 
-// Resolve symlinks of the deepest existing ancestor, so a link inside the worktree cannot point out.
-function realResolve(p) {
-  let cur = path.resolve(p); const rest = [];
-  while (true) {
-    try { return path.join(fs.realpathSync(cur), ...rest.reverse()); } catch { /* not there yet */ }
-    const up = path.dirname(cur);
-    if (up === cur) return path.resolve(p);
-    rest.push(path.basename(cur)); cur = up;
+// Resolve every symlink component, including dangling ones (a link whose target does not exist
+// yet), so a link inside the worktree cannot point a write outside it.
+export function realResolve(p) {
+  const queue = path.resolve(p).split(path.sep).filter(Boolean);
+  let cur = path.sep; let hops = 0;
+  while (queue.length) {
+    const next = path.join(cur, queue.shift());
+    let st; try { st = fs.lstatSync(next); } catch { cur = next; continue; }
+    if (st.isSymbolicLink()) {
+      if (++hops > 40) return next; // loop: caller sees a path it cannot trust as inside
+      queue.unshift(...path.resolve(cur, fs.readlinkSync(next)).split(path.sep).filter(Boolean));
+      cur = path.sep; continue;
+    }
+    cur = next;
   }
+  return cur;
 }
 
 export function egressHost(target) {
   let s = String(target).trim();
+  // Backslashes, whitespace and control characters are read differently by URL parsers, curl and git.
+  if (/[\\\s\x00-\x1f\x7f]/.test(s)) return { host: null, why: 'backslash, space or control character in target' };
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
   let u; try { u = new URL(s); } catch { return { host: null, why: 'not a URL or host' }; }
   if (u.username || u.password) return { host: null, why: 'credentials or userinfo in the URL' };
@@ -149,9 +161,10 @@ export function parseJsonc(text) {
     if (c === '"') { inStr = true; out += c; continue; }
     if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; continue; }
     if (c === '/' && text[i + 1] === '*') { i += 2; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i++; continue; }
+    if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1))) continue; // trailing comma (outside strings only)
     out += c;
   }
-  const v = parseJsonSafe(out.replace(/,(\s*[}\]])/g, '$1'));
+  const v = parseJsonSafe(out);
   return v === undefined ? { _unparsed: true } : v;
 }
 
@@ -191,7 +204,8 @@ export function claudeGuard(settingsList, guardCommands, home) {
     .filter((g) => matcherHitsBash(g.matcher)).flatMap((g) => (g.hooks || []).map((h) => String(h.command || '').trim())));
   const missing = guardCommands.filter((gc) => {
     const want = expand(gc, home);
-    const runs = cmds.some((c) => !/[|;&`]|\$\(/.test(c) && expand(c.split(/\s+/)[0], home) === want);
+    // No shell operators, redirects or newlines: the command's exit status and output must be the guard's.
+    const runs = cmds.some((c) => !/[|;&`<>\n\r]|\$\(/.test(c) && expand(c.split(/\s+/)[0], home) === want);
     return !(runs && commandOk(want, home));
   });
   return missing.length ? { ok: false, detail: `guard not active on Bash: ${missing.map((m) => path.basename(m)).join(', ')}` } : { ok: true, detail: 'enforced' };
@@ -318,6 +332,7 @@ export function machineChecks(policy, overlay, home) {
   const br = bf ? readSafe(policy, bf) : { text: null };
   const b = br.text != null ? parseJsonSafe(br.text) : undefined;
   c.budget = br.refused ? { ok: false, detail: 'budget file refused (secret path)' }
+    : br.unreadable ? { ok: false, detail: `budget file unreadable (${br.unreadable})` }
     : b && typeof b.remaining === 'number' && Number.isFinite(b.remaining)
       ? (b.remaining > 0 ? { ok: true, detail: `${b.remaining} ${b.unit || ''} left`.trim() } : { ok: false, detail: `budget exhausted (${b.remaining})` })
       : { ok: false, detail: `no machine-readable budget (${overlay.budget_file || 'unset'})` };

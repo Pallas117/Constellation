@@ -44,7 +44,7 @@ missing **or unverifiable** prerequisite (no overlay, unreadable halt dir, inval
 ## Documented vs technically enforced (v1)
 | Control | Claude Code | Codex | opencode / Cursor / Gemini |
 |---|---|---|---|
-| Secret paths | **partial**: `.claude/settings.json` denies the Read tool on `.env*` and `.auth.db` only (test-checked); Bash (`cat .env`) and the other patterns are not covered unless the sandbox is on | documented only | documented only |
+| Secret paths | **partial**: `.claude/settings.json` denies the Read tool on `.env*` and `.auth.db` only (test-checked); Bash (`cat .env`) and the other patterns are not covered. agent-doctor counts it as enforced only with Claude's sandbox on; that the sandbox blocks such Bash reads is UNVERIFIED | documented only | documented only |
 | Egress allowlist | documented (enforced only with the sandbox on) | enforced only when `sandbox_mode` is `read-only` or `workspace-write` | Cursor: when its sandbox is on; others documented |
 | Pre-tool guard | whatever the machine's hooks do; agent-doctor only checks that the named guard really runs on Bash (not disabled, matcher covers Bash, command is the guard) | none | none |
 | Halt, budget, holds | read by agent-doctor from the overlay; enforced only by the machine's own hooks and launchers, not by this repo | same | same |
