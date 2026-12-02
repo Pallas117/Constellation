@@ -1,0 +1,79 @@
+#!/bin/bash
+# gauss-component-install: the one thing an operator may run as root without a password (GAU-265 phase 1).
+#   sudo gauss-component-install gate-runner           install the component from Constellation origin/main
+#   sudo gauss-component-install gate-runner --check   exit 0 up to date, 10 an update is waiting; changes nothing
+# Installed root-owned 0755 at /usr/local/sbin; sudoers allows exactly these two command lines (sudoers.gauss-fleet).
+#
+# Security model (Josh decided 2 Dec 2026: D1 yes; D2 signing nodes authorise installs):
+# - Root never runs code from a user-writable place. The source is fetched into a root-owned mirror
+#   (/var/lib/gauss-fleet, mode 700) from the public repo, and only origin/main is used: code reaches main
+#   only through a pull request whose local gates passed on the exact head.
+# - The component's own tests run as the invoking user (SUDO_USER) on a separate copy. Changing that copy can
+#   make the tests pass or fail, but never changes the file that is installed, which is root's own copy.
+# - Allow-list of components and options; anything else exits 64 before any work.
+# - Dated backup of the installed file, install with `install -m 0755 -o root -g root`, then `cmp`; a failed
+#   check restores the backup. Every run is one line in /var/log/gauss-fleet.log.
+# - Nothing here reboots, restarts services or touches packages.
+# Test overrides (gauss-component-install.test.sh) apply only when NOT root: paths move under GAUSS_FLEET_TEST_ROOT.
+set -euo pipefail
+umask 022
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+REPO_URL=https://github.com/Pallas117/Constellation.git
+STATE=/var/lib/gauss-fleet
+LOG=/var/log/gauss-fleet.log
+ROOT_DIR=""
+if [ "$(id -u)" != 0 ]; then
+  [ -n "${GAUSS_FLEET_TEST_ROOT:-}" ] || { echo "run it with sudo"; exit 77; }
+  ROOT_DIR=$GAUSS_FLEET_TEST_ROOT; STATE=$ROOT_DIR/var/lib/gauss-fleet; LOG=$ROOT_DIR/gauss-fleet.log
+  REPO_URL=${GAUSS_FLEET_TEST_ORIGIN:?test origin needed}
+fi
+comp=${1:-}; mode=${2:-}
+[ $# -le 2 ] || { echo "too many arguments"; exit 64; }
+case "$comp" in
+  gate-runner)
+    src=scripts/ops/gatebox/gauss-gate-run
+    tst=scripts/ops/gatebox/gauss-gate-run.test.sh
+    dest=$ROOT_DIR/usr/local/bin/gauss-gate-run ;;
+  *) echo "component not allowed: ${comp:-<none>} (allowed: gate-runner)"; exit 64 ;;
+esac
+case "$mode" in "" | --check) ;; *) echo "option not allowed: $mode"; exit 64 ;; esac
+
+log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$LOG"; }
+who=${SUDO_USER:-$(id -un)}
+
+mkdir -p "$STATE"; chmod 700 "$STATE"
+mirror=$STATE/Constellation.git
+[ -d "$mirror" ] || git clone -q --mirror "$REPO_URL" "$mirror"
+git -C "$mirror" fetch -q --prune origin '+refs/heads/main:refs/heads/main'
+sha=$(git -C "$mirror" rev-parse refs/heads/main)
+work=$(mktemp -d "$STATE/work.XXXXXX"); tests=""
+cleanup() { rm -rf "$work"; [ -z "$tests" ] || rm -rf "$tests"; }
+trap cleanup EXIT
+git -C "$mirror" archive "$sha" "$src" "$tst" | tar -x -C "$work"
+new=$work/$src
+
+if [ -f "$dest" ] && cmp -s "$new" "$dest"; then log "$comp up to date at ${sha:0:12} ($who)"; exit 0; fi
+if [ "$mode" = --check ]; then log "$comp update waiting: main ${sha:0:12} ($who)"; exit 10; fi
+
+# The component's tests, as the invoking user, on their own copy (both files side by side, as in the repo).
+tests=$(mktemp -d)
+cp "$work/$src" "$work/$tst" "$tests/"
+if [ "$(id -u)" = 0 ]; then
+  chown -R "$who" "$tests"
+  runuser -u "$who" -- bash "$tests/$(basename "$tst")" >"$STATE/last-test.log" 2>&1 || {
+    log "$comp tests FAILED at ${sha:0:12}; nothing installed ($who; log $STATE/last-test.log)"; exit 1; }
+else
+  bash "$tests/$(basename "$tst")" >"$STATE/last-test.log" 2>&1 || {
+    log "$comp tests FAILED at ${sha:0:12}; nothing installed ($who)"; exit 1; }
+fi
+
+mkdir -p "$(dirname "$dest")"
+bak=""
+if [ -f "$dest" ]; then bak="$dest.bak-$(date +%Y%m%d%H%M%S)"; cp -p "$dest" "$bak"; fi
+if [ "$(id -u)" = 0 ]; then install -m 0755 -o root -g root "$new" "$dest"; else install -m 0755 "$new" "$dest"; fi
+if ! cmp -s "$new" "$dest"; then
+  [ -n "$bak" ] && cp -p "$bak" "$dest"
+  log "$comp install check FAILED at ${sha:0:12}; previous file restored ($who)"; exit 1
+fi
+log "$comp installed main ${sha:0:12} sha256 $(sha256sum "$dest" | cut -c1-16) backup ${bak:-none} ($who)"
