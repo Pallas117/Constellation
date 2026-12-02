@@ -14,10 +14,13 @@
 # - Dated backup of the installed file, install with `install -m 0755 -o root -g root`, then `cmp`; a failed
 #   check restores the backup. Every run is one line in /var/log/gauss-fleet.log.
 # - Nothing here reboots, restarts services or touches packages.
+# - Trust boundary (stated plainly): phase 1 trusts GitHub's origin/main. Nothing verifies a signature yet, so a
+#   compromised GitHub account or main branch would change the gate user's forced command on the next run.
+#   Signed component manifests checked on the device are GAU-265 phase 3.
 # Test overrides (gauss-component-install.test.sh) apply only when NOT root: paths move under GAUSS_FLEET_TEST_ROOT.
 set -euo pipefail
 umask 022
-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin # no /usr/local: it can be group-writable (staff) on Debian-family systems
 export LC_ALL=C
 REPO_URL=https://github.com/Pallas117/Constellation.git
 STATE=/var/lib/gauss-fleet
@@ -41,17 +44,25 @@ case "$mode" in "" | --check) ;; *) echo "option not allowed: $mode"; exit 64 ;;
 
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$LOG"; }
 who=${SUDO_USER:-$(id -un)}
+# The tests must never run as root (review of #379): refuse a root or unknown caller.
+[ -n "$who" ] && [ "$who" != root ] || { echo "run it with sudo from an operator account, not as root"; exit 64; }
 
 mkdir -p "$STATE"; chmod 700 "$STATE"
 mirror=$STATE/Constellation.git
 [ -d "$mirror" ] || git clone -q --mirror "$REPO_URL" "$mirror"
 git -C "$mirror" fetch -q --prune origin '+refs/heads/main:refs/heads/main'
 sha=$(git -C "$mirror" rev-parse refs/heads/main)
+# Only regular files on main (review of #379): a symlink there would make tar, cp and install follow it.
+for p in "$src" "$tst"; do
+  m=$(git -C "$mirror" ls-tree "$sha" -- "$p" | awk '{print $1}')
+  case "$m" in 100644 | 100755) ;; *) log "$comp refused: $p on main is not a regular file (mode ${m:-missing}) ($who)"; exit 65 ;; esac
+done
 work=$(mktemp -d "$STATE/work.XXXXXX"); tests=""
 cleanup() { rm -rf "$work"; [ -z "$tests" ] || rm -rf "$tests"; }
 trap cleanup EXIT
 git -C "$mirror" archive "$sha" "$src" "$tst" | tar -x -C "$work"
 new=$work/$src
+[ -f "$new" ] && [ ! -L "$new" ] || { log "$comp refused: extracted file is not a regular file ($who)"; exit 65; }
 
 if [ -f "$dest" ] && cmp -s "$new" "$dest"; then log "$comp up to date at ${sha:0:12} ($who)"; exit 0; fi
 if [ "$mode" = --check ]; then log "$comp update waiting: main ${sha:0:12} ($who)"; exit 10; fi
@@ -70,7 +81,8 @@ fi
 
 mkdir -p "$(dirname "$dest")"
 bak=""
-if [ -f "$dest" ]; then bak="$dest.bak-$(date +%Y%m%d%H%M%S)"; cp -p "$dest" "$bak"; fi
+# Backups stay in the root-only state dir, off PATH (review of #379).
+if [ -f "$dest" ]; then mkdir -p "$STATE/backups"; bak="$STATE/backups/$(basename "$dest").$(date +%Y%m%d%H%M%S)"; cp -p "$dest" "$bak"; fi
 if [ "$(id -u)" = 0 ]; then install -m 0755 -o root -g root "$new" "$dest"; else install -m 0755 "$new" "$dest"; fi
 if ! cmp -s "$new" "$dest"; then
   [ -n "$bak" ] && cp -p "$bak" "$dest"

@@ -7,7 +7,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); dry=0; [ "${1:-}" = --dry-run ] && dry=1
 [ "$(id -u)" != 0 ] || { echo "run it as yourself, not root"; exit 64; }
-[ -z "$(git -C "$here" status --porcelain 2>/dev/null)" ] || { echo "checkout has local changes: refusing"; exit 65; }
+git -C "$here" rev-parse --git-dir >/dev/null 2>&1 || { echo "not in a git checkout: refusing"; exit 65; }
+[ -z "$(git -C "$here" status --porcelain)" ] || { echo "checkout has local changes: refusing"; exit 65; }
+git -C "$here" fetch -q origin main
+[ "$(git -C "$here" rev-parse HEAD)" = "$(git -C "$here" rev-parse origin/main)" ] || { echo "HEAD is not origin/main: check out origin/main first"; exit 65; }
 op=$(id -un); [[ "$op" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "unexpected user name: $op"; exit 64; }
 tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 sed "s/^OPERATOR /$op /" "$here/sudoers.gauss-fleet" >"$tmp"

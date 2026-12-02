@@ -38,8 +38,8 @@ w gate-runner --check >/dev/null 2>&1; [ $? = 0 ]; expect "F6 --check after inst
 
 # F7: update keeps a dated backup of the old file.
 commit v2 pass; sleep 1
-w gate-runner >/dev/null 2>&1 && grep -qx 'echo v2' "$D" && grep -qx 'echo v1' "$(ls "$D".bak-* | head -n 1)"
-expect "F7 update: new file installed, old one kept as .bak-<date>" $?
+w gate-runner >/dev/null 2>&1 && grep -qx 'echo v2' "$D" && grep -qx 'echo v1' "$(ls "$R"/var/lib/gauss-fleet/backups/gauss-gate-run.* | head -n 1)" && ! ls "$D".bak-* >/dev/null 2>&1
+expect "F7 update: new file installed, old one kept in the root-only backups dir (not on PATH)" $?
 
 # F8: a commit whose tests fail installs nothing.
 commit v3 fail; w gate-runner >/dev/null 2>&1; rc=$?
@@ -55,6 +55,12 @@ mkdir -p "$T/fake/scripts/ops/gatebox"; echo 'echo TAMPERED' >"$T/fake/scripts/o
 
 # F11: no reboot, service restart, package change or network beyond git in the installer.
 ! grep -vE '^\s*#' "$W" | grep -Ec '\b(reboot|shutdown|systemctl|apt|apt-get|dpkg|curl|wget)\b' >/dev/null; expect "F11 no reboot/systemctl/apt/curl in the installer" $?
+
+# F12: a symlink on main is refused before anything is extracted or installed (review of #379).
+(cd "$T/src" && rm scripts/ops/gatebox/gauss-gate-run && ln -s /etc/passwd scripts/ops/gatebox/gauss-gate-run && git add -A && git -c user.email=t@t -c user.name=t commit -qm link && git push -q "$T/origin.git" HEAD:refs/heads/main)
+w gate-runner >/dev/null 2>&1; rc=$?; [ $rc = 65 ] && grep -qx 'echo v4' "$D" && grep -q 'not a regular file' "$R/gauss-fleet.log"; expect "F12 a symlink on main is refused (65), installed file unchanged" $?
+# F13: the caller must not be root (here: SUDO_USER=root is refused before any work).
+out=$(SUDO_USER=root w gate-runner 2>&1); [ $? = 64 ]; expect "F13 a root caller is refused (64)" $?
 
 echo "gauss-component-install: $pass passed, $fail failed"
 [ "$fail" = 0 ]
