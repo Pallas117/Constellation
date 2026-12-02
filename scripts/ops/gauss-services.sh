@@ -973,8 +973,11 @@ install_agents() { # install_agents <checkout-dir>: build the site, write and (r
   prebuild_backend "$dir"
   plist uk.lightbound.gauss-backend "$dir" "$LOGS/backend.log" keepalive \
     "$NODE" --env-file-if-exists=.env "${BACKEND_ARGS[@]}" >"$AGENTS/uk.lightbound.gauss-backend.plist"
+  # The nightly trainer needs numpy: use the same python3 the gates use (2 Dec 2026: /usr/bin/python3, the
+  # first on PATH, has no numpy, and every run since 29 Nov failed with ModuleNotFoundError).
+  local lpy; lpy=$(gates_python_dir) && lpy=$lpy/python3 || lpy=$(command -v python3)
   plist uk.lightbound.gauss-learning "$dir" "$LOGS/learning.log" nightly \
-    "$(command -v python3)" -I ml/train/nightly.py --telemetry data/bedrock/telemetry.jsonl >"$AGENTS/uk.lightbound.gauss-learning.plist"
+    "$lpy" -I ml/train/nightly.py --telemetry data/bedrock/telemetry.jsonl >"$AGENTS/uk.lightbound.gauss-learning.plist"
   plist uk.lightbound.gauss-frontend "$dir" "$LOGS/frontend.log" keepalive \
     "$NODE" node_modules/vite/bin/vite.js preview --config frontend/vite.config.ts --host 127.0.0.1 --port 8080 --strictPort \
     >"$AGENTS/uk.lightbound.gauss-frontend.plist"
