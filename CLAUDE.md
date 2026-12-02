@@ -2,6 +2,8 @@
 
 @AGENTS.md
 
+Agent policy for every AI client (profiles Inspect / Bounded Develop / Release-Admin, secret paths, egress, automatic-mode prerequisites): `.agents/policy.json`, explained in `.agents/README.md`; check with `npm run dev:doctor`.
+
 ## Repo facts
 - Node 26 LTS (`.nvmrc`), matching CI (Node 25 reached end of life on 2026-06-01; 26 is supported to 2029-04-30). Native modules (better-sqlite3) must be built with the same Node that runs them.
 - Backend tests: `npm test` (node:test via tsx, writes bedrock data to a temp dir). Type check: `npm run quality:types` (strict tsc on the frontend, backend, e2e tests and scripts; keep it at 0 errors). Full gate: `npm run audit:adherence`.

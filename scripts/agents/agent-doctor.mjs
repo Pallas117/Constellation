@@ -216,7 +216,7 @@ export function inspectClients(policy, { home, root, overlay }) {
 export function machineChecks(policy, overlay, home) {
   const c = {};
   if (overlay._missing) {
-    const why = `no local overlay (${overlay._path || 'unset'})`;
+    const why = 'no local overlay'; // its path is printed once, on the overlay line
     for (const k of ['no_halt', 'checkpoint', 'budget', 'no_hold']) c[k] = { ok: false, detail: why };
     c.guard_set = { ok: false, detail: why };
     return c;

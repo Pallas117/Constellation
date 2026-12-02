@@ -66,5 +66,9 @@ bash scripts/dev/doctor.sh >"$T/out" 2>&1; rc=$?
 expect "doctor fails when .env is tracked" [ "$rc" = 1 ]
 expect "doctor names it" grep -q '✗ Tracked by git but must never be: .env' "$T/out"
 
+# Agent policy doctor (GAU-269): fixture HOMEs only, never this machine's agent settings.
+agents_tests() { node --test "$ROOT/scripts/agents/agent-doctor.test.mjs" >"$T/agents.out" 2>&1 || { grep -E '^not ok|^✖' "$T/agents.out" | head -5; return 1; }; }
+expect "agent-doctor fixture tests pass" agents_tests
+
 echo "dev-tools: $pass passed, $failed failed"
 [ "$failed" -eq 0 ]

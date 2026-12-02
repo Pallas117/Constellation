@@ -74,6 +74,16 @@ if [ "${CODESPACES:-}" = true ]; then
   fi
 fi
 
+echo "AI agents (report only: automatic mode needs every prerequisite; manual work is unaffected)"
+if [ ! -f scripts/agents/agent-doctor.mjs ]; then
+  warn "No agent policy in this checkout: automatic agent mode is BLOCKED"
+elif command -v node >/dev/null 2>&1; then
+  node scripts/agents/agent-doctor.mjs --summary || warn "agent doctor could not run" "node scripts/agents/agent-doctor.mjs"
+  echo "    details: node scripts/agents/agent-doctor.mjs [--profile inspect|bounded-develop|release-admin]"
+else
+  warn "Node missing: agent policy not checked, so automatic agent mode is BLOCKED"
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then echo "Ready. Run: npm run dev:all"; else echo "$fails problem(s) to fix (✗ above)."; fi
 [ "$fails" -eq 0 ]
