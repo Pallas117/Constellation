@@ -38,7 +38,7 @@ export default defineConfig(({ mode }) => ({
     strictPort: true,
     cors: false,
     proxy: {
-      "/api": { target: API_TARGET, changeOrigin: false },
+      "/api": { target: API_TARGET, changeOrigin: false, xfwd: true },
       "/ws": { target: API_TARGET.replace(/^http/, "ws"), ws: true, changeOrigin: false },
     },
   },
@@ -55,9 +55,11 @@ export default defineConfig(({ mode }) => ({
     // Mac too. tailscale serve does the same for the tailnet name. The Host
     // header is kept so the backend sees the origin the browser used. The live
     // install leaves GAUSS_API_TARGET unset (:3001); the e2e suite points it at
-    // a closed port so no test can reach a real backend.
+    // a closed port so no test can reach a real backend. xfwd adds
+    // X-Forwarded-For so the backend never mistakes a proxied browser for a
+    // direct local caller (CyberTiger exempts those from blocking, TM-01).
     proxy: {
-      "/api": { target: API_TARGET, changeOrigin: false },
+      "/api": { target: API_TARGET, changeOrigin: false, xfwd: true },
       "/ws": { target: API_TARGET.replace(/^http/, "ws"), ws: true, changeOrigin: false },
     },
   },
