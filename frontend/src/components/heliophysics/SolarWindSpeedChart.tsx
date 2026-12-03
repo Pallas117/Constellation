@@ -88,8 +88,9 @@ export const SolarWindSpeedChart = memo(function SolarWindSpeedChart({
                 tick={{ fontSize: 11 }}
               />
               <Tooltip
-                labelFormatter={(label) => new Date(label).toLocaleString()}
-                formatter={(value: number, name: string) => {
+                labelFormatter={(label) => new Date(label as string | number).toLocaleString()}
+                formatter={(raw, name): [string, string] => {
+                  const value = Number(raw);
                   if (name === "speed") return [`${value.toFixed(1)} km/s`, "Solar wind speed"];
                   if (name === "density") return [`${value.toFixed(2)} p/cm3`, "Density"];
                   return [`${value.toFixed(2)} nT`, "IMF Bz"];
