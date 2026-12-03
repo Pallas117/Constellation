@@ -4,6 +4,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 S="$here/auth-backup.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+# Portable stat: GNU `stat -f` means filesystem info, so probe `stat -c` (GNU) first, else BSD.
+if stat -c %a / >/dev/null 2>&1; then f_mode() { stat -c %a "$1"; }; else f_mode() { stat -f %Lp "$1"; }; fi
 pass=0; failed=0
 ok() { pass=$((pass + 1)); }
 bad() { failed=$((failed + 1)); echo "not ok: $*"; }
@@ -37,8 +39,8 @@ out=$("$S" backup --db "$db" --dir "$dir" 2>&1); rc=$?
 [ $rc -eq 0 ] && ok || bad "backup exit $rc: $out"
 expect "backup line" '^auth-backup: ok auth-[0-9TZ]+\.db users=3 admins=1 operators=1 fewpasskeys=-' "$out"
 f=$(ls "$dir"/auth-*.db | sed -n 1p)
-[ "$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f")" = 600 ] && ok || bad "copy is not 0600"
-[ "$(stat -f %Lp "$dir" 2>/dev/null || stat -c %a "$dir")" = 700 ] && ok || bad "folder is not 0700"
+[ "$(f_mode "$f")" = 600 ] && ok || bad "copy is not 0600"
+[ "$(f_mode "$dir")" = 700 ] && ok || bad "folder is not 0700"
 expect "manifest" '"users":"3","admins":"1","operators":"1","fewpasskeys":"-"' "$(cat "$dir/manifest.jsonl")"
 grep -q 'example.test' "$dir/manifest.jsonl" && bad "manifest must hold counts only, no emails" || ok
 ls "$dir"/*.part >/dev/null 2>&1 && bad "a .part file was left" || ok

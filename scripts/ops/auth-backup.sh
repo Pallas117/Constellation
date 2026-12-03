@@ -22,6 +22,9 @@
 #
 # Prints one line per run; exit 0 ok, 1 failed, 2 usage. Needs sqlite3 (macOS and most Linux have it).
 set -euo pipefail
+
+# Portable stat: GNU `stat -f` means filesystem info, so probe `stat -c` (GNU) first, else BSD.
+if stat -c %Y / >/dev/null 2>&1; then f_mtime() { stat -c %Y "$1"; }; else f_mtime() { stat -f %m "$1"; }; fi
 umask 077
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -116,7 +119,7 @@ case $cmd in
     cp "$src" "$work/restore-test.db"
     if ! summary=$(check "$work/restore-test.db"); then fail "restore test of $(basename "$src"): $summary"; fi
     line=$(echo "$summary" | sed -n 1p)
-    age_h=$(( ( $(date +%s) - $(stat -f %m "$src" 2>/dev/null || stat -c %Y "$src") ) / 3600 ))
+    age_h=$(( ( $(date +%s) - $(f_mtime "$src") ) / 3600 ))
     note=""
     case $line in *fewpasskeys=-*) ;; *fewpasskeys=0*) ;; *) note="; WARN: $(sed -E 's/.*fewpasskeys=([0-9]+).*/\1/' <<<"$line") admin/operator account(s) have fewer than two passkeys" ;; esac
     case $line in *admins=0*) note="$note; WARN: no admin account, so a restore leaves nobody able to manage roles (npm run auth:set-role)" ;; esac
