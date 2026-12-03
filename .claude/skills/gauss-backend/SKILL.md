@@ -30,7 +30,7 @@ Built from the 17 Nov backend sweep (#292, #293, #294, plus #172 and #175).
 2. **Mount order:** the route sits after the middleware it needs in `backend/server.ts` (session, `enforceApiPolicy`, CyberTiger). Anything mounted earlier gets its own rate limit and failure counting.
 3. **Ownership:** device, org, mesh and file routes check owner or admin on the server for every path and verb, never trusting an id from the client.
 4. **No self-attested trust:** a client can never set its own status, role, plan, "verified" or "trusted" flag. Status fields accept an enum, and only the proof or admin path raises trust. This was #292's bug.
-5. **Client address:** rate limits, CyberTiger and stored IP hashes use CyberTiger's `extractClientIp` (X-Forwarded-For only from the local proxy, last hop), never `req.ip` (always 127.0.0.1 behind the proxy). This was #294's bug.
+5. **Client address:** rate limits, CyberTiger and stored IP hashes use CyberTiger's `extractClientIp` (X-Forwarded-For only from a loopback peer, last non-loopback entry; an all-loopback chain is a direct local caller), never `req.ip` (always 127.0.0.1 behind the proxy). This was #294's bug.
 6. **Bounded memory:** every Map, array or registry that grows with clients, IPs, devices or requests has a cap and a sweep (the 8 GB host). Body and frame sizes are capped (`express.json` limit, `ws` `maxPayload`). These were #172's and #293's bugs.
 7. **WebSockets:** origin, session and role are checked in the upgrade handler before `handleUpgrade`. Sessions that expire or lose their role are closed.
 8. **Errors:** responses never carry `error.message`, stacks, upstream URLs or paths. A CORS refusal gives no CORS headers, not a 500. Details go to the log without secrets, tokens, emails or query text.

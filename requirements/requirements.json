@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -1094,13 +1094,14 @@
     {
       "id": "REQ-SEC-013",
       "title": "Trusted client address",
-      "statement": "The intrusion daemon shall take a client address from X-Forwarded-For only when the request comes from the local proxy, using only the last hop, and shall never auto-block a direct local request.",
+      "statement": "The intrusion daemon shall take a client address from X-Forwarded-For only when the request comes from the local proxy, using its last non-loopback entry, and shall never auto-block a direct local request (a loopback peer whose forwarding chain, if any, is all loopback).",
       "rationale": "A forged header must not let a client pick its own address, nor let an attacker block the operator's own machine.",
       "parent": "GAU-120",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
-        "X-Forwarded-For is trusted only from the local proxy, and only its last hop",
+        "X-Forwarded-For is trusted only from the local proxy, and only its last non-loopback hop",
+        "a browser on this machine through vite (:8080) is a direct local caller; proxied remote clients are not",
         "direct local requests are never auto-blocked; proxied tailnet clients still are"
       ]
     },
