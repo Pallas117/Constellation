@@ -124,6 +124,15 @@ export function isLoopback(ip: string): boolean {
   return ip === "::1" || ip.startsWith("127.") || ip.startsWith("::ffff:127.");
 }
 
+/** X-Forwarded-For entries in order, client first, the last proxy's peer last. */
+function forwardedChain(req: Request): string[] {
+  const header = req.headers["x-forwarded-for"];
+  return (Array.isArray(header) ? header.join(",") : header ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 function safePath(path: string): string {
   return path.length > 300 ? `${path.slice(0, 300)}...` : path;
 }
@@ -217,36 +226,43 @@ export class CyberTigerDaemon {
   }
 
   /**
-   * The client's address. X-Forwarded-For is trusted only from the local
-   * reverse proxy (a loopback peer, e.g. `tailscale serve`), and then only its
-   * last entry — the one that proxy appended. Earlier entries, and the header
-   * from anyone else, are client-controlled and would let an attacker dodge
-   * blocks or get other addresses blocked.
+   * The client's address. X-Forwarded-For is trusted only from a loopback
+   * peer (a local reverse proxy), and then the client is its last
+   * non-loopback entry: each proxy appends the peer it saw, so local hops
+   * (vite with xfwd, the self-hosted TLS proxy in docs/INSTALL.md) come after
+   * the real client's address. The header from a non-loopback peer is
+   * client-controlled and ignored, so a remote client can't dodge blocks or
+   * get other addresses blocked. In the live install tailscale serve sends
+   * /api straight to :3001, so trailing loopback hops come from the
+   * self-hosted proxy and the dev/preview server.
    */
   extractClientIp(req: Request): string {
     const peer = normalizeIp(req.socket?.remoteAddress ?? req.ip ?? undefined);
-    const header = req.headers["x-forwarded-for"];
-    const forwarded = (Array.isArray(header) ? header.join(",") : header ?? "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
+    const forwarded = forwardedChain(req);
     if (isLoopback(peer) && forwarded.length > 0) {
+      for (let i = forwarded.length - 1; i >= 0; i -= 1) {
+        const hop = normalizeIp(forwarded[i]);
+        if (!isLoopback(hop)) return hop;
+      }
       return normalizeIp(forwarded[forwarded.length - 1]);
     }
     return peer;
   }
 
   /**
-   * A process on this machine connecting directly (no proxy headers). It is
-   * never auto-blocked: blocking it only takes Gauss down for its owner (one
-   * stale tab would cut off Argo and the local console), and anyone local
-   * already controls the machine. It is still rate-limited and still gets
-   * 401/403. Tailnet visitors arrive via the proxy with forwarding headers and
-   * are blocked under their own address as normal.
+   * A process on this machine: a loopback peer whose X-Forwarded-For chain,
+   * if any, is all loopback (e.g. a browser on this Mac through vite's xfwd
+   * proxy at :8080), with no tailscale-user-login. It is never auto-blocked:
+   * blocking it only takes Gauss down for its owner (one stale tab would cut
+   * off Argo and the local console), and anyone local already controls the
+   * machine. It is still rate-limited and still gets 401/403. Any
+   * non-loopback entry means a proxied remote client, blocked under its own
+   * address as normal; a non-loopback peer is never local, whatever it sends.
    */
   isDirectLocal(req: Request): boolean {
     const peer = normalizeIp(req.socket?.remoteAddress ?? req.ip ?? undefined);
-    return isLoopback(peer) && !req.headers["x-forwarded-for"] && !req.headers["tailscale-user-login"];
+    if (!isLoopback(peer) || req.headers["tailscale-user-login"]) return false;
+    return forwardedChain(req).every((hop) => isLoopback(normalizeIp(hop)));
   }
 
   inspectRequest(req: Request): CyberTigerInspectDecision {

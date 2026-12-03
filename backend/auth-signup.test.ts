@@ -8,7 +8,7 @@ import { getMigrations } from "better-auth/db/migration";
 // list is read when backend/better-auth.ts is first imported, so set it first.
 // Padding and mixed case here are part of the test.
 process.env.SIGNUP_ALLOWED_EMAILS = " New.Member@Example.com , invited@example.com ";
-const { auth } = await import("./better-auth.js");
+const { accountBackoff, auth } = await import("./better-auth.js");
 const { roleFromUser } = await import("./auth.js");
 
 const BASE_URL = "http://localhost:3001";
@@ -152,4 +152,36 @@ test("invite-only sign-up leaves existing accounts able to sign in", async () =>
   // Signing up again with that address is still refused, and adds nothing.
   assert.equal((await post(testAuth, "/sign-up/email", { ...legacy, name: "Legacy" })).status, 403);
   assert.equal(userCount(db), 1);
+});
+
+test("both auth guards run together: a non-invited sign-up is refused and a paused account's sign-in is refused", async () => {
+  // One instance with production's single `hooks` object: the invite gate (#359) and the
+  // per-account sign-in pause (#352). A second `hooks` key would silently drop one of them.
+  const { db, testAuth } = await throwawayAuth();
+
+  // Invite gate: an address off the list gets 403 and nothing is created.
+  const stranger = await post(testAuth, "/sign-up/email", { email: "stranger2@example.com", password: PASSWORD, name: "S" });
+  assert.equal(stranger.status, 403);
+  assert.match(await stranger.text(), /invitation only/);
+  assert.equal(userCount(db), 0);
+
+  // The pause check does not touch sign-up: an invited address still gets its account.
+  const owner = { email: "invited@example.com", password: PASSWORD };
+  assert.equal((await post(testAuth, "/sign-up/email", { ...owner, name: "Invited" })).status, 200);
+  assert.equal(userCount(db), 1);
+
+  // Pause check: five wrong passwords pause the account, then even the right password is refused.
+  for (let i = 0; i < 5; i++) {
+    const guess = await post(testAuth, "/sign-in/email", { ...owner, password: `guess-${i}` });
+    assert.equal(guess.status, 401, `guess ${i + 1}`);
+  }
+  const paused = await post(testAuth, "/sign-in/email", owner);
+  assert.equal(paused.status, 429);
+  assert.match(paused.headers.get("retry-after") ?? "", /^[1-9]\d*$/);
+
+  // And the invite gate still holds while the pause is running.
+  const strangerAgain = await post(testAuth, "/sign-up/email", { email: "stranger3@example.com", password: PASSWORD, name: "S" });
+  assert.equal(strangerAgain.status, 403);
+  assert.equal(userCount(db), 1);
+  accountBackoff.unpause(owner.email);
 });
