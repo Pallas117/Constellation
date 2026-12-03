@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: "npm"
@@ -46,7 +46,7 @@ jobs:
 
       - name: Comment PR with type errors
         if: github.event_name == 'pull_request' && steps.typescript.outcome == 'failure'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
@@ -69,10 +69,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: "npm"
@@ -88,11 +88,11 @@ jobs:
       - name: Run ESLint
         id: eslint
         run: |
-          npx eslint . --format json --output-file eslint-report.json || true
+          npx eslint . --format json --output-file eslint-report.json
           
       - name: Comment PR with linting issues
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
@@ -118,10 +118,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: "npm"
@@ -161,10 +161,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: "npm"
@@ -206,8 +206,7 @@ jobs:
     steps:
       - name: Check all results
         run: |
-          if [ "${{ needs.typescript-strict.result }}" != "success" ]; then
-            echo "❌ TypeScript strict mode check failed"
-            exit 1
-          fi
-          echo "✅ All type and lint checks passed"
+          for result in "${{ needs.typescript-strict.result }}" "${{ needs.eslint.result }}" "${{ needs.unused-imports.result }}" "${{ needs.bundle-size-check.result }}"; do
+            [ "$result" = success ] || { echo "Mandatory type/lint prerequisite: $result"; exit 1; }
+          done
+          echo "All type and lint checks passed"
