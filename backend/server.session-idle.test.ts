@@ -122,8 +122,11 @@ test("an idle operator session is refused on /api/auth routes too; sign-in stays
     "/api/auth/sign-in/%2E%2E/get-session",
     "/api/auth/sign-in/..%5cget-session",
   ]) {
+    // Since #352 CyberTiger also guards /api/auth, so its path-traversal signature may refuse first (400);
+    // otherwise the idle check must (401, ended). Either way it is never served.
     const res = await rawGet(path);
-    assert.equal(res.status, 401, `${path}: refused, not served as a sign-in path`);
-    assert.equal(res.session, "ended", path);
+    const refusedByCyberTiger = res.status === 400 && res.session === undefined;
+    const refusedAsIdle = res.status === 401 && res.session === "ended";
+    assert.ok(refusedByCyberTiger || refusedAsIdle, `${path}: refused, not served as a sign-in path (got ${res.status})`);
   }
 });
