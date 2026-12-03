@@ -16,6 +16,8 @@ process.env.AUTH_DB_PATH = path.join(tmp, "auth.db");
 process.env.AUTH_REQUIRED = "true";
 process.env.ALLOWED_ORIGINS = ORIGIN;
 process.env.BETTER_AUTH_SECRET = "test-only-secret-0123456789abcdef0123456789";
+// Sign-up is invite-only (backend/sso-policy.ts): invite the accounts made below.
+process.env.SIGNUP_ALLOWED_EMAILS = "admin@example.com,user@example.com,owner@example.com";
 
 // Both read the environment above when first imported.
 const { auth } = await import("./better-auth.js");
