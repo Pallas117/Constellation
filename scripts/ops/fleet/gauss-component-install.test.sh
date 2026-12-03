@@ -38,7 +38,7 @@ w gate-runner --check >/dev/null 2>&1; [ $? = 0 ]; expect "F6 --check after inst
 
 # F7: update keeps a dated backup of the old file.
 commit v2 pass; sleep 1
-w gate-runner >/dev/null 2>&1 && grep -qx 'echo v2' "$D" && grep -qx 'echo v1' "$(ls "$R"/var/lib/gauss-fleet/backups/gauss-gate-run.* | head -n 1)" && ! ls "$D".bak-* >/dev/null 2>&1
+w gate-runner >/dev/null 2>&1 && grep -qx 'echo v2' "$D" && grep -qx 'echo v1' "$(ls "$R"/var/lib/gauss-fleet/backups/gauss-gate-run.* | sed -n 1p)" && ! ls "$D".bak-* >/dev/null 2>&1
 expect "F7 update: new file installed, old one kept in the root-only backups dir (not on PATH)" $?
 
 # F8: a commit whose tests fail installs nothing.
