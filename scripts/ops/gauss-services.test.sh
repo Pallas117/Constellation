@@ -961,11 +961,15 @@ train_held() { # train_held <pr> <sha>: preserve the pass, never call the unsafe
 ORIGIN="$T/origin.git"; git init -q --bare "$ORIGIN"; g remote add origin "$ORIGIN"
 git config --file "$T/home/.gitconfig" user.name train-test; git config --file "$T/home/.gitconfig" user.email t@t
 GHD="$T/gh"; mkdir -p "$GHD"
+echo '{"author":{"login":"Pallas117"},"isCrossRepository":false}' >"$GHD/who-default"
 cat >"$T/bin/gh" <<GHSTUB
 #!/bin/bash
 # pr<N> holds "state branch base draft merge-state"; the head is whatever origin has for the branch
 case "\$1 \$2" in
-  "pr view") read -r st br base dr ms <"$GHD/pr\$3" || exit 1
+  "pr view") if [[ " \$* " == *" author,isCrossRepository "* ]]; then # VC-003: the caller's own -q runs on pr<N>.who (JSON), else an own non-fork PR
+      q=; prev=; for x in "\$@"; do case "\$prev" in -q|--jq) q=\$x ;; esac; prev=\$x; done
+      f="$GHD/pr\$3.who"; [ -f "\$f" ] || f="$GHD/who-default"; jq -r "\$q" "\$f"; exit; fi
+    read -r st br base dr ms <"$GHD/pr\$3" || exit 1
     echo "\$st \$(git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br") \$br \$base \$dr \$ms" ;;
   "pr merge") echo "gh merge \$3 \${@: -1}" >>"\$ACTIONS"; echo "gh merge-args \$*" >>"\$ACTIONS"
     [ ! -f "$GHD/merge-refused" ] || { echo "Required status check \"gauss/gates\" is expected." >&2; exit 1; }; exit \${GHMERGEFAIL:-0} ;;
@@ -1453,6 +1457,29 @@ rules gauss/gates true; : >"$GHD/merge-refused"
 grep -q "^[^ ]* $EN4 [^ ]* HELD passed, but GitHub refused the merge (exit 1: Required status check \"gauss/gates\" is expected.)" "$GR" \
   && ! grep -q "^[^ ]* $EN4 [^ ]* MERGED" "$GR"
 expect "train: a merge GitHub refuses is recorded HELD with GitHub's reason, not merged" $?
+# VC-002/VC-003 (3 Dec catalogue): Argo crypto, CI workflows, forks and strangers' PRs pass but wait for Josh;
+# an own ops PR still merges. GitHub enforces the check here, so only the new rules can hold these.
+rm -f "$GHD/merge-refused"; rules gauss/gates true; bypass never
+VC1=$(tc "$RM" tools/argo/relay.go 'package main'); VC2=$(tc "$RM" .github/workflows/x.yml 'on: push')
+VC3=$(tc "$RM" vc-fork.txt f); VC4=$(tc "$RM" vc-stranger.txt s); VC5=$(tc "$RM" scripts/ops/ops-note.sh 'echo ok')
+g push -q origin "$VC1:refs/heads/vc1" "$VC2:refs/heads/vc2" "$VC3:refs/heads/vc3" "$VC4:refs/heads/vc4" "$VC5:refs/heads/vc5" && g fetch -q origin
+for n in 1 2 3 4 5; do echo "OPEN vc$n main false CLEAN" >"$GHD/pr6$n"; done
+echo '{"author":{"login":"Pallas117"},"isCrossRepository":true}' >"$GHD/pr63.who"
+echo '{"author":{"login":"stranger"},"isCrossRepository":false}' >"$GHD/pr64.who"
+vc_run() { (cd "$LIVE" && run gates enqueue "$1" --pr "$2" >/dev/null 2>&1); run gates run >/dev/null 2>&1; }
+vc_held() { # vc_held <pr> <sha> <why>: passed, HELD with that reason, and the merge API never called
+  grep -q "^[^ ]* $2 [^ ]* PASSED" "$GR" && grep -q "^[^ ]* $2 [^ ]* HELD passed, not merged: $3" "$GR" && ! grep -q "gh merge $1 " "$T/actions"
+}
+vc_run "$VC1" 61; vc_held 61 "$VC1" "touches tools/argo/relay.go: Josh merges"; expect "train (VC-002): a PR touching tools/argo/relay.go waits for Josh" $?
+vc_run "$VC2" 62; vc_held 62 "$VC2" "touches .github/workflows/x.yml: Josh merges"; expect "train (VC-002): a PR touching .github/workflows waits for Josh" $?
+vc_run "$VC3" 63; vc_held 63 "$VC3" "author/fork not trusted: Josh merges"; expect "train (VC-003): a fork PR waits for Josh" $?
+vc_run "$VC4" 64; vc_held 64 "$VC4" "author/fork not trusted: Josh merges"; expect "train (VC-003): a PR from an author outside GAUSS_TRAIN_AUTHORS waits for Josh" $?
+vc_run "$VC5" 65; grep -q "^[^ ]* $VC5 [^ ]* MERGED PR #65 merged by the train" "$GR" && grep -q "gh merge 65 $VC5" "$T/actions"
+expect "train (VC-002/003): an own, non-fork ops PR outside the held paths still merges" $?
+hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
+for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
+  grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }
+done; [ "$bad" = 0 ]; expect "train (VC-002): the default hold covers the train, gatebox, sudoers and Argo crypto files" $?
 rm -f "$GHD/rules.json" "$GHD/ruleset.json" "$GHD/merge-refused" "$GQ"/*.req
 g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$T/home/.gitconfig"
 
