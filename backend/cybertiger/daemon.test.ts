@@ -92,6 +92,20 @@ test("X-Forwarded-For is trusted only from the local proxy, and only its last ho
   // Via the local proxy: the entry the proxy appended, not the client-supplied first one.
   assert.equal(daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "6.6.6.6, 100.64.1.5" })), "100.64.1.5");
   assert.equal(daemon.extractClientIp(mockRequest({ ip: "::ffff:127.0.0.1", forwarded: "100.64.1.7" })), "100.64.1.7");
+  // tailscale serve -> vite preview (xfwd appends its loopback peer) -> backend.
+  assert.equal(daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "100.64.1.5, 127.0.0.1" })), "100.64.1.5");
+  assert.equal(
+    daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "6.6.6.6, 127.0.0.1, 100.64.1.5, ::ffff:127.0.0.1" })),
+    "100.64.1.5",
+  );
+  // A browser on this Mac through vite: only loopback hops.
+  assert.equal(daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1" })), "127.0.0.1");
+});
+
+test("a browser proxied through vite (:8080) is not a direct local caller", () => {
+  const daemon = new CyberTigerDaemon({ rateLimitMax: 1000 });
+  assert.equal(daemon.isDirectLocal(mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1" })), false);
+  assert.equal(daemon.isDirectLocal(mockRequest({ ip: "127.0.0.1" })), true);
 });
 
 test("direct local requests are never auto-blocked; proxied tailnet clients still are", () => {

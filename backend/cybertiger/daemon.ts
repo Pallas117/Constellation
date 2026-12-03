@@ -191,6 +191,12 @@ export class CyberTigerDaemon {
       .map((part) => part.trim())
       .filter(Boolean);
     if (isLoopback(peer) && forwarded.length > 0) {
+      // Local proxies (vite with xfwd) append their own loopback peer after the
+      // address tailscale serve added: skip those trailing hops.
+      for (let i = forwarded.length - 1; i >= 0; i -= 1) {
+        const hop = normalizeIp(forwarded[i]);
+        if (!isLoopback(hop)) return hop;
+      }
       return normalizeIp(forwarded[forwarded.length - 1]);
     }
     return peer;
