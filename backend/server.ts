@@ -46,8 +46,19 @@ import { queryLimit } from "./lib/query-limit.js";
 import { auroraMapReply, encodedReply, sendJsonList } from "./lib/json-response.js";
 import { diskFreeBytes, overall, readTpms } from "./lib/tpm.js";
 import { SPACE_OBJECT_CATALOG } from "./lib/space-object-catalog.js";
-import { accountBackoff, auth, CLIENT_IP_HEADER, ssoAllowedDomain, ssoGithubEnabled, ssoGoogleEnabled } from "./better-auth.js";
+import {
+  accountBackoff,
+  auth,
+  CLIENT_IP_HEADER,
+  ensureAuthSchema,
+  passkeyConfig,
+  ssoAllowedDomain,
+  ssoGithubEnabled,
+  ssoGoogleEnabled,
+} from "./better-auth.js";
 import { DIRECT_LOCAL_HEADER } from "./auth-backoff.js";
+import { isPasskeyAuthRequest, passkeyWarnings } from "./passkey-policy.js";
+import { windowLimit } from "./rate-limit.js";
 import { toNodeHandler } from "better-auth/node";
 import { SelfHealerAgent } from "./cybertiger/self-healer.js";
 import { bootSwitches } from "./lib/boot-switches.js";
@@ -153,6 +164,32 @@ app.use("/api/auth", (req, _res, next) => {
   if (cyberTiger.isDirectLocal(req)) req.headers[DIRECT_LOCAL_HEADER] = "1";
   else delete req.headers[DIRECT_LOCAL_HEADER];
   next();
+});
+
+// Passkey ceremonies (GAU-235) are rate-limited per client address here, in front of better-auth: a sign-in is two
+// requests (options, then verify), and adding a passkey two more. Decided on the cleaned-up path better-auth routes
+// on, not the raw path an `app.use("/api/auth/passkey")` mount would match (review of #211, item 6): a passkey path
+// written with dot segments, percent-encoding, backslashes or empty segments is refused outright. better-auth's own
+// limiter (better-auth.ts) also caps the two verify routes. 429 and 400, never 401/403, so CyberTiger doesn't count them.
+const passkeyClientIp = (req: express.Request) => cyberTiger.extractClientIp(req);
+const PASSKEY_LIMIT_MESSAGE = "Too many passkey attempts. Wait a minute and try again.";
+const passkeyRouteLimit = windowLimit({ windowMs: 60_000, max: 60, keyOf: passkeyClientIp, message: PASSKEY_LIMIT_MESSAGE });
+const passkeyVerifyLimit = windowLimit({ windowMs: 60_000, max: 10, keyOf: passkeyClientIp, message: PASSKEY_LIMIT_MESSAGE });
+const PASSKEY_VERIFY_PATH = /\/passkey\/verify-(?:authentication|registration)\/?$/i;
+app.use("/api/auth", (req, res, next) => {
+  const { passkey, canonical, path } = isPasskeyAuthRequest(req.originalUrl ?? req.url);
+  if (!passkey) {
+    next();
+    return;
+  }
+  if (!canonical) {
+    res.status(400).json({ error: "Bad request path." });
+    return;
+  }
+  passkeyRouteLimit(req, res, () => {
+    if (PASSKEY_VERIFY_PATH.test(path)) passkeyVerifyLimit(req, res, next);
+    else next();
+  });
 });
 app.all("/api/auth/*", toNodeHandler(auth));
 
@@ -280,7 +317,13 @@ app.use("/api", cyberTigerGuard);
 // Tells the login page which sign-in methods to offer (public, no secrets).
 app.get("/api/sso-options", (_req, res) => {
   const any = ssoGoogleEnabled || ssoGithubEnabled;
-  res.json({ google: ssoGoogleEnabled, github: ssoGithubEnabled, domain: any ? ssoAllowedDomain : null });
+  res.json({
+    google: ssoGoogleEnabled,
+    github: ssoGithubEnabled,
+    domain: any ? ssoAllowedDomain : null,
+    // The host passkeys work at (public: the RP ID is in every WebAuthn request anyway); null: passkeys off.
+    passkey: passkeyConfig.origins.length > 0 ? { rpId: passkeyConfig.rpID } : null,
+  });
 });
 
 // Argo agents report with a device token, so this sits before session auth.
@@ -804,6 +847,17 @@ export async function startBackend(options?: { host?: string; port?: number }): 
     const actualPort = typeof address === "object" && address?.port ? address.port : port;
     return { app, server, host, port: actualPort };
   }
+
+  // Auth schema first: the passkey table and session fields must exist before
+  // a request can sign in. Additive; a failure stops the start (deploy rolls back).
+  const authChanges = await ensureAuthSchema();
+  if (authChanges.length > 0) console.log(`[backend] auth schema: ${authChanges.join(", ")}`);
+  console.log(
+    passkeyConfig.origins.length > 0
+      ? `[backend] passkeys: RP ID ${passkeyConfig.rpID} for ${passkeyConfig.origins.join(", ")}`
+      : `[backend] passkeys off: no secure origin matches RP ID ${passkeyConfig.rpID}`,
+  );
+  for (const note of passkeyWarnings(passkeyConfig)) console.warn(note);
 
   // Reload the last 24 h from bedrock so the feed history and the 6 h forecast window survive a
   // restart instead of starting empty. GAU-117.

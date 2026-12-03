@@ -1,8 +1,22 @@
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { getMigrations } from "better-auth/db/migration";
 import Database from "better-sqlite3";
 import { authDbPath } from "./auth-db.js";
 import { AccountBackoff, backoffHooks } from "./auth-backoff.js";
+import {
+    PASSKEY_MANAGE_PATHS,
+    PASSKEY_SIGN_IN_OPTIONS_PATH,
+    PASSKEY_SIGN_IN_PATH,
+    PASSKEY_STEP_UP_CODE,
+    PASSKEY_STEP_UP_MESSAGE,
+    USER_VERIFICATION_REQUIRED,
+    passkeyChangeAllowed,
+    passkeyConfigFrom,
+    passkeyCredentialFrom,
+    toMillis,
+} from "./passkey-policy.js";
 import {
     emailSignUpAllowed,
     isEmailSignUp,
@@ -40,6 +54,11 @@ export const ssoAllowedDomain = ssoPolicy.domain;
 // Email/password sign-up is invite-only: SIGNUP_ALLOWED_EMAILS (backend/sso-policy.ts).
 const invitedEmails = signUpEmailsFromEnv();
 
+// Passkeys (GAU-235, backend/passkey-policy.ts): one RP ID per deployment,
+// default localhost, so they work at http://localhost:8080 on the Mac. The
+// tailnet share is plain HTTP, where browsers refuse WebAuthn.
+export const passkeyConfig = passkeyConfigFrom(process.env, trustedOrigins);
+
 /** Per-account pause after repeated failed password sign-ins (in memory; see backend/auth-backoff.ts). */
 export const accountBackoff = new AccountBackoff();
 const backoff = backoffHooks(accountBackoff);
@@ -70,6 +89,10 @@ export const auth = betterAuth({
             "/sign-up/email": { window: 60, max: 5 },
             "/request-password-reset": { window: 300, max: 3 },
             "/reset-password": { window: 300, max: 5 },
+            // Passkey ceremonies. better-auth matches these on the cleaned-up path it routes on, so they
+            // hold even for a path written to dodge the Express limiter in server.ts (which refuses those too).
+            "/passkey/verify-authentication": { window: 60, max: 10 },
+            "/passkey/verify-registration": { window: 60, max: 10 },
         },
     },
     advanced: {
@@ -90,12 +113,42 @@ export const auth = betterAuth({
                 }
                 return;
             }
+            // Adding, renaming or removing a passkey once the account has one needs a passkey touch in the
+            // last 5 minutes on this session (review of #211, BLOCKING 1). Enforced here, server-side, not
+            // just in the account page.
+            if (PASSKEY_MANAGE_PATHS.has(ctx.path)) {
+                await requireFreshPasskeyForChange(ctx);
+                return;
+            }
             // Failed password sign-ins are also counted per account, so guesses spread over many
             // addresses still slow down (threat model TM-01; backend/auth-backoff.ts). It acts on
             // the password sign-in path only; SSO sign-in and callers on this machine are not paused.
             await backoff.before(ctx);
         }),
-        after: backoff.after,
+        after: createAuthMiddleware(async (ctx) => {
+            if (ctx.path === PASSKEY_SIGN_IN_OPTIONS_PATH) {
+                // The plugin asks the browser for "preferred"; ask for the
+                // biometric or PIN outright (the server enforces it either way).
+                const options = ctx.context.returned;
+                if (options && typeof options === "object" && "challenge" in options) {
+                    return ctx.json({ ...options, userVerification: "required" });
+                }
+                return;
+            }
+            if (ctx.path === PASSKEY_SIGN_IN_PATH) {
+                // A passkey sign-in (or step-up) replaces this browser's
+                // previous session; revoke it rather than leave it valid.
+                const fresh = ctx.context.newSession;
+                const previous = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+                if (fresh && previous && previous !== fresh.session.token) {
+                    await ctx.context.internalAdapter.deleteSession(previous);
+                }
+                return;
+            }
+            // Password sign-in outcomes for the per-account pause (acts on /sign-in/email only). Awaited, not
+            // returned: a middleware's return value would replace the endpoint's answer.
+            await backoff.after(ctx);
+        }),
     },
     socialProviders: {
         ...(ssoGoogleEnabled
@@ -116,7 +169,57 @@ export const auth = betterAuth({
               }
             : {}),
     },
+    // One session key. Lifetime stays better-auth's default here; #354 brings the session policy: merge it into this key.
+    session: {
+        additionalFields: {
+            // Set only by a verified passkey sign-in (databaseHooks below). Never returned to the browser
+            // (get-session); the passkey-change guard reads the session row itself.
+            passkeyAt: { type: "date", required: false, input: false, returned: false },
+            passkeyCredentialId: { type: "string", required: false, input: false, returned: false },
+        },
+    },
+    plugins: [
+        passkey({
+            rpID: passkeyConfig.rpID,
+            rpName: "Gauss Aurora",
+            // Pinned: without it the plugin trusts whatever Origin the request carries.
+            origin: passkeyConfig.origins,
+            // Discoverable (one touch, no email typed) and always verifying the person.
+            authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
+            // The plugin verifies with requireUserVerification: false; refuse a
+            // touch that did not verify the person before anything is stored or a
+            // session is created.
+            registration: {
+                afterVerification: ({ verification }) => {
+                    if (!verification.registrationInfo?.userVerified) {
+                        throw new APIError("BAD_REQUEST", { message: USER_VERIFICATION_REQUIRED });
+                    }
+                },
+            },
+            authentication: {
+                afterVerification: ({ verification }) => {
+                    if (!verification.authenticationInfo.userVerified) {
+                        throw new APIError("UNAUTHORIZED", { message: USER_VERIFICATION_REQUIRED });
+                    }
+                },
+            },
+        }),
+    ],
     databaseHooks: {
+        session: {
+            create: {
+                before: async (session, ctx) => {
+                    // Only a verified passkey sign-in marks a session; strip the
+                    // fields from every other session so nothing else can set them.
+                    const { passkeyAt: _at, passkeyCredentialId: _credential, ...rest } = session as typeof session & {
+                        passkeyAt?: unknown;
+                        passkeyCredentialId?: unknown;
+                    };
+                    const credentialId = ctx?.path === PASSKEY_SIGN_IN_PATH ? passkeyCredentialFrom(ctx.body) : null;
+                    return { data: credentialId ? { ...rest, passkeyAt: new Date(), passkeyCredentialId: credentialId } : rest };
+                },
+            },
+        },
         user: {
             create: {
                 before: async (user, ctx) => {
@@ -143,3 +246,41 @@ export const auth = betterAuth({
         },
     },
 });
+
+/** The better-auth middleware context, as the passkey-change guard uses it. */
+type AuthHookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+
+/**
+ * Refuses a passkey add, rename or delete (428 PASSKEY_STEP_UP_REQUIRED) when the account already has a passkey and
+ * the calling session was not opened by a passkey touch in the last 5 minutes. Without a valid session it does
+ * nothing: the plugin's own session check answers 401.
+ */
+async function requireFreshPasskeyForChange(ctx: AuthHookContext): Promise<void> {
+    const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+    if (!token) return;
+    const row = await ctx.context.adapter.findOne<{ userId: string; expiresAt: unknown; passkeyAt?: unknown }>({
+        model: "session",
+        where: [{ field: "token", value: token }],
+    });
+    if (!row || (toMillis(row.expiresAt) ?? 0) <= Date.now()) return;
+    const passkeys = await ctx.context.adapter.count({ model: "passkey", where: [{ field: "userId", value: row.userId }] });
+    if (!passkeyChangeAllowed(passkeys, row.passkeyAt)) {
+        // 428, not 401/403: CyberTiger counts those against the address, and a stale touch is not an attack.
+        throw new APIError("PRECONDITION_REQUIRED", { message: PASSKEY_STEP_UP_MESSAGE, code: PASSKEY_STEP_UP_CODE });
+    }
+}
+
+/**
+ * Adds missing better-auth tables and columns (the passkey table, the session
+ * passkey fields). Additive only, safe to re-run; the backend calls it before
+ * it listens so a deploy never serves code ahead of its auth schema.
+ */
+export async function ensureAuthSchema(): Promise<string[]> {
+    const { toBeCreated, toBeAdded, runMigrations } = await getMigrations(auth.options);
+    const changes = [
+        ...toBeCreated.map((table) => `created ${table.table}`),
+        ...toBeAdded.map((table) => `added columns to ${table.table}`),
+    ];
+    if (changes.length > 0) await runMigrations();
+    return changes;
+}
