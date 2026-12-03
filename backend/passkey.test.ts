@@ -280,7 +280,8 @@ test("passkey sign-in without user verification, from a foreign origin or with a
   assert.equal((await register(browser, device)).result.status, 200);
 
   const tapOnly = new Browser(handler);
-  assert.equal((await passkeySignIn(tapOnly, device, { verified: false })).result.status, 401);
+  // Required verification is rejected during the plugin's cryptographic check.
+  assert.equal((await passkeySignIn(tapOnly, device, { verified: false })).result.status, 400);
   assert.equal(tapOnly.sessionToken, undefined);
 
   const phishing = new Browser(handler);
