@@ -51,6 +51,30 @@ grep -aq 'tok-live-\|tok-reset-' "$f" && bad "a token is still in the backup fil
 [ "$(sqlite3 "$f" 'SELECT count(*) FROM account WHERE password LIKE '"'"'hash-%'"'"';')" = 3 ] && ok || bad "credentials lost in backup"
 [ "$(sqlite3 "$db" 'SELECT count(*) FROM session;')" = 2 ] && ok || bad "backup must not touch the live database's sessions"
 
+# 1c. A killed run leaves no .part (it holds live tokens); stale ones are removed at start; real backups are not touched.
+section "auth backup: stale and interrupted .part files are removed"
+d2="$t/backups-part"; mkdir -p "$d2"
+echo stale > "$d2/auth-20200101T000000Z.db.part"
+echo keep > "$d2/auth-20200101T000001Z.db"; echo keep > "$d2/notes.txt"
+"$S" backup --db "$db" --dir "$d2" >/dev/null 2>&1 && ok || bad "backup with a stale .part should work"
+[ -e "$d2/auth-20200101T000000Z.db.part" ] && bad "stale .part was not removed" || ok
+[ "$(cat "$d2/auth-20200101T000001Z.db")" = keep ] && [ "$(cat "$d2/notes.txt")" = keep ] && ok || bad "a real backup or other file was touched"
+cat > "$t/stall-sqlite" <<'W'
+#!/usr/bin/env bash
+case "$*" in *integrity_check*) sleep 30 ;; esac
+exec sqlite3 "$@"
+W
+chmod +x "$t/stall-sqlite"
+d3="$t/backups-kill"; mkdir -p "$d3"
+SQLITE3="$t/stall-sqlite" "$S" backup --db "$db" --dir "$d3" >/dev/null 2>&1 &
+bp=$!
+for _ in $(seq 1 50); do ls "$d3"/*.part >/dev/null 2>&1 && break; sleep 0.1; done
+ls "$d3"/*.part >/dev/null 2>&1 && ok || bad "the stalled run never made a .part"
+kill -TERM "$bp" 2>/dev/null; pkill -TERM -P "$bp" 2>/dev/null
+wait "$bp" 2>/dev/null
+ls "$d3"/*.part >/dev/null 2>&1 && bad "a killed run left its .part" || ok
+ls "$d3"/auth-*.db >/dev/null 2>&1 && bad "a killed run left a finished copy" || ok
+
 # 2. Restore test on a temporary copy; passkeys counted once the table exists.
 section "auth backup: restore test on a temporary copy warns when admins have fewer than two passkeys"
 out=$("$S" verify --dir "$dir" 2>&1); rc=$?

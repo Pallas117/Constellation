@@ -13,6 +13,7 @@
 # - The newest N copies are kept (default 14); older ones are removed, ours only (auth-*.db in the backup folder).
 # - verify also reports how many admins and operators have fewer than two passkeys (counts only, no names), so
 #   nobody is one lost phone away from being locked out (TM-20). That table exists once passkeys ship (GAU-235).
+# - backup removes stale auth-*.db.part files from the backup folder at start and its own .part on exit/INT/TERM.
 # - restore never deletes: the current file moves aside as <db>.before-restore-<time>. Stop the backend first.
 # - Copies never hold live sign-ins: session rows (bearer tokens) and verification rows (reset/verify/OAuth-state
 #   tokens) are deleted from the copy and the file is vacuumed, so the deleted tokens don't survive in free pages.
@@ -92,7 +93,12 @@ case $cmd in
     mkdir -p "$dir" && chmod 700 "$dir"
     out="$dir/auth-$(date -u +%Y%m%dT%H%M%SZ).db"
     tmp="$out.part"
-    rm -f "$tmp"
+    # A run killed between the copy and the scrub would leave a .part that still holds live tokens: remove
+    # stale ones (only *.db.part in this folder) and clean up our own on exit or signal.
+    rm -f -- "$dir"/auth-*.db.part
+    trap 'rm -f -- "$tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     q "$db" ".backup '$tmp'" >/dev/null || { rm -f "$tmp"; fail "sqlite3 .backup of $db"; }
     if ! summary=$(check "$tmp"); then rm -f "$tmp"; fail "the copy didn't check out: $summary"; fi
     scrub "$tmp" || { rm -f "$tmp"; fail "couldn't remove sessions from the copy"; }
