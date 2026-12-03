@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getMigrations } from "better-auth/db/migration";
+import { auth } from "./better-auth.ts";
 import { startBackend, stopBackend } from "./server.ts";
 
 // Threat model TM-01: /api/auth is mounted before the /api routes, so failed sign-ins used to skip CyberTiger.
 // Now the same guard runs in front of /api/auth: its 401s count toward the IP auto-block, and a blocked IP can't
 // keep guessing.
 test("CyberTiger counts failed sign-in requests and then blocks that address on /api/auth and /api alike", async (t) => {
+  // The throwaway auth database (backend/test-setup.ts) starts empty: better-auth refuses an unmigrated schema.
+  await (await getMigrations(auth.options)).runMigrations();
   const { server, host } = await startBackend({ port: 0 });
   const { port } = server.address() as { port: number };
   const base = `http://${host}:${port}`;
