@@ -10,6 +10,8 @@ Code: `scripts/replay/fetch-event.ts`, `scripts/trust/ingest-log.ts`, `backend/t
 [ARCHITECTURE.md §3.4](ARCHITECTURE.md#34-trust-records-and-evidence-backendtrust). Signing:
 [EVIDENCE_SIGNING.md](EVIDENCE_SIGNING.md). Requirements: REQ-TR-017 to REQ-TR-019 (window),
 REQ-TR-001 to REQ-TR-016 (records, packs, signing).
+Pilot service targets, validation scenarios, and the go/no-go evidence are in
+[PILOT_ACCEPTANCE.md](PILOT_ACCEPTANCE.md); agree every customer-specific `TBC` before kickoff.
 
 ## 0. Where things live
 
