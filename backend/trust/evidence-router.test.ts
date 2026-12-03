@@ -242,4 +242,12 @@ test("pilot run: the console's pack is the one `trust:ingest --pack` writes, and
 
   await assert.rejects(runPilot({ log: csv, mapping, eventId: "no-such-storm" }), (e: unknown) => e instanceof PilotError && /unknown replay event/.test(e.message));
   await assert.rejects(runPilot({ log: csv, mapping: { ...mapping, schema: "other" } as never, eventId: "jan-2026" }), PilotError);
+
+  const failedBefore = readdirSync(tmpdir()).filter((f) => f.startsWith("gauss-pilot-"));
+  const badColumnMapping = { ...mapping, columns: { ...mapping.columns, time: "missing_time_column" } };
+  await assert.rejects(
+    runPilot({ log: csv, mapping: badColumnMapping, eventId: "jan-2026" }),
+    (e: unknown) => e instanceof PilotError && /missing_time_column/.test(e.message),
+  );
+  assert.deepEqual(readdirSync(tmpdir()).filter((f) => f.startsWith("gauss-pilot-")), failedBefore, "failed CLI run removes its private temp directory");
 });
