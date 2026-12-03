@@ -223,6 +223,8 @@ test("evidence pdf: exactly the CLI's rendering; none for a pack that does not v
 test("pilot run: the console's pack is the one `trust:ingest --pack` writes, and nothing is left on disk", async () => {
   const before = readdirSync(tmpdir()).filter((f) => f.startsWith("gauss-pilot-"));
   const result = await runPilot({ log: csv, mapping, eventId: "jan-2026" });
+  const repeated = await runPilot({ log: csv, mapping, eventId: "jan-2026" });
+  assert.deepEqual(repeated, result, "the complete CLI replay produces identical summary, records and pack");
   assert.equal(result.summary.accepted, 3);
   assert.deepEqual(result.summary.rejected.map((r) => r.row), [3, 4, 5, 7, 8, 9]);
   assert.equal(result.records.length, 3);
