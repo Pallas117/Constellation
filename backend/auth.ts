@@ -204,6 +204,55 @@ export async function authenticateRequest(
 }
 
 /**
+ * better-auth's paths (under /api/auth) that don't act on an existing session: signing in or up (incl. the SSO
+ * return), signing out, and its status pages. Everything else there (get-session, list-sessions, update-user, ...)
+ * gets the same idle check as the backend routes.
+ */
+const IDLE_EXEMPT_AUTH_PATH = /^\/(?:(?:sign-in|sign-up|callback|oauth2\/callback)(?:\/|$)|(?:sign-out|error|ok)\/?$)/;
+
+/**
+ * Whether the skip list applies. better-auth routes on the cleaned-up URL path, so `/sign-in/../get-session` or
+ * `/sign-in/%2e%2e/update-user` would match the skip list as sent yet be served as get-session/update-user. A path
+ * that changes when cleaned up (dot segments, backslashes) or carries any percent-encoding never skips the check.
+ */
+function isIdleExemptAuthPath(originalUrl: string): boolean {
+  const raw = originalUrl.split("?")[0] ?? "";
+  if (/[%\\]/.test(raw)) return false;
+  let clean: string;
+  try {
+    clean = new URL(originalUrl, "http://x").pathname;
+  } catch {
+    return false;
+  }
+  if (clean !== raw || !clean.startsWith("/api/auth/")) return false;
+  return IDLE_EXEMPT_AUTH_PATH.test(clean.slice("/api/auth".length));
+}
+
+/**
+ * Mounted on /api/auth before better-auth's handler (TM-04): a copied cookie whose operator session has gone idle
+ * must not keep working on better-auth's own endpoints (renewing it via get-session, or changing the account).
+ * Requests without a session cookie, and sign-in/sign-up/sign-out, pass straight through.
+ */
+export async function refuseIdleSessionOnAuthRoutes(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  if (isIdleExemptAuthPath(req.originalUrl) || !sessionTokenFromCookie(req.headers.cookie)) {
+    next();
+    return;
+  }
+  const { ended } = await resolveSession(getWebHeaders(req));
+  if (!ended) {
+    next();
+    return;
+  }
+  req.sessionEnded = true;
+  res.setHeader("x-gauss-session", "ended");
+  unauthorized(res, `Signed out after ${sessionIdle.idleMinutes} minutes without activity. Please sign in again.`);
+}
+
+/**
  * For public, read-only endpoints (the landing visualisation): attaches the
  * session if there is one, but never rejects. Anonymous visitors must not get
  * 401s there — CyberTiger counts each as an auth failure and blocks the IP.
