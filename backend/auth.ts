@@ -211,6 +211,24 @@ export async function authenticateRequest(
 const IDLE_EXEMPT_AUTH_PATH = /^\/(?:(?:sign-in|sign-up|callback|oauth2\/callback)(?:\/|$)|(?:sign-out|error|ok)\/?$)/;
 
 /**
+ * Whether the skip list applies. better-auth routes on the cleaned-up URL path, so `/sign-in/../get-session` or
+ * `/sign-in/%2e%2e/update-user` would match the skip list as sent yet be served as get-session/update-user. A path
+ * that changes when cleaned up (dot segments, backslashes) or carries any percent-encoding never skips the check.
+ */
+function isIdleExemptAuthPath(originalUrl: string): boolean {
+  const raw = originalUrl.split("?")[0] ?? "";
+  if (/[%\\]/.test(raw)) return false;
+  let clean: string;
+  try {
+    clean = new URL(originalUrl, "http://x").pathname;
+  } catch {
+    return false;
+  }
+  if (clean !== raw || !clean.startsWith("/api/auth/")) return false;
+  return IDLE_EXEMPT_AUTH_PATH.test(clean.slice("/api/auth".length));
+}
+
+/**
  * Mounted on /api/auth before better-auth's handler (TM-04): a copied cookie whose operator session has gone idle
  * must not keep working on better-auth's own endpoints (renewing it via get-session, or changing the account).
  * Requests without a session cookie, and sign-in/sign-up/sign-out, pass straight through.
@@ -220,7 +238,7 @@ export async function refuseIdleSessionOnAuthRoutes(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  if (IDLE_EXEMPT_AUTH_PATH.test(req.path) || !sessionTokenFromCookie(req.headers.cookie)) {
+  if (isIdleExemptAuthPath(req.originalUrl) || !sessionTokenFromCookie(req.headers.cookie)) {
     next();
     return;
   }
