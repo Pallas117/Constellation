@@ -17,6 +17,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tagGateEvidence } from "./gate-evidence.ts";
 
 export interface DeployOptions {
   checkout: string;
@@ -53,6 +54,8 @@ export function defaultOptions(checkout: string): DeployOptions {
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const gitOk = (cwd: string, ...args: string[]) => spawnSync("git", args, { cwd }).status === 0;
 const sh = (cwd: string, cmd: string) => spawnSync("sh", ["-c", cmd], { cwd, stdio: "inherit" }).status ?? 1;
+// Keep the protection code in memory: activating an older release can remove its file.
+const protectedCheckout = readFileSync(new URL("./protected-checkout.sh", import.meta.url), "utf8");
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 function historyPath(checkout: string): string {
@@ -122,26 +125,44 @@ export function appendEvent(file: string, checkout: string, e: OpsEvent, maxKb =
   }
 }
 
+/** Resolve once: annotation, ancestry and activation must refer to the same immutable object. */
+function releaseTarget(o: DeployOptions, tag: string): { problems: string[]; commit: string } {
+  const problems: string[] = [];
+  if (!/^v\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$/.test(tag)) return { problems: [`not a release tag: ${tag}`], commit: "" };
+  if (!gitOk(o.checkout, "rev-parse", "--verify", "--quiet", `refs/tags/${tag}`)) {
+    return { problems: [`tag ${tag} not found (fetch tags first)`], commit: "" };
+  }
+  const object = git(o.checkout, "rev-parse", `refs/tags/${tag}`);
+  if (git(o.checkout, "cat-file", "-t", object) !== "tag") return { problems: [`${tag} carries no verify evidence (annotated tag required)`], commit: "" };
+  if (!gitOk(o.checkout, "rev-parse", "--verify", "--quiet", `${object}^{commit}`)) {
+    return { problems: [`${tag} does not resolve to a commit`], commit: "" };
+  }
+  const commit = git(o.checkout, "rev-parse", `${object}^{commit}`);
+  if (!gitOk(o.checkout, "merge-base", "--is-ancestor", commit, "origin/main")) problems.push(`${tag} is not on origin/main`);
+  const notes = git(o.checkout, "cat-file", "tag", object);
+  const tree = git(o.checkout, "rev-parse", `${commit}^{tree}`);
+  if (!tagGateEvidence(notes, commit, tree)) problems.push(`${tag} carries no verify evidence matching its full commit/tree and mandatory local Mac gates (tag with scripts/release/create-tag.sh)`);
+  if (hasCodeChanges(o.checkout)) problems.push("live checkout has local changes");
+  return { problems, commit };
+}
+
 /** Reasons a tag may not be deployed to this checkout; empty when it may. */
 export function preflight(o: DeployOptions, tag: string): string[] {
-  const problems: string[] = [];
-  if (!/^v\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$/.test(tag)) problems.push(`not a release tag: ${tag}`);
-  if (!gitOk(o.checkout, "rev-parse", "--verify", "--quiet", `refs/tags/${tag}`)) {
-    problems.push(`tag ${tag} not found (fetch tags first)`);
-    return problems;
-  }
-  const commit = git(o.checkout, "rev-parse", `${tag}^{commit}`);
-  if (!gitOk(o.checkout, "merge-base", "--is-ancestor", commit, "origin/main")) problems.push(`${tag} is not on origin/main`);
-  const notes = git(o.checkout, "tag", "-l", "--format=%(contents)", tag);
-  if (!/VERIFY PASSED at/.test(notes)) problems.push(`${tag} carries no verify evidence (tag with scripts/release/create-tag.sh)`);
-  if (git(o.checkout, "status", "--porcelain", "--untracked-files=no")) problems.push("live checkout has local changes");
-  return problems;
+  return releaseTarget(o, tag).problems;
+}
+
+function hasCodeChanges(checkout: string): boolean {
+  // Runtime data may be dirty; the protected checkout handles its tracking transitions.
+  return !!git(checkout, "status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude)data", ":(exclude)ml/models");
 }
 
 /** Switch the checkout to `ref`, install, restart, wait, health-check. True when healthy. */
 function activate(o: DeployOptions, ref: string): boolean {
   const log = o.log ?? console.log;
-  git(o.checkout, "checkout", "--quiet", "--detach", ref);
+  const checkout = spawnSync("bash", ["-s", "--", o.checkout, ref], { input: protectedCheckout, encoding: "utf8" });
+  if (checkout.status !== 0) {
+    throw new Error(`protected checkout refused ${ref}: ${checkout.stderr}`);
+  }
   if (sh(o.checkout, o.installCmd) !== 0) return (log(`install failed at ${ref}`), false);
   if (sh(o.checkout, o.restartCmd) !== 0) return (log(`restart failed at ${ref}`), false);
   if (o.healthWaitMs > 0) sleep(o.healthWaitMs);
@@ -158,30 +179,37 @@ function currentRef(checkout: string): { ref: string; commit: string } {
 
 export function deploy(o: DeployOptions, tag: string): { ok: boolean; problems: string[] } {
   const log = o.log ?? console.log;
-  spawnSync("git", ["fetch", "--quiet", "--tags", "origin"], { cwd: o.checkout });
-  const problems = preflight(o, tag);
+  if (!gitOk(o.checkout, "fetch", "--quiet", "--tags", "origin", "+refs/heads/main:refs/remotes/origin/main")) {
+    return { ok: false, problems: ["fetch failed; refusing cached main/tag evidence"] };
+  }
+  const { problems, commit } = releaseTarget(o, tag);
   if (problems.length) return { ok: false, problems };
   const from = currentRef(o.checkout);
   if (o.dryRun) {
     log(`dry run: would deploy ${tag} (from ${from.ref}) in ${o.checkout}`);
     return { ok: true, problems: [] };
   }
-  const commit = git(o.checkout, "rev-parse", `${tag}^{commit}`);
-  const healthy = activate(o, tag);
+  let healthy: boolean;
+  try { healthy = activate(o, commit); }
+  catch (e) { return { ok: false, problems: [String(e)] }; }
   record(o, { action: "deploy", ref: tag, commit, from: from.ref, at: new Date().toISOString(), result: healthy ? "ok" : "failed" });
   if (healthy) {
     log(`deployed ${tag}`);
     return { ok: true, problems: [] };
   }
   log(`${tag} unhealthy: rolling back to ${from.ref}`);
-  const back = activate(o, from.commit);
+  let back = false, checkoutFailed = false;
+  try { back = activate(o, from.commit); }
+  catch (e) { checkoutFailed = true; log(String(e)); }
   record(o, { action: "auto-rollback", ref: from.ref, commit: from.commit, from: tag, at: new Date().toISOString(), result: back ? "ok" : "failed" });
+  if (checkoutFailed) return { ok: false, problems: [`${tag} failed; protected rollback to ${from.ref} refused. Inspect checkout and preserved .gauss-keep files before recovery.`] };
   return { ok: false, problems: [`${tag} failed its health check; rolled back to ${from.ref}${back ? "" : " (rollback ALSO unhealthy)"}`] };
 }
 
 /** Return to the release deployed before the current one. */
 export function rollback(o: DeployOptions): { ok: boolean; problems: string[] } {
   const log = o.log ?? console.log;
+  if (hasCodeChanges(o.checkout)) return { ok: false, problems: ["live checkout has local changes"] };
   const now = currentRef(o.checkout);
   const good = readHistory(o.checkout).filter((e) => e.action === "deploy" && e.result === "ok" && e.commit !== now.commit);
   const target = good[good.length - 1];
@@ -190,7 +218,9 @@ export function rollback(o: DeployOptions): { ok: boolean; problems: string[] } 
     log(`dry run: would roll back ${now.ref} → ${target.ref}`);
     return { ok: true, problems: [] };
   }
-  const healthy = activate(o, target.commit);
+  let healthy: boolean;
+  try { healthy = activate(o, target.commit); }
+  catch (e) { return { ok: false, problems: [String(e)] }; }
   record(o, { action: "rollback", ref: target.ref, commit: target.commit, from: now.ref, at: new Date().toISOString(), result: healthy ? "ok" : "failed" });
   return healthy ? { ok: true, problems: [] } : { ok: false, problems: [`rolled back to ${target.ref} but it is unhealthy`] };
 }
