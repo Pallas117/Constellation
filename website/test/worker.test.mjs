@@ -1293,7 +1293,7 @@ test("group calls: a member's page reads one cached index, not a KV list per cal
   let lists = 0;
   const DATA = { ...base, get: base.get.bind(base), put: base.put.bind(base), delete: base.delete.bind(base), list: (o) => (lists++, base.list(o)) };
   const env = { DATA };
-  const t0 = Date.parse("2026-11-01T00:00:00Z");
+  const t0 = Date.now(); // the KV fixture expires keys on the real clock, so a fixed date rots
   const a = await saveCall(env, { title: "Call A", start: new Date(t0 + 86_400_000).toISOString(), minutes: 60, capacity: 2, link: "" });
   await saveCall(env, { title: "Call B", start: new Date(t0 + 2 * 86_400_000).toISOString(), minutes: 60, capacity: 2, link: "" });
   assert.equal((await listCalls(env, t0)).length, 2, "first read builds the index");
