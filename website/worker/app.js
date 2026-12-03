@@ -1,5 +1,5 @@
 // The signed-in side: /app/ (a customer's Gauss workspace, and Constellation membership) and
-// /app/admin/ (applications, quotes, billing, invitations; for the emails in ADMIN_EMAILS).
+// /app/admin/ (applications, quotes, billing, invitations; for the emails in ADMIN_EMAILS); /app/admin/feedback/ (site feedback).
 // Every request is checked: a valid Cloudflare Access token for who, the account record for what.
 // Paying happens on Stripe's own pages (checkout, or an invoice where an admin allows it); this side starts it and reads the result.
 // Staff (STAFF_EMAILS) also get a link to the staff operations and training site (OPS_URL), which has its own Access application.
@@ -8,6 +8,7 @@ import { deleteAccount, getAccount, getApplication, latestApplication, listAccou
 import { readCapped, readCappedBytes } from "./body.js";
 import { EVIDENCE_ERRORS, EVIDENCE_MAX_BYTES, addEvidence, deleteAllEvidence, deleteEvidence, downloadResponse, evidenceAdmin, evidenceCard, getEvidence, listEvidence } from "./evidence.js";
 import { clientLink, sameOrigin } from "./forms.js";
+import { FEEDBACK_DETAILS, feedbackSummary, listFeedback, renderFeedbackAdmin } from "./feedback.js";
 import { configured, feedState, readFeed } from "./feeds.js";
 import { BRIEF_FEEDS, assembleBrief, renderBrief } from "./brief.js";
 import { chip, esc, renderEventIcs, renderGaussDoor, supportLink } from "./render.js";
@@ -577,6 +578,15 @@ export async function handleApp(request, env, url, { respond, fillPage, fetchImp
     if (!admin && !eduOpen(account)) return back("/app/");
     return fillPage("/app/", { workspace: () => renderClassroom() }, 200, APP_HEADERS);
   }
+  // Site feedback (feedback.js): admins only, read-only; the list is read here, never on a public page.
+  if (url.pathname === "/app/admin/feedback/" || url.pathname === "/app/admin/feedback/summary.txt") {
+    if (!admin) return fail(403, "Forbidden");
+    const items = await listFeedback(env).catch(() => null);
+    if (!items) return fail(503, "Feedback is unavailable right now");
+    if (url.pathname.endsWith(".txt")) return respond(feedbackSummary(items), 200, "text/plain; charset=utf-8", APP_HEADERS); // list metadata only
+    const details = Object.fromEntries(await Promise.all(items.slice(0, FEEDBACK_DETAILS).map(async (i) => [i.id, (await env.DATA.get(`fb:${i.id}`, { type: "json" })) ?? {}])));
+    return fillPage("/app/admin/", { admin: () => renderFeedbackAdmin(items, details) }, 200, APP_HEADERS);
+  }
   if (url.pathname === "/app/admin/") {
     if (!admin) return fail(403, "Forbidden");
     const applications = await listApplications(env);
@@ -590,7 +600,8 @@ export async function handleApp(request, env, url, { respond, fillPage, fetchImp
     const calls = await listCalls(env);
     return fillPage("/app/admin/", { admin: () => renderAdmin({ applications, accounts, details, invited: invited?.community === "member" ? invited : null, error, cap: userCap(env), evidence, origin: url.origin }) +
       `<div id="calls">${error === "call" ? `<p class="banner warn" role="alert">Not scheduled: give a title, a future start time and an https link (or none).</p>` : ""}` +
-      `${renderCallsAdmin(calls, accounts.filter((a) => a.community === "member").map((a) => a.email), url.origin)}</div>` }, 200, APP_HEADERS);
+      `${renderCallsAdmin(calls, accounts.filter((a) => a.community === "member").map((a) => a.email), url.origin)}</div>` +
+      `<p class="actions"><a class="btn ghost" href="/app/admin/feedback/">Site feedback</a></p>` }, 200, APP_HEADERS);
   }
   if (url.pathname === "/app/") {
     const accountP = getAccount(env, id.email);
