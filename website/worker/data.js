@@ -2,6 +2,8 @@
 //   app:<id>       an application (Constellation membership or a Gauss plan); deleted after 180 days
 //   appby:<email>  the latest application from that address (so the workspace needs one read, not a list)
 //   acct:<email>   an account: which Gauss plan it has, pilot progress, Constellation membership
+//   fb:<id>        site feedback (feedback.js); deleted after 180 days
+//   rl:<hash>:<hour>  per-sender hourly counts (hashed address, never the raw one); deleted after 2 hours
 // Only what is needed is kept (UK GDPR data minimisation); see public/privacy/.
 
 export const APPLICATION_DAYS = 180;
@@ -90,9 +92,10 @@ export function senderOf(ip) {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
-/** At most `limit` submissions per hour per (hashed) sender; the raw address is never stored. */
-export async function rateLimited(env, ip, limit = 5, now = Date.now()) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`lightbound-apply:${senderOf(ip)}`));
+/** At most `limit` submissions per hour per (hashed) sender; the raw address is never stored. Each scope (apply,
+ * feedback) counts separately: its name salts the hash, so the same sender gets a different key per scope. */
+export async function rateLimited(env, ip, limit = 5, now = Date.now(), scope = "apply") {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`lightbound-${scope}:${senderOf(ip)}`));
   const hash = [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const key = `rl:${hash}:${Math.floor(now / 3_600_000)}`;
   const count = Number((await env.DATA.get(key)) ?? 0);
