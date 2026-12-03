@@ -73,3 +73,16 @@ separate in GAU-259. Use least-privilege credentials and retain restricted SSH a
 
 The PR validation record identifies the tested commit and tree. Implementation and
 local regression results are review evidence, not deployed or runtime-verified outcomes.
+
+## Server-side enforcement (3 Dec 2026)
+
+Ruleset 25709236 ("main: pull requests only") on the default branch now also has
+`required_status_checks`: context `gauss/gates`, with `strict_required_status_checks_policy: true`
+(the PR head must contain the current main), and the bypass list stays empty. The gate runner posts
+`gauss/gates` for merge-train requests (`gates enqueue <sha> --pr N`): `pending` at enqueue,
+`success` or `failure` with the tested tree. Snapshots of the ruleset before and after the change,
+and the refusal-test results, are recorded in GAU-256. Roll back by PUTting the "before" snapshot.
+
+Limits: the status is posted with the owner's own `gh` login, so it guards against mistakes and
+stale bases, not against someone who holds a write token (one other collaborator has write access).
+Pinning the check to a GitHub App (`integration_id`) would close that, at the cost of a new app and key.
