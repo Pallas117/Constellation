@@ -22,6 +22,7 @@ import { formatIn, isUnsocial, offsetLabel, pickedZone, renderPlanner, tzOffset,
 import { listCalls, rsvp, saveCall } from "../worker/calls.js";
 import { PROGRAMMES_URL, newsJson, programmesCsv, ukriXml, uksaAtom } from "./fixtures/opportunities.mjs";
 import { collect, interestsFor, rank, tagsOf } from "../worker/opportunities.js";
+import { FEEDBACK_DAYS, NEED_MAX, feedbackSummary, listFeedback } from "../worker/feedback.js";
 
 const pub = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 const MIN = 60_000;
@@ -1293,7 +1294,7 @@ test("group calls: a member's page reads one cached index, not a KV list per cal
   let lists = 0;
   const DATA = { ...base, get: base.get.bind(base), put: base.put.bind(base), delete: base.delete.bind(base), list: (o) => (lists++, base.list(o)) };
   const env = { DATA };
-  const t0 = Date.parse("2026-11-01T00:00:00Z");
+  const t0 = Date.now(); // the KV fixture expires keys on the real clock, so a fixed date rots
   const a = await saveCall(env, { title: "Call A", start: new Date(t0 + 86_400_000).toISOString(), minutes: 60, capacity: 2, link: "" });
   await saveCall(env, { title: "Call B", start: new Date(t0 + 2 * 86_400_000).toISOString(), minutes: 60, capacity: 2, link: "" });
   assert.equal((await listCalls(env, t0)).length, 2, "first read builds the index");
@@ -1546,4 +1547,113 @@ test("app: a backslash after the first slash is not a linkable invoice address",
 test("evidence: a public release keeps every evidence route closed", async () => {
   const closed = { ...env, RELEASE: "public" };
   for (const [path, method] of [["/app/evidence/abcdef12", "GET"], ["/app/admin/evidence", "POST"], ["/app/admin/evidence/delete", "POST"]]) assert.equal((await send(closed, new Request(`https://lightbound.space${path}`, { method }))).status, 404, `${method} ${path}`);
+});
+
+// ---- Site feedback (GAU-64) ----
+const fb = { page: "evidence", answer: "partly", need: "Our own Jetson logs, and a week to try it." };
+
+test("feedback: a valid answer is stored with an expiry, redirected (post/redirect/get) and thanked; no IP or cookie", async () => {
+  const { env } = await appEnv();
+  const res = await send(env, post("/api/feedback", fb));
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/gauss/evidence/?feedback=sent#feedback");
+  assert.equal(res.headers.get("set-cookie"), null);
+  const [item] = await listFeedback(env);
+  assert.deepEqual([item.page, item.answer, item.email], ["evidence", "partly", false]);
+  const stored = env.DATA.map.get(`fb:${item.id}`);
+  assert.equal(JSON.parse(stored.v).need, fb.need);
+  assert.ok(!("email" in JSON.parse(stored.v)), "no email given, none stored");
+  assert.ok(stored.exp - Date.now() / 1000 <= FEEDBACK_DAYS * 86400 && stored.exp - Date.now() / 1000 > (FEEDBACK_DAYS - 1) * 86400);
+  assert.ok(![...env.DATA.map.keys()].some((k) => k.includes("203.0.113.9")), "raw IP never stored");
+  const withEmail = await send(env, post("/api/feedback", { ...fb, page: "gauss", answer: "yes", email: "Ops@Example.test", emailConsent: "yes" }));
+  assert.equal(withEmail.headers.get("location"), "/gauss/?feedback=sent#feedback");
+  assert.equal((await listFeedback(env)).filter((i) => i.email).length, 1);
+  const thanks = await send(env, new Request("https://lightbound.space/gauss/evidence/?feedback=sent"));
+  assert.match(await thanks.text(), /id="feedback" role="status"/);
+  assert.equal(thanks.headers.get("cache-control"), "no-store");
+  const card = await (await send(env, new Request("https://lightbound.space/gauss/"))).text();
+  assert.match(card, /<form class="form" id="feedback" method="post" action="\/api\/feedback">/);
+  assert.match(card, /Does this solve a problem you have\?/);
+});
+
+test("feedback: oversized answers and bodies, unknown answers or pages, cross-site posts and bots are refused; nothing stored", async () => {
+  const { env } = await appEnv();
+  const long = await send(env, post("/api/feedback", { ...fb, need: "x".repeat(NEED_MAX + 1) }));
+  assert.equal(long.status, 422);
+  assert.match(await long.text(), /keep the answer to 500 characters/);
+  assert.equal((await send(env, post("/api/feedback", { ...fb, need: "x".repeat(5000) }))).status, 413);
+  assert.equal((await send(env, post("/api/feedback", { ...fb, answer: "maybe" }))).status, 422);
+  assert.equal((await send(env, post("/api/feedback", { ...fb, page: "admin" }))).status, 400);
+  assert.equal((await send(env, post("/api/feedback", fb, { origin: "https://evil.example" }))).status, 403);
+  assert.equal((await send(env, post("/api/feedback", fb, { "content-type": "text/plain" }))).status, 415);
+  assert.equal((await send(env, new Request("https://lightbound.space/api/feedback"))).status, 405);
+  const bad = await send(env, post("/api/feedback", { ...fb, answer: "<script>x</script>", need: "<b>hi</b>" }));
+  assert.ok(!(await bad.text()).includes("<b>hi</b>"), "values escaped");
+  assert.equal((await send(env, post("/api/feedback", { ...fb, website: "http://spam.example" }))).status, 303, "bots see success");
+  assert.equal((await listFeedback(env)).length, 0);
+});
+
+test("feedback: an email without the consent line is refused, and the answer is kept on the page to retry", async () => {
+  const { env } = await appEnv();
+  const res = await send(env, post("/api/feedback", { ...fb, email: "ops@example.test" }));
+  assert.equal(res.status, 422);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  const html = await res.text();
+  assert.match(html, /tick the consent line/);
+  assert.match(html, /value="partly" required checked/);
+  assert.equal((await send(env, post("/api/feedback", { ...fb, email: "not-an-email", emailConsent: "yes" }))).status, 422);
+  assert.equal((await listFeedback(env)).length, 0);
+});
+
+test("feedback: five an hour per hashed sender, counted apart from applications", async () => {
+  const { env } = await appEnv();
+  for (let i = 0; i < 5; i++) assert.equal((await send(env, post("/api/feedback", fb))).status, 303);
+  assert.equal((await send(env, post("/api/feedback", fb))).status, 429, "sixth in an hour from one address");
+  assert.equal((await send(env, post("/api/feedback", fb, { "cf-connecting-ip": "198.51.100.7" }))).status, 303, "another sender is not affected");
+  assert.equal((await send(env, post("/api/apply", goodGauss))).status, 303, "applications keep their own count");
+  assert.ok(![...env.DATA.map.keys()].some((k) => k.includes("203.0.113.9") || k.includes("198.51.100.7")), "raw IP never stored");
+  assert.equal((await listFeedback(env)).length, 6);
+});
+
+test("feedback admin: only ADMIN_EMAILS see the list and the weekly summary; values escaped; summary has no emails", async () => {
+  const { env, access } = await appEnv();
+  await send(env, post("/api/feedback", { ...fb, need: "<img src=x> replay on our CSV", email: "lead@example.test", emailConsent: "yes" }));
+  await send(env, post("/api/feedback", { ...fb, page: "gauss", answer: "no", need: "" }));
+  for (const path of ["/app/admin/feedback/", "/app/admin/feedback/summary.txt"]) {
+    assert.equal((await send(env, await as(access, "ops@example.test", path))).status, 403, `non-admin ${path}`);
+    assert.equal((await send(env, new Request(`https://lightbound.space${path}`))).status, 401, `signed out ${path}`);
+  }
+  const page = await send(env, await as(access, "boss@example.test", "/app/admin/feedback/"));
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("cache-control"), "private, no-store");
+  const html = await page.text();
+  assert.ok(html.includes("&lt;img src=x&gt; replay on our CSV") && !html.includes("<img src=x>"));
+  assert.match(html, /lead@example\.test/);
+  const txt = await (await send(env, await as(access, "boss@example.test", "/app/admin/feedback/summary.txt"))).text();
+  assert.match(txt, /^Answers: 2$/m);
+  assert.match(txt, /yes 0, partly 1, no 1/);
+  assert.match(txt, /Left an email \(with consent\): 1/);
+  assert.ok(!txt.includes("lead@example.test"));
+  assert.match(feedbackSummary([], Date.parse("2026-12-02T00:00:00Z")), /Answers: 0[\s\S]*- \(none\)/);
+  assert.match(await (await send(env, await as(access, "boss@example.test", "/app/admin/"))).text(), /href="\/app\/admin\/feedback\/"/);
+});
+
+test("public release: no feedback card on the pages, and POST /api/feedback answers 404", async () => {
+  for (const path of ["/gauss/", "/gauss/evidence/", "/gauss/evidence/?feedback=sent"]) {
+    const html = await (await call(path)).text();
+    assert.ok(!html.includes('id="feedback"'), path);
+    assert.ok(html.includes("<!--live:feedback--><!--/live:feedback-->"), path);
+  }
+  assert.equal((await call("/api/feedback", { method: "POST", headers: { origin: "https://lightbound.space", "content-type": "application/x-www-form-urlencoded" }, body: "page=gauss&answer=yes" })).status, 404);
+});
+
+test("feedback: list metadata fits KV's 1 KiB even for a 500-character multibyte answer, and says when it was cut", async () => {
+  const { env } = await appEnv();
+  await send(env, post("/api/feedback", { ...fb, need: "é".repeat(NEED_MAX) }));
+  const [key] = [...env.DATA.map.keys()].filter((k) => k.startsWith("fb:"));
+  const meta = env.DATA.map.get(key).meta;
+  assert.ok(new TextEncoder().encode(JSON.stringify(meta)).length <= 1024);
+  assert.equal(meta.cut, true);
+  assert.equal(JSON.parse(env.DATA.map.get(key).v).need.length, NEED_MAX, "the full answer is kept in the value");
+  assert.match(feedbackSummary(await listFeedback(env)), /\[\.\.\.\]$/m);
 });
