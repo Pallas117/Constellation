@@ -1282,6 +1282,23 @@
       ]
     },
     {
+      "id": "REQ-OPS-015",
+      "title": "Merge-train gate verdicts are posted to GitHub as the gauss/gates commit status",
+      "statement": "For a merge-train request (--pr) the gate runner shall post the gauss/gates commit status on the exact sha: pending when queued, success naming the tree when the gates pass, failure when they fail; the description shall hold no local paths; a request without a PR shall post nothing; and GitHub being unreachable shall be logged without changing the gate result.",
+      "rationale": "GAU-256: GitHub can only require a tested tree before a merge if the gate verdict is on the commit server side.",
+      "parent": "GAU-256",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "train status: enqueue --pr posts pending (gauss/gates) on the queued sha",
+        "train status: a pass posts success on the gated head, naming its tree",
+        "train status: requests that were never gated post no verdict",
+        "train status: a plain request (no --pr) posts no commit status",
+        "train status: a failed gate posts failure on the exact sha (no paths in the public description)",
+        "train status: GitHub unreachable is logged and the gate result stands"
+      ]
+    },
+    {
       "id": "REQ-SEC-017",
       "title": "Device trust only by proof",
       "statement": "The API shall mark a device trusted only after a verified proof, register new devices as unverified, accept only downgrade statuses from a device owner, and reject fingerprint signals beyond 32 flat entries.",
