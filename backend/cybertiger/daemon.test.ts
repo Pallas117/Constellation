@@ -85,13 +85,61 @@ test("auth failure threshold auto-blocks IP", () => {
   assert.equal(later.status, 429);
 });
 
-test("X-Forwarded-For is trusted only from the local proxy, and only its last hop", () => {
+test("X-Forwarded-For is trusted only from the local proxy, and only its last non-loopback hop", () => {
   const daemon = new CyberTigerDaemon({ rateLimitMax: 1000 });
   // Remote client trying to pick its own address: ignored.
   assert.equal(daemon.extractClientIp(mockRequest({ ip: "203.0.113.9", forwarded: "1.2.3.4" })), "203.0.113.9");
   // Via the local proxy: the entry the proxy appended, not the client-supplied first one.
   assert.equal(daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "6.6.6.6, 100.64.1.5" })), "100.64.1.5");
   assert.equal(daemon.extractClientIp(mockRequest({ ip: "::ffff:127.0.0.1", forwarded: "100.64.1.7" })), "100.64.1.7");
+  // tailscale serve -> vite preview (xfwd appends its loopback peer) -> backend.
+  assert.equal(daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "100.64.1.5, 127.0.0.1" })), "100.64.1.5");
+  assert.equal(
+    daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "6.6.6.6, 127.0.0.1, 100.64.1.5, ::ffff:127.0.0.1" })),
+    "100.64.1.5",
+  );
+  // A browser on this Mac through vite: only loopback hops.
+  assert.equal(daemon.extractClientIp(mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1" })), "127.0.0.1");
+});
+
+test("a browser on this machine through vite (:8080) is a direct local caller; proxied remote clients are not", () => {
+  const daemon = new CyberTigerDaemon({ rateLimitMax: 1000 });
+  // No XFF, or an all-loopback chain (vite xfwd appends its loopback peer): direct local.
+  assert.equal(daemon.isDirectLocal(mockRequest({ ip: "127.0.0.1" })), true);
+  assert.equal(daemon.isDirectLocal(mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1" })), true);
+  assert.equal(daemon.isDirectLocal(mockRequest({ ip: "::ffff:127.0.0.1", forwarded: "::1, 127.0.0.1" })), true);
+  // ...unless tailscale vouches for a tailnet user.
+  assert.equal(
+    daemon.isDirectLocal(mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1", headers: { "tailscale-user-login": "x@lightbound.uk" } })),
+    false,
+  );
+  // [remote, 127.0.0.1] via a local proxy: keyed by the remote address, not local.
+  const proxied = mockRequest({ ip: "127.0.0.1", forwarded: "203.0.113.9, 127.0.0.1" });
+  assert.equal(daemon.extractClientIp(proxied), "203.0.113.9");
+  assert.equal(daemon.isDirectLocal(proxied), false);
+  // A remote peer's XFF is ignored, even an all-loopback one.
+  const remote = mockRequest({ ip: "203.0.113.9", forwarded: "1.2.3.4" });
+  assert.equal(daemon.extractClientIp(remote), "203.0.113.9");
+  assert.equal(daemon.isDirectLocal(remote), false);
+  const fakeLocal = mockRequest({ ip: "203.0.113.9", forwarded: "127.0.0.1, 127.0.0.1" });
+  assert.equal(daemon.extractClientIp(fakeLocal), "203.0.113.9");
+  assert.equal(daemon.isDirectLocal(fakeLocal), false);
+  // Trailing fake 127.0.0.1 entries from a remote client, appended to by the local proxy: still the remote address.
+  const spoofed = mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1, 127.0.0.1, 100.64.1.5" });
+  assert.equal(daemon.extractClientIp(spoofed), "100.64.1.5");
+  assert.equal(daemon.isDirectLocal(spoofed), false);
+});
+
+test("a local browser through vite is never auto-blocked", () => {
+  const daemon = new CyberTigerDaemon({ authFailureWindowMs: 60_000, authFailureThreshold: 3, autoBlockSeconds: 120, rateLimitMax: 1000 });
+  const viaVite = mockRequest({ ip: "127.0.0.1", forwarded: "127.0.0.1" });
+  for (let i = 0; i < 10; i += 1) {
+    const d = daemon.inspectRequest(viaVite);
+    assert.equal(d.allowed, true, `local request ${i} allowed`);
+    assert.equal(d.local, true);
+    daemon.recordResponse({ requestId: d.requestId, ip: d.ip, local: d.local, method: "GET", path: "/api/x", status: 401 });
+  }
+  assert.equal(daemon.inspectRequest(viaVite).allowed, true);
 });
 
 test("direct local requests are never auto-blocked; proxied tailnet clients still are", () => {
