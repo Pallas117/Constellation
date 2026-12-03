@@ -1,14 +1,18 @@
 #!/bin/bash
-# gauss-gate-run v3: the gate user's forced SSH command. Runs the gates on one exact commit of an allowlisted
+# gauss-gate-run v4: the gate user's forced SSH command. Runs the gates on one exact commit of an allowlisted
 # public repo as a durable job that outlives the SSH session (GAU-239 follow-up, 1 Dec 2026: on 25 Nov a cut
 # SSH session ended the run on Talos, nothing was kept there, and the Mac ran the same gates again).
 # Requests (SSH_ORIGINAL_COMMAND; anything else exits 64 "repo not allowed: <first word>"):
-#   Pallas117/Constellation <sha40> [ops] [run=<hex>]  submit or attach. A job that is queued or running is
+#   Pallas117/Constellation <sha40> [ops|full] [run=<hex>]  submit or attach. A job that is queued or running is
 #        attached (never started twice); a finished job with the same run token (or none) prints its log and
 #        exits with its stored status (no rerun); a different token reruns it (the old run is kept beside it).
 #        Output as v2: the log, then "gates rc=N in S s on <sha>" and, with ops, "ops rc=N ..." / "ops skipped".
-#   status <sha40> [ops]          one line: "job <id> none|queued|running|done|error|lost|gaveup [rc=N] secs=S log=B"
-#   log <sha40> [ops] [n]         the last n (default 200, at most 2000) lines of that job's log
+#        v4 (GAU-278): "full" = ops, then test:ui:gate and npm run verify (the VCRM) in the same checkout, with
+#        the browser from a read-only root-owned PLAYWRIGHT_BROWSERS_PATH (/opt/ms-playwright); it never installs
+#        browsers. Prints "full rc=N in S s on <sha> tree=<tree>" or "full skipped: <why>". A full pass is
+#        evidence only: this runner writes no deploy record anywhere.
+#   status <sha40> [ops|full]        one line: "job <id> none|queued|running|done|error|lost|gaveup [rc=N] secs=S log=B"
+#   log <sha40> [ops|full] [n]        the last n (default 200, at most 2000) lines of that job's log
 #   ping                          "ready v3 node=... disk_free=NG mem_avail=NG lock=free|held job=<id>|-" (0)
 #                                 or "not-ready v3 <why> ..." (75)
 # Exit: the gates' status (0, 1-63, 124 = time limit); 64 bad request; 65 sha not on GitHub; 69 fetch failed;
@@ -19,7 +23,7 @@
 # A job's work tree (a copy of the commit plus node_modules) is removed when it ends; its log and status stay.
 # It never reboots, shuts down, or uses sudo or systemctl.
 set -uo pipefail
-VERSION=v3
+VERSION=v4
 self=$(readlink -f "$0")
 # Test overrides (gauss-gate-run.test.sh) apply only outside SSH: sshd always sets SSH_CONNECTION for the
 # forced command, and accepts no client environment besides LANG/LC_* (Debian's AcceptEnv default).
@@ -27,9 +31,11 @@ if [ -z "${SSH_CONNECTION:-}" ] && [ -n "${GAUSS_GATE_TEST_HOME:-}" ]; then
   GH=$GAUSS_GATE_TEST_HOME; ORIGIN_URL=${GAUSS_GATE_TEST_ORIGIN:-}; JOB_S=${GAUSS_GATE_TEST_JOB_S:-1800}
   NAP=${GAUSS_GATE_TEST_NAP:-1}; MIN_DISK_G=${GAUSS_GATE_TEST_MIN_DISK_G:-5}; KEEP_N=${GAUSS_GATE_TEST_KEEP_N:-100}
   KEEP_DAYS=${GAUSS_GATE_TEST_KEEP_DAYS:-14}; LOG_HEAD=${GAUSS_GATE_TEST_LOG_HEAD:-6291456}
+  PW_DIR=${GAUSS_GATE_TEST_PW_DIR:-/nonexistent}
   export PATH="${GAUSS_GATE_TEST_PATH:+$GAUSS_GATE_TEST_PATH:}$PATH"
 else
   GH=/home/gate; ORIGIN_URL=""; JOB_S=1800; NAP=1; MIN_DISK_G=5; KEEP_N=100; KEEP_DAYS=14; LOG_HEAD=6291456
+  PW_DIR=/opt/ms-playwright # root-owned, read-only for the gate user (Josh's root kit: --gate-browser)
   # Node 26 from /opt/node26 first where it exists (Talos); the system Node stays as it is.
   export PATH=/opt/gate-venv/bin:/opt/node26/bin:/usr/local/bin:/usr/bin:/bin
 fi
@@ -75,7 +81,7 @@ prune() { # under the heavy lock: finished jobs past KEEP_DAYS beyond the newest
 }
 
 gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the result lines; sets RAN=1 once npm ran
-  local id=$1 sha=$2 opt=$3 d=$JOBS/$1 mirror=$GH/mirror/${REPO//\//_}.git url try rc orc start miss
+  local id=$1 sha=$2 opt=$3 d=$JOBS/$1 mirror=$GH/mirror/${REPO//\//_}.git url try rc orc=- frc start miss tree
   url=${ORIGIN_URL:-https://github.com/$REPO.git}
   for try in 1 2 3; do
     { [ -d "$mirror" ] || git clone -q --mirror "$url" "$mirror"; } &&
@@ -96,7 +102,7 @@ gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the re
   GAUSS_GATE_JOB=$id timeout -k 30 "$JOB_S" bash -c 'npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build' 9>&- || rc=$?
   if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then rc=124; echo "gates rc=124 in $((SECONDS - start)) s on $sha (time limit ${JOB_S} s)"
   else echo "gates rc=$rc in $((SECONDS - start)) s on $sha"; fi
-  if [ "$rc" = 0 ] && [ "$opt" = ops ]; then
+  if [ "$rc" = 0 ] && { [ "$opt" = ops ] || [ "$opt" = full ]; }; then
     # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
     miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
     if [ -n "$miss" ]; then echo "ops skipped: no$miss"; else
@@ -105,6 +111,19 @@ gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the re
         (cd "$d/work/.ops" && GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ops 9>&-) || orc=$?
       else orc=70; fi
       echo "ops rc=$orc in $((SECONDS - start)) s on $sha"
+    fi
+  fi
+  if [ "$rc" = 0 ] && [ "$opt" = full ]; then
+    # v4 full: the rest of what a deploy record needs, in the ops checkout (the VCRM reads the UI JUnit there).
+    tree=$(git -C "$mirror" rev-parse "$sha^{tree}" 2>/dev/null)
+    if [ "$orc" != 0 ]; then echo "full skipped: ops did not pass"
+    elif [ ! -d "$PW_DIR" ] || [ -w "$PW_DIR" ]; then echo "full skipped: no read-only browser dir at $PW_DIR"
+    else
+      start=$SECONDS; frc=0
+      (cd "$d/work/.ops" && export PLAYWRIGHT_BROWSERS_PATH=$PW_DIR PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 &&
+        GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ui:gate 9>&- &&
+        GAUSS_GATE_JOB=$id timeout -k 30 1800 npm run verify 9>&-) || frc=$?
+      echo "full rc=$frc in $((SECONDS - start)) s on $sha tree=$tree"
     fi
   fi
   return "$rc"
@@ -148,7 +167,7 @@ job_main() { # job_main <id> <sha> <opt>: the detached job (setsid, no terminal,
     put "$d/.exit" "$rc $RAN"
   } 2>&1 | cap_log >>"$d/log"
   read -r rc ran <"$d/.exit" 2>/dev/null || { rc=75; ran=0; }
-  grep -E '^(gates rc=|ops rc=|ops skipped)' "$d/log" >"$d/result.tmp" 2>/dev/null; mv -f "$d/result.tmp" "$d/result"
+  grep -E '^(gates rc=|ops rc=|ops skipped|full rc=|full skipped)' "$d/log" >"$d/result.tmp" 2>/dev/null; mv -f "$d/result.tmp" "$d/result"
   final=error; [ "$ran" = 1 ] && final=done
   put "$d/rc" "$rc"; put "$d/ended" "$(date +%s)"; put "$d/state" "$final"
   exit 0
@@ -242,7 +261,7 @@ ping_box() {
 
 # Internal: the detached job. Only argv carries __job, and sshd never passes argv to a forced command.
 if [ "${1:-}" = __job ] && [ -z "${SSH_ORIGINAL_COMMAND+x}" ]; then
-  [[ "${2:-}" =~ ^[0-9a-f]{40}(-ops)?$ ]] || exit 64
+  [[ "${2:-}" =~ ^[0-9a-f]{40}(-ops|-full)?$ ]] || exit 64
   o=${4:-}; [ "$o" = - ] && o=""
   job_main "$2" "$3" "$o"
 fi
@@ -254,12 +273,12 @@ w3=${w3:-}; w4=${w4:-}; w5=${w5:-}
 case "${w1:-}" in
   ping) [ -z "${w2:-}" ] || { echo "ping takes no arguments"; exit 64; }; ping_box; exit ;;
   status)
-    sha_ok "${w2:-}"; case "$w3" in "" | ops) ;; *) echo "option not allowed: $w3"; exit 64 ;; esac
+    sha_ok "${w2:-}"; case "$w3" in "" | ops | full) ;; *) echo "option not allowed: $w3"; exit 64 ;; esac
     [ -z "$w4$w5" ] || { echo "too many words"; exit 64; }
     status "$w2${w3:+-$w3}"; exit ;;
   log)
     sha_ok "${w2:-}"; o=""; n=200
-    if [ "$w3" = ops ]; then o=ops; w3=$w4; w4=$w5; w5=""; fi
+    if [ "$w3" = ops ] || [ "$w3" = full ]; then o=$w3; w3=$w4; w4=$w5; w5=""; fi
     if [ -n "$w3" ]; then [[ "$w3" =~ ^[0-9]{1,6}$ ]] || { echo "line count must be a number"; exit 64; }; n=$((10#$w3)); fi
     [ -z "$w4$w5" ] || { echo "too many words"; exit 64; }
     [ "$n" -gt 2000 ] && n=2000; [ "$n" -lt 1 ] && n=1
@@ -267,7 +286,7 @@ case "${w1:-}" in
     tail -n "$n" "$JOBS/$id/log"; exit 0 ;;
   "$REPO")
     sha_ok "${w2:-}"; o=""; run=""
-    if [ "$w3" = ops ]; then o=ops; w3=$w4; w4=$w5; w5=""; fi
+    if [ "$w3" = ops ] || [ "$w3" = full ]; then o=$w3; w3=$w4; w4=$w5; w5=""; fi
     if [ -n "$w3" ]; then [[ "$w3" =~ ^run=[0-9a-f]{8,32}$ ]] || { echo "option not allowed: $w3"; exit 64; }; run=${w3#run=}; fi
     [ -z "$w4$w5" ] || { echo "too many words"; exit 64; }
     submit "$w2" "$o" "$run" ;;
