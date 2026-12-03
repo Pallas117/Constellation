@@ -9,6 +9,11 @@ import { APP_CSP, SECURITY_HEADERS } from "../worker/headers.js";
 import { renderApplyForm } from "../worker/forms.js";
 import { renderPlans } from "../worker/render.js";
 import { FEATURES, SHOW_PRICES, TIERS, priceLabel } from "../worker/tiers.js";
+import { SHARE_PAGES, SOCIAL, followsOn, renderFollow, renderFollowCta, renderShare, socialLinks } from "../worker/social.js";
+import { CONTACT, forRelease } from "../worker/release.js";
+import { consoleLink, staffCard } from "../worker/app.js";
+import { supportLink } from "../worker/render.js";
+import { CONTACT_PILL, SIGN_IN_PILL, configFor, configRelease, headerFor, headerPages, validate } from "../tools/release.mjs";
 
 const pub = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 const read = (f) => readFileSync(join(pub, f), "utf8");
@@ -16,7 +21,7 @@ const size = (f) => statSync(join(pub, f)).size;
 const text = (s) => s.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ").replace(/&#39;/g, "'").replace(/\s+/g, " ");
 const PAGES = { "/": "index.html", "/gauss/": "gauss/index.html", "/constellation/": "constellation/index.html", "/turnstone/": "turnstone/index.html", "/404": "404.html",
   "/gauss/apply/": "gauss/apply/index.html", "/constellation/apply/": "constellation/apply/index.html", "/privacy/": "privacy/index.html",
-  "/app/": "app/index.html", "/app/admin/": "app/admin/index.html", "/gauss/evidence/": "gauss/evidence/index.html",
+  "/app/": "app/index.html", "/app/admin/": "app/admin/index.html", "/gauss/evidence/": "gauss/evidence/index.html", "/gauss/storms/": "gauss/storms/index.html",
   "/constellation/time/": "constellation/time/index.html", "/argo/": "argo/index.html",
   "/education/": "education/index.html", "/education/apply/": "education/apply/index.html", "/constellation/workshops/": "constellation/workshops/index.html", "/terms/": "terms/index.html" };
 const html = Object.fromEntries(Object.entries(PAGES).map(([route, f]) => [route, read(f)]));
@@ -24,6 +29,7 @@ const html = Object.fromEntries(Object.entries(PAGES).map(([route, f]) => [route
 const WRANGLER_RAW = readFileSync(join(pub, "..", "wrangler.jsonc"), "utf8");
 const WRANGLER = JSON.parse(WRANGLER_RAW.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
 const WORKER_ROUTES = WRANGLER.assets.run_worker_first;
+const RELEASE = WRANGLER.vars.RELEASE; // "public" on lightbound.space today; tools/release.mjs switches config and headers together
 const API_ROUTES = new Set(["/api/launches", "/api/launches.ics", "/api/space-weather", "/api/health", "/cdn-cgi/access/logout"]);
 
 function walk(dir) {
@@ -90,9 +96,21 @@ test("landing film on phones: soft-edged hole, slogan on screen, no play button,
   assert.match(css, /\.hero \.film\{pointer-events:none\}/);
   assert.match(css, /\.hero \.film::-webkit-media-controls-start-playback-button\{display:none!important/, "no iOS play button when autoplay is blocked");
   assert.match(css, /@keyframes film-off\{to\{opacity:0;visibility:hidden\}\}/, "faded film is hidden, so phones can pause it");
-  assert.match(css, /\.hero \.poster,\.hero \.film\{animation:pull linear both,film-off linear both;animation-timeline:--hero,--descent;animation-range:contain 0% contain 100%,entry 35% entry 60%\}/,
-    "every size: the hero's hole has gone before the descent's art fades in");
-  assert.match(css, /\.descent-art\{animation:d-in linear both;animation-timeline:--descent;animation-range:entry 60% entry 100%\}/, "the art waits until entry 60%");
+  // One continuous fall (Josh, 19 Nov 2026): approach while rolling level, plunge into the shadow, out into the sky, the
+  // ring contracts into the aurora. No fade to a second black hole.
+  assert.match(css, /--dive:50% 39\.4%/, "the camera falls toward the shadow's darkest point");
+  assert.match(css, /transform-origin:var\(--dive,var\(--hole\)\)/);
+  assert.match(css, /@keyframes pull\{from\{transform:scale\(\.18\) rotate\(-9deg\);/, "the approach rolls level: orbiting in");
+  assert.match(css, /\.hero \.poster,\.hero \.film\{animation:pull linear both,plunge linear both,film-off linear both;animation-timeline:--hero,--descent,--descent;\s*animation-range:contain 0% contain 100%,entry 20% entry 76%,entry 76% entry 92%;/);
+  assert.match(css, /@keyframes plunge\{0%\{scale:1;rotate:0deg\}[^\n]*100%\{scale:10;rotate:12deg\}\}/, "deep enough that the shadow covers the screen (10x about --dive)");
+  assert.match(css, /\.d-bh image\{display:none\}/, "no second black-hole picture");
+  assert.match(css, /\.d-bh\{animation-name:d-emerge;animation-range:entry 82% contain 30%\}/);
+  assert.match(css, /@keyframes d-emerge\{0%\{transform:scale\(3\.2\);opacity:0\}[^\n]*100%\{transform:translate\(0px,-37px\) scale\(\.1014,\.0304\);opacity:0\}\}/, "ends on the aurora halo, like d-shrink");
+  // Fade layers, never the stage: an opacity on the stage cost 300-900 ms frames.
+  assert.doesNotMatch(css, /\.hero-stage\{animation/, "the stage itself is never faded");
+  assert.match(css, /\.hero-stage::after\{animation:film-off linear both;animation-timeline:--descent;animation-range:entry 76% entry 92%\}/);
+  assert.match(css, /\.descent-art\{animation:d-in linear both;animation-timeline:--descent;animation-range:entry 60% entry 100%\}/, "without timeline-scope the art waits until entry 60%");
+  assert.match(css, /\.descent-art\{animation-range:entry 80% entry 94%\}/, "with it, the art arrives as the dark opens");
   assert.doesNotMatch(css, /\.hero \.film\{animation-range:/, "one hand-off timing for all sizes");
 });
 
@@ -116,8 +134,9 @@ test("every page has one h1, the same main navigation and the same footer links"
   const nav = (p) => [...(p.match(/<nav aria-label="Main">([\s\S]*?)<\/nav>/)?.[1] ?? "").matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
   for (const [route, page] of Object.entries(html)) {
     assert.equal((page.match(/<h1[\s>]/g) || []).length, 1, `${route}: exactly one h1`);
-    // Public pages end with Contact (the public release has no sign-in); /argo/ opens only with accounts, so it keeps Sign in.
-    const last = route.startsWith("/app/") ? "/cdn-cgi/access/logout" : route === "/argo/" ? "/app/" : "mailto:jzwnathan@lightbound.uk";
+    // Public pages end with Contact in the public release (no sign-in) and Sign in once accounts open; /argo/ opens only
+    // with accounts, so it keeps Sign in.
+    const last = route.startsWith("/app/") ? "/cdn-cgi/access/logout" : route === "/argo/" || RELEASE === "full" ? "/app/" : "mailto:jzwnathan@lightbound.uk";
     assert.deepEqual(nav(page), ["/gauss/", "/constellation/", "/turnstone/", last], `${route}: main nav ends with Contact, or sign in/out`);
     assert.match(page, /<html lang="en-GB">/);
     assert.match(page, /<a class="skip" href="#main">/);
@@ -210,6 +229,54 @@ test("live-view gate: a labelled pre-rendered frame behind the Argo door, no scr
   assert.match(home, />03_CONTACT</, "02 is Argo's Space tech, on Earth (Josh, 18 Nov 2026)");
   assert.match(text(gate), /Argo is Gauss&rsquo;s network agent, and the way in\. Included for operators and staff; never sold\./);
   assert.doesNotMatch(text(gate), /encrypt|quantum|HPKE|Ed25519|RFC ?9173|Nadia|Turnstone/i);
+});
+
+test("landing: you scroll into Gauss: the open view named, the rest veiled, one door; honest, script-free, still without motion", () => {
+  // Josh, 18 Nov 2026: "as you scroll you could render the gauss actual to be able to see parts of before you login".
+  const home = html["/"];
+  const gate = home.match(/<section id="enter" class="live-gate"[\s\S]*?<\/section>/)?.[0] ?? "";
+  const part = (cls) => gate.match(new RegExp(`<div class="${cls}">[\\s\\S]*?\\n  </div>`))?.[0] ?? "";
+  const [open, held, card] = ["gate-open", "gate-held", "live-card"].map(part);
+  assert.ok(open && held && card, "three parts");
+  assert.ok(gate.indexOf("gate-open") < gate.indexOf("gate-held") && gate.indexOf("gate-held") < gate.indexOf("live-card"), "reading order: what is open, what is held back, the door");
+  // The frame is a real capture of the live view, shown as an image with its size set; nothing is embedded or run.
+  assert.match(gate, /<img src="\/assets\/media\/gauss-live-wide\.webp" alt="A frame from the Gauss live view: [^"]+" width="2000" height="1250" loading="lazy"/);
+  assert.match(gate, /<source media="\(max-aspect-ratio: 1\/1\)" srcset="\/assets\/media\/gauss-live-tall\.webp" width="750" height="1300">/);
+  assert.doesNotMatch(gate, /<script|<iframe|<canvas|<video|<object|<embed/);
+  // Before sign-in: the live view's own readings, by name. A still has no numbers, and the page says so.
+  assert.deepEqual([...open.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]), ["Magnetopause", "Solar wind", "IMF Bz", "Kp"]);
+  assert.match(open, /<p>The Gauss live view, traced from the solar wind\.<\/p>/);
+  assert.match(open, /<p class="src">A still frame, so the numbers are left out\.<\/p>/);
+  assert.doesNotMatch(text(open), /\d/, "no readings are shown from a still");
+  // Past the sign-in: names only. No invented data behind the veils, no pictures, no links into closed areas.
+  assert.deepEqual([...held.matchAll(/<li><span class="label">([^<]+)<\/span><span class="held">Members only<\/span><\/li>/g)].map((m) => m[1]), ["Field model", "Operator console", "Argo Mesh"]);
+  assert.equal(held.match(/<li>/g).length, 3);
+  assert.doesNotMatch(held, /\d|<img|<a /, "veiled panels carry a name and nothing else");
+  // One door, and one or two quiet lines by it: what is withheld is withheld on purpose. No claims about how sign-in works.
+  assert.equal(gate.match(/<a /g).length, 1, "one call to action");
+  assert.match(card, /<p class="hush">The detail is withheld on purpose\. What lies past the sign-in is shown to members\.<\/p>/);
+  for (const rx of [/polymorphic/i, /encrypt/i, /crypto/i, /quantum/i, /\bPQC?\b/, /unbreakable/i, /military/i, /compliant/i, /certified/i, /space[- ]qualified/i,
+    /passkey|ratchet|ML-DSA|zero[- ]knowledge/i, /secure(ly)?\b/i, /stripe|card details/i, /Turnstone/i, /\bLIVE\b ·/])
+    assert.doesNotMatch(text(gate), rx, `found ${rx}`);
+  // Motion: scroll-driven CSS only, where supported and wanted, on screens tall enough to hold the door.
+  const css = read("assets/site.css");
+  const block = css.slice(css.indexOf("/* Live-view gate (landing)"), css.indexOf("/* Starfield (landing)"));
+  assert.match(block, /\n\.gate-veils\{display:none\}/, "no veils unless the scroll can part them");
+  const pinned = block.slice(block.indexOf("@supports (animation-timeline:view()){"), block.indexOf("@keyframes live-settle"));
+  assert.match(pinned, /^@supports \(animation-timeline:view\(\)\)\{\n  @media \(prefers-reduced-motion:no-preference\) and \(min-height:660px\)\{\n    \.live-gate\{height:360svh;view-timeline:--gate block\}/);
+  assert.equal(block.slice(0, block.indexOf("@supports")).match(/animation(-[a-z]+)?:/g), null, "nothing moves outside that block");
+  assert.match(pinned, /\.gate-stage\{position:sticky;top:0;height:100svh/);
+  assert.match(pinned, /\.live-card:focus-within\{opacity:1!important;transform:none!important;pointer-events:auto!important\}/, "a focused door is always visible");
+  assert.match(pinned, /@media \(max-height:759px\)\{\.live-card \.rad-field\{display:none\}\}/, "small phones: the door fits the pinned screen");
+  for (const k of ["gv-l", "gv-r", "g-in", "g-out", "g-step", "g-door", "live-settle"]) {
+    const kf = block.match(new RegExp(`@keyframes ${k}\\{[^\\n]*\\}`))[0];
+    assert.doesNotMatch(kf.replace(/transform|opacity|pointer-events/g, ""), /[a-z-]+:/, `${k} animates transform and opacity only`);
+    assert.doesNotMatch(kf, /visibility/, `${k}: never hidden from the keyboard or a screen reader`);
+  }
+  // Veils and plates: surfaces and hairlines, no glow, no blur over what is withheld, no lime.
+  const plates = block.replace(/\n\.live-card\{[^\n]*/, "");
+  assert.doesNotMatch(plates, /box-shadow|text-shadow|blur\(|filter:|--lime|CCFF00/i);
+  assert.match(html["/"].match(/<div class="gate-veils"[^>]*>/)[0], /aria-hidden="true"/, "the planes are decoration");
 });
 
 test("landing: Space tech, on Earth: what Argo does today, honest, no door into the closed /argo/", () => {
@@ -355,6 +422,8 @@ test("phones: wide tables scroll inside their box; hidden labels can't widen the
   const css = read("assets/site.css");
   assert.match(css, /\.sr\{position:absolute/);
   assert.match(css, /\.tw\{overflow-x:auto;position:relative\}/);
+  // Unsocial hours in the planner grid differ by more than colour (WCAG 1.4.1): a dotted underline, named in the legend.
+  assert.match(css, /\.planner td\.quiet\{[^}]*text-decoration:underline dotted/);
 });
 
 // ---- Budgets: beat a heavy reference site on weight, on an 8 GB laptop or a phone on a hotspot ----
@@ -364,7 +433,9 @@ test("budgets: first view under 200 KB before the film; film under 300 KB; whole
   const first = firstView.reduce((n, f) => n + size(f), 0);
   assert.ok(first < 200 * 1024, `first view is ${first} bytes`);
   assert.ok(size("assets/media/blackhole-720p.mp4") < 300 * 1024, "film too big");
-  const total = walk(pub).reduce((n, f) => n + statSync(f).size, 0);
+  // Share cards (assets/media/share/) are fetched by social sites, never by a visitor's browser: they have their own cap below.
+  const shareDir = join(pub, "assets", "media", "share");
+  const total = walk(pub).filter((f) => !f.startsWith(shareDir)).reduce((n, f) => n + statSync(f).size, 0);
   assert.ok(total < 1024 * 1024, `site is ${total} bytes`);
 });
 
@@ -538,7 +609,7 @@ test("production config: no Stripe secrets, no local stand-in, no test keys anyw
 });
 
 // ---- The public release (GAU-178) ----
-test("public release: the config holds only what the public pages need, and keeps the closed routes on the Worker", () => {
+test("public release: the config holds only what the public pages need, and keeps the closed routes on the Worker", { skip: RELEASE !== "public" && "config is full" }, () => {
   const [raw, config] = [WRANGLER_RAW, WRANGLER];
   assert.equal(config.vars.RELEASE, "public");
   assert.deepEqual(config.kv_namespaces.map((k) => k.binding), ["LIVE"], "no DATA namespace until accounts open");
@@ -556,7 +627,7 @@ test("public release: public pages link to sign-in only inside <!--full--> block
   for (const [route, page] of Object.entries(html)) {
     if (route.startsWith("/app/") || route === "/argo/") continue;
     const open = page.replace(/<!--full-->[\s\S]*?<!--\/full-->/g, "");
-    assert.doesNotMatch(open, /href="\/app\/|href="\/argo\//, `${route}: links into a closed area`);
+    if (RELEASE === "public") assert.doesNotMatch(open, /href="\/app\/|href="\/argo\//, `${route}: links into a closed area`);
     if (open !== page) assert.ok(WORKER_ROUTES.includes(route), `${route}: <!--full--> needs the Worker to remove it`);
   }
 });
@@ -707,4 +778,196 @@ test("wiring: /gauss/ says what a log needs, links a made-up sample that has the
 
 test("client links: /gauss/, /gauss/evidence/ and /argo/ each link to the pilot brief with a plan", () => {
   for (const path of ["/gauss/", "/gauss/evidence/", "/argo/"]) assert.match(html[path], /href="\/gauss\/apply\/\?plan=pilot"/, path);
+});
+
+// ---- Storm story, follow strip and share links (24 Nov 2026) ----
+test("storm story: the page is in the sitemap with its own share card, and states only the observed record", () => {
+  const page = html["/gauss/storms/"];
+  const body = text(page.match(/<main[\s\S]*<\/main>/)[0]);
+  assert.match(read("sitemap.xml"), /<loc>https:\/\/lightbound\.space\/gauss\/storms\/<\/loc>/);
+  assert.match(page, /<h1 id="hero-h">The night the sky went red\.<\/h1>/);
+  // The facts come from the replay's event list, and nowhere else.
+  const events = readFileSync(join(pub, "..", "..", "backend", "replay", "events.ts"), "utf8");
+  const may = events.match(/id: "may-2024",[\s\S]*?expect: "([^"]+)"/)[1];
+  assert.equal(may, "G4 from 18–21 UT (Kp 8.67), G5 from 21–24 UT on 10 May and 00–03 UT on 11 May (Kp 9); R3 from 01:17 UT on 11 May (GOES X-ray peak X5.8 at 01:23).",
+    "the record changed: re-check every figure on /gauss/storms/ and its share card");
+  for (const fact of [/10 May · 18:00–21:00 UT G4/, /Kp 8\.67/, /10 May 21:00 – 11 May 03:00 UT G5/, /Kp 9 ?, two intervals in a row/, /R3 from 01:17/, /X5\.8 at 01:23/, /10 May 12:00 UT to 11 May 06:00 UT/])
+    assert.match(body.replace(/&ndash;/g, "–"), fact);
+  const story = text(page.match(/<ol class="storm">[\s\S]*?<\/ol>/)[0]).replace(/&ndash;/g, "–");
+  const known = new Set(["10", "11", "12:00", "18:00", "21:00", "03:00", "01:17", "01:23", "4", "5", "8.67", "9", "5.8", "3"]);
+  for (const n of story.match(/\d+(?:[.:]\d+)?/g)) assert.ok(known.has(n), `${n} is not in the observed record`);
+  assert.match(body, /Source: NOAA Space Weather Prediction Center/);
+  // The orbit part is an illustration: no real spacecraft, documented risk, never losses, no price.
+  assert.match(page, /<span class="chip sim">Illustration · not a mission record<\/span>/);
+  assert.match(body, /documented risk/);
+  assert.match(body, /Anything about a real spacecraft or operator\. This page describes none/);
+  assert.doesNotMatch(body, /\bloss(es)?\b|\blost\b|\bfail(ed|ure)s?\b|\bdamage|\bdose\b|\boutage/i);
+  assert.doesNotMatch(body, /[£$€]|\bUSD\b|\bGBP\b|\bprice/i, "no price on the page");
+  assert.match(page, /<a class="btn" href="\/gauss\/apply\/">Get your fleet&rsquo;s storm post-mortem<\/a>/);
+  assert.match(page, /<!--follow-cta-->[\s\S]*<!--\/follow-cta-->/);
+  // Its own card: 1200x630 with the headline, small enough for the site's weight budget.
+  assert.match(page, /<meta property="og:image" content="https:\/\/lightbound\.space\/assets\/media\/share\/storms\.jpg">/);
+  assert.match(page, /<meta name="twitter:title" content="The night the sky went red">/);
+  assert.match(page, /<meta name="twitter:description" content="[^"]+">/);
+  assert.match(read("../tools/share_cards.py"), /blackhole-poster\.jpg/, "built from the site's own media");
+});
+
+test("share cards: every public page names a card in assets/media/share/, 1200x630, sharp, under 250 KB each", () => {
+  const dims = (jpg) => {
+    let at = 2;
+    while (at < jpg.length) {
+      const marker = jpg[at + 1], len = jpg.readUInt16BE(at + 2);
+      if (marker === 0xc0 || marker === 0xc2) return [jpg.readUInt16BE(at + 7), jpg.readUInt16BE(at + 5)];
+      at += 2 + len;
+    }
+    return null;
+  };
+  const used = new Set();
+  for (const [route, page] of Object.entries(html)) {
+    const m = page.match(/<meta property="og:image" content="https:\/\/lightbound\.space\/assets\/media\/share\/([a-z]+)\.jpg">/);
+    if (!m) continue;
+    used.add(m[1]);
+  }
+  assert.ok(used.size >= 6, `expected 6 distinct cards, found ${[...used]}`);
+  for (const id of used) {
+    const jpg = readFileSync(join(pub, "assets", "media", "share", `${id}.jpg`));
+    assert.ok(jpg.length < 250 * 1024, `${id} card is ${jpg.length} bytes`);
+    assert.ok(jpg.length > 30 * 1024, `${id} card looks over-compressed (${jpg.length} bytes)`);
+    assert.deepEqual(dims(jpg), [1200, 630], id);
+  }
+});
+
+test("follow strip: one list drives every public page; an empty or off-host entry renders no link", () => {
+  const blank = SOCIAL.map((e) => ({ ...e, url: "" }));
+  assert.equal(renderFollow(blank), "", "nothing to follow: no strip, no label");
+  assert.equal(renderFollowCta(blank), "");
+  assert.equal(renderFollow([]), "");
+  const one = renderFollow([...blank.filter((e) => e.id !== "luma"), { id: "luma", label: "Luma", url: "https://luma.com/constellation" }]);
+  assert.equal(one, '<nav class="follow" aria-label="Follow"><span class="label">Follow</span><a href="https://luma.com/constellation" rel="me noopener">Luma</a></nav>');
+  for (const url of ["http://luma.com/constellation", "https://luma.com.example.org/constellation", "https://example.org/luma.com", "javascript:alert(1)", "//luma.com/constellation",
+    "https://luma.com/constellation?utm=1", "https://luma.com/constellation#x", "https://user@luma.com/constellation", "https://luma.com:8443/constellation", " https://luma.com/constellation", "luma.com/constellation", null, 7])
+    assert.deepEqual(socialLinks([{ id: "luma", label: "Luma", url }]), [], `${url} is dropped`);
+  assert.deepEqual(socialLinks([{ id: "mastodon", label: "Other", url: "https://luma.com/constellation" }]), [], "unknown channels are dropped");
+  assert.equal(renderFollow([{ id: "luma", label: '<b>"Luma"</b>', url: "https://luma.com/constellation" }]).includes("<b>"), false, "labels are escaped");
+  // The list today: LinkedIn, X and YouTube wait for Josh's handles; no personal accounts.
+  assert.deepEqual(SOCIAL.map((e) => e.id), ["linkedin", "x", "youtube", "instagram", "substack", "luma"]);
+  for (const id of ["linkedin", "x", "youtube"]) assert.equal(SOCIAL.find((e) => e.id === id).url, "", `${id} stays empty until Josh gives it`);
+  assert.deepEqual(socialLinks().map((e) => e.url), ["https://instagram.com/constellationcosmos", "https://lightbounduk.substack.com", "https://luma.com/constellation"]);
+  const strip = renderFollow();
+  for (const [route, page] of Object.entries(html)) {
+    const blocks = [...page.matchAll(/<!--follow-->([\s\S]*?)<!--\/follow-->/g)].map((m) => m[1]);
+    if (!followsOn(route) || !page.includes("<footer")) { assert.deepEqual(blocks, [], `${route}: no follow strip`); assert.doesNotMatch(page, /rel="me /, route); continue; }
+    assert.deepEqual(blocks, [strip], `${route}: run npm run site:social`);
+    assert.match(page, /<\/div>\n  <!--follow-->[\s\S]*?<!--\/follow-->\n<\/footer>/, `${route}: the strip closes the footer`);
+    assert.doesNotMatch(page, /jzw_nathan|joshnathan74/, `${route}: no personal accounts`);
+  }
+  assert.equal(html["/gauss/storms/"].match(/<!--follow-cta-->([\s\S]*?)<!--\/follow-cta-->/)[1], renderFollowCta(), "run npm run site:social");
+  assert.match(renderFollowCta(), /<h3 id="follow-h">Follow the next storm\.<\/h3>/);
+  assert.match(read("assets/site.css"), /\.copy-url\{[^}]*user-select:all\}/, "the address selects whole on one tap, without script");
+});
+
+test("share links: plain share URLs tagged utm_source=share on the storm story and the sample report", () => {
+  assert.deepEqual(Object.keys(SHARE_PAGES), ["/gauss/storms/", "/gauss/evidence/"]);
+  assert.equal(renderShare("/gauss/"), "", "other pages get none");
+  for (const [route, page] of Object.entries(html)) {
+    const blocks = [...page.matchAll(/<!--share-->([\s\S]*?)<!--\/share-->/g)].map((m) => m[1]);
+    assert.deepEqual(blocks, Object.hasOwn(SHARE_PAGES, route) ? [renderShare(route)] : [], `${route}: run npm run site:social`);
+    if (!blocks.length) continue;
+    const hrefs = [...blocks[0].matchAll(/<a href="([^"]+)" rel="noopener">/g)].map((m) => new URL(m[1].replace(/&amp;/g, "&")));
+    assert.deepEqual(hrefs.map((u) => u.origin + u.pathname), ["https://www.linkedin.com/sharing/share-offsite/", "https://x.com/intent/post"]);
+    const canon = page.match(/<link rel="canonical" href="([^"]+)">/)[1];
+    assert.equal(canon, `https://lightbound.space${route}`);
+    for (const [u, medium] of [[hrefs[0], "linkedin"], [hrefs[1], "x"]]) assert.equal(u.searchParams.get("url"), `${canon}?utm_source=share&utm_medium=${medium}`);
+    assert.equal(hrefs[1].searchParams.get("text"), SHARE_PAGES[route]);
+    assert.ok(blocks[0].includes(`<span class="copy-url">${canon}?utm_source=share&amp;utm_medium=copy</span>`), `${route}: the address to copy`);
+  }
+});
+
+test("follow and share add no script, frame, embed, form or third-party resource to any page", () => {
+  const allowed = /^https:\/\/(lightbound\.space|instagram\.com|lightbounduk\.substack\.com|luma\.com|www\.linkedin\.com|x\.com)\//;
+  for (const file of walk(pub).filter((f) => f.endsWith(".html"))) {
+    const page = readFileSync(file, "utf8");
+    assert.doesNotMatch(page.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script|<iframe|<embed|<object|<link[^>]+rel="(preconnect|dns-prefetch|prefetch)"/i, file);
+    for (const [, src] of page.matchAll(/\s(?:src|srcset|poster|action|data)="([^"]+)"/g)) assert.match(src, /^\/(?!\/)/, `${file}: ${src} is not a same-site path`);
+    for (const block of [...page.matchAll(/<!--(follow|follow-cta|share)-->([\s\S]*?)<!--\/\1-->/g)].map((m) => m[2])) {
+      assert.doesNotMatch(block, /<img|<form|<input|<button|\son\w+=|\sstyle=|\sping=/i, file);
+      for (const [, href] of block.matchAll(/href="([^"]+)"/g)) assert.match(`${href}/`, allowed, `${file}: ${href}`);
+      for (const a of block.match(/<a [^>]+>/g) ?? []) assert.match(a, /rel="(me )?noopener"/, `${file}: ${a}`);
+    }
+  }
+  for (const f of ["../worker/social.js", "../tools/sync_social.mjs"]) assert.doesNotMatch(read(f), /\bfetch\(|XMLHttpRequest|sendBeacon|document\.|window\./, `${f}: nothing runs in the browser or calls out`);
+  assert.equal(existsSync(join(pub, "assets", "social.js")), false, "the list is not shipped to browsers");
+});
+
+// ---- Switching releases (tools/release.mjs; the flip-day runbook) ----
+test("release switch: every page header agrees with RELEASE in wrangler.jsonc", () => {
+  assert.equal(configRelease(WRANGLER_RAW), RELEASE);
+  const pill = RELEASE === "full" ? SIGN_IN_PILL : CONTACT_PILL;
+  const pages = headerPages(pub);
+  assert.ok(pages.length >= 14, "every public page, the 404 included");
+  for (const f of pages) assert.ok(readFileSync(f, "utf8").includes(pill), `${f}: header says ${RELEASE === "full" ? "Sign in" : "Contact"}`);
+});
+
+test("release switch: full adds DATA, sign-in and workspace vars and Sign in; public takes them all away again", () => {
+  const o = { data: "0123456789abcdef0123456789abcdef", team: "example.cloudflareaccess.com", aud: "ab".repeat(32), app: "https://gauss.example.test/" };
+  assert.deepEqual(validate(o), []);
+  const base = configFor(WRANGLER_RAW, "public"); // whatever the repo holds, from public
+  const fullRaw = configFor(base, "full", o);
+  const full = JSON.parse(fullRaw.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
+  assert.equal(full.vars.RELEASE, "full");
+  assert.deepEqual(full.kv_namespaces.map((k) => [k.binding, k.id]), [["LIVE", WRANGLER.kv_namespaces[0].id], ["DATA", o.data]]);
+  assert.deepEqual([full.vars.ACCESS_TEAM_DOMAIN, full.vars.ACCESS_AUD, full.vars.ADMIN_EMAILS, full.vars.GAUSS_APP_URL, full.vars.USER_CAP],
+    [o.team, o.aud, CONTACT, o.app, "50"]);
+  assert.doesNotMatch(fullRaw, /"STRIPE_|"ACCESS_JWKS"|"STAFF_EMAILS"/, "secrets stay Worker secrets");
+  assert.deepEqual(full.assets, WRANGLER.assets, "the Worker still sees /app, /argo/ and /api first");
+  assert.equal(configFor(fullRaw, "full", o), fullRaw, "running it twice changes nothing");
+  assert.equal(configFor(fullRaw, "public"), base, "public restores the public config exactly");
+  for (const f of headerPages(pub)) {
+    const page = readFileSync(f, "utf8");
+    const on = headerFor(page, "full");
+    assert.ok(on.includes(SIGN_IN_PILL) && !on.includes(CONTACT_PILL), `${f}: Sign in when full`);
+    assert.equal(headerFor(on, "public"), headerFor(page, "public"), `${f}: and back`);
+  }
+  // Refuses what would break sign-in or leak: wrong shapes, non-https links, anything but a Stripe Payment Link.
+  assert.equal(validate({}).length, 3, "DATA, team domain and AUD are required");
+  assert.ok(validate({ ...o, team: "evil.example" }).length);
+  assert.ok(validate({ ...o, app: "http://gauss.example.test/" }).length);
+  assert.ok(validate({ ...o, app: "javascript:alert(1)" }).length);
+  assert.ok(validate({ ...o, support: "https://evil.example/pay" }).length);
+  assert.ok(validate({ ...o, cap: "0" }).length);
+});
+
+test("release switch: a link the switch accepts is one the Worker shows, with no credentials, query or fragment in the config", () => {
+  const o = { data: "0123456789abcdef0123456789abcdef", team: "example.cloudflareaccess.com", aud: "ab".repeat(32) };
+  const base = configFor(WRANGLER_RAW, "public");
+  for (const url of ["https://gauss.example.test/", "https://console.example.test:8443/app/"]) {
+    assert.deepEqual(validate({ ...o, app: url, ops: url }), [], url);
+    assert.equal(consoleLink(url), url, "the workspace shows the console button for it");
+    assert.ok(staffCard(url).includes(`href="${url}"`), "and the staff card");
+  }
+  // Refused: what the workspace would hide (a paid account would see "coming by email"), and what must not be committed.
+  for (const url of ["https://gauss.example.test/?token=abc", "https://gauss.example.test/#x", "https://user:pw@gauss.example.test/",
+    "https://gauss.example.test", "https://gauss.example.test/$&", "https://gauss.example.test/a\\b", "https://gauss.example.test/%22", "https://-x.example.test/", ""]) {
+    assert.equal(validate({ ...o, app: url }).length, 1, `--app ${url}`);
+    assert.equal(validate({ ...o, ops: url }).length, 1, `--ops ${url}`);
+  }
+  for (const url of ["https://buy.stripe.com/test_a-b123", "https://donate.stripe.com/abcdef12"]) {
+    assert.deepEqual(validate({ ...o, support: url }), [], url);
+    assert.equal(supportLink(url), url, "the Worker shows the support link");
+  }
+  for (const url of ["https://buy.stripe.com/abc", "https://buy.stripe.com/abcdef12?x=1", "https://buy.stripe.com.evil.example/abcdef12", ""]) {
+    assert.equal(validate({ ...o, support: url }).length, 1, `--support ${url}`);
+    assert.equal(supportLink(url), "", "and the Worker would hide it");
+  }
+  // No value is read as a replacement pattern, so the config stays valid and public still undoes it exactly.
+  const odd = configFor(base, "full", { ...o, app: "https://gauss.example.test/$&$1" });
+  assert.match(odd, /"GAUSS_APP_URL": "https:\/\/gauss\.example\.test\/\$&\$1",\n/);
+  assert.equal(configFor(odd, "public"), base);
+});
+
+test("release switch: if accounts aren't really open (RELEASE full without DATA), Worker pages say Contact, not a dead Sign in", () => {
+  const page = `<nav aria-label="Main"><a href="/gauss/">Gauss</a>${SIGN_IN_PILL}</nav>`;
+  assert.equal(forRelease(page, { RELEASE: "full" }), page.replace(SIGN_IN_PILL, CONTACT_PILL), "no DATA: Contact");
+  assert.equal(forRelease(page, { RELEASE: "public", DATA: {} }), page.replace(SIGN_IN_PILL, CONTACT_PILL));
+  assert.equal(forRelease(page, { RELEASE: "full", DATA: {} }), page, "really open: Sign in stays");
 });
