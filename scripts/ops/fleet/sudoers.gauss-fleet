@@ -1,0 +1,5 @@
+# /etc/sudoers.d/gauss-fleet (0440 root:root), installed by install-fleet-wrapper.sh (GAU-265 phase 1).
+# The operator may run exactly these two command lines as root without a password. Nothing else.
+# OPERATOR is replaced with the user who runs install-fleet-wrapper.sh.
+Defaults!/usr/local/sbin/gauss-component-install env_reset, !setenv
+OPERATOR ALL=(root) NOPASSWD: /usr/local/sbin/gauss-component-install gate-runner, /usr/local/sbin/gauss-component-install gate-runner --check
