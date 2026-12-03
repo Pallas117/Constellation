@@ -4,6 +4,7 @@
 //   /gauss/                 plans (from tiers.js) and the Constellation door's next launch
 //   /constellation/         launch schedule, space weather, and the Gauss door's readout
 //   /gauss/apply/, /constellation/apply/   application forms (plan preselected, "received" state)
+//   /gauss/evidence/        the sample evidence report; with /gauss/ it carries the feedback card (full release)
 //   /constellation/time/    public time-zone planner for group calls (no data stored)
 //   /education/             Gauss for Education; its buttons follow EDU_SALES and EDU_STAFF_PRICE
 //   /constellation/workshops/  ask for an ethics, resilience or tech-leadership workshop for a team
@@ -20,6 +21,7 @@ import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
 import { cleanPlan, cleanSrc, handleApply, renderApplyForm, renderContact, renderSent } from "./forms.js";
 import { handleApp } from "./app.js";
+import { handleFeedback, renderFeedbackCard } from "./feedback.js";
 import { handleWebhook } from "./stripe.js";
 import { withSecurity } from "./headers.js";
 import { forRelease, isFull } from "./release.js";
@@ -32,9 +34,12 @@ const applyPage = (kind) => () => ({
     return url.searchParams.get("sent") === "1" ? renderSent(kind) : renderApplyForm(kind, { plan, src });
   },
 });
+// The feedback card (feedback.js): full release only; a public release leaves the slot empty.
+const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
 const LIVE_PAGES = {
   "/": () => ({}), // the landing page carries no readouts (they live on /gauss/ and /constellation/); filled for the release blocks
-  "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t) }),
+  "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
+  "/gauss/evidence/": () => ({ feedback: feedbackCard("evidence") }),
   "/constellation/": () => ({
     launches: (f, t) => renderLaunches(f.launches, t),
     weather: (f, t) => renderWeather(f.weather, t),
@@ -125,7 +130,7 @@ async function closed(request, env) {
   const page = await env.ASSETS.fetch(new Request(new URL("/404-closed/", request.url)));
   return respond(request.method === "HEAD" ? null : await page.text(), 404, "text/html; charset=utf-8", { "cache-control": "no-store" });
 }
-const FULL_ONLY_API = new Set(["/api/stripe/webhook", "/api/apply"]);
+const FULL_ONLY_API = new Set(["/api/stripe/webhook", "/api/apply", "/api/feedback"]);
 
 async function api(request, url, env, ctx) {
   if (FULL_ONLY_API.has(url.pathname) && !isFull(env)) return json({ error: "not found" }, 404, "no-store");
@@ -136,6 +141,10 @@ async function api(request, url, env, ctx) {
   if (url.pathname === "/api/apply") {
     if (request.method !== "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "POST" });
     return handleApply(request, env, respond, pageFiller(request, env));
+  }
+  if (url.pathname === "/api/feedback") {
+    if (request.method !== "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "POST" });
+    return handleFeedback(request, env, respond, pageFiller(request, env));
   }
   if (request.method === "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
   const feeds = await readAll(env, ctx);
@@ -203,7 +212,7 @@ export default {
       const feeds = NEEDS_FEEDS.has(pathname) ? await readAll(env, ctx) : {};
       const now = Date.now();
       const renders = Object.fromEntries(Object.entries(LIVE_PAGES[pathname]()).map(([k, r]) => [k, () => r(feeds, now, url, env)]));
-      const extra = pathname.endsWith("/apply/") ? { "cache-control": "no-store" } : undefined;
+      const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store" } : undefined;
       return pageFiller(request, env)(pathname, renders, 200, extra);
     }
     return env.ASSETS.fetch(request);

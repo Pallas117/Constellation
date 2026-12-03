@@ -494,6 +494,36 @@
       ]
     },
     {
+      "id": "REQ-SEC-022",
+      "title": "Admin block controls validate their input",
+      "statement": "The CyberTiger block and unblock routes shall accept only an IPv4/IPv6 address (block) or text of at most 45 characters (unblock), a reason of at most 200 characters, and a duration of at most 30 days, and shall answer anything else with 400.",
+      "rationale": "A non-string address was a TypeError and a 500; a duration past the largest valid date made every later status read a 500 until the entry was removed.",
+      "parent": "GAU-25",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "admin block input: a real IP, short reason and bounded duration; bad input is a 400, never a throw (REQ-SEC-022)",
+        "a block longer than any valid date is capped, so status and events keep working (REQ-SEC-022)",
+        "admin block controls: a non-string or non-IP address is a 400 (was a TypeError 500); a huge duration no longer breaks status (REQ-SEC-022)"
+      ]
+    },
+    {
+      "id": "REQ-SEC-023",
+      "title": "API access policy holds end to end",
+      "statement": "Over HTTP, every API_POLICY route shall answer 401 without a session and 403 to the role below its level; path variants (case, trailing or double slashes, encoded slashes, traversal) shall never reach a route the policy did not admit; every answer shall carry nosniff, X-Frame-Options DENY and a default-src 'none' CSP; malformed input shall be a 400 without stack, path or echo; and sign-in shall refuse a callback URL on another origin.",
+      "rationale": "The unit role matrix checks the table; this checks the mounted app, where Express routing (case-insensitive, slash-folding) and the policy could disagree.",
+      "parent": "GAU-25",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "every API_POLICY route: no session is 401, the role just below is 403, public routes never ask for a session (REQ-SEC-023)",
+        "path tricks never reach a route the policy did not admit for that role (REQ-SEC-023)",
+        "security headers are on every kind of answer: ok, 400, 401, 403, 404, 413 and CyberTiger refusals (REQ-SEC-023)",
+        "malformed input is a 400 with a fixed reason, never a 500 or an echo (REQ-SEC-023)",
+        "sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)"
+      ]
+    },
+    {
       "id": "REQ-SEC-002",
       "title": "Upstream courtesy",
       "statement": "Adapters shall poll no faster than these minimum intervals: NOAA, JAXA, LASP and GOES 60 s; ESA 10 s; SWPC products 2 min; MMS and Kyoto Dst 10 min; and after consecutive failures a source shall wait 10 s, doubling to at most 10 min, before its next attempt.",
@@ -1056,6 +1086,24 @@
         "a user cannot satisfy an operator gate",
         "roles rank user < staff < operator < admin, and legacy 'viewer' means user",
         "email sign-up cannot choose its own role: a new account is a plain user"
+      ]
+    },
+    {
+      "id": "REQ-SEC-025",
+      "title": "Email sign-up by invitation only",
+      "statement": "Email and password sign-up shall create an account only for an address listed in SIGNUP_ALLOWED_EMAILS (compared without case or surrounding whitespace, empty by default), and shall answer any other address with 403 and create no account row.",
+      "rationale": "Before the backend is reachable by outside users (GAU-178 gate G5), a stranger must not be able to create a Gauss console account. A domain is not enough for password sign-up because nobody has verified the address. Existing accounts keep signing in.",
+      "parent": "GAU-178",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "email sign-up is invite-only: an invited address gets an account with the role user",
+        "email sign-up is invite-only: an address off the list gets 403 and no account row",
+        "email sign-up allowlist ignores case and surrounding whitespace",
+        "invite-only sign-up leaves existing accounts able to sign in",
+        "email sign-up: only invited addresses, ignoring case and surrounding whitespace",
+        "email sign-up is closed by default, and the SSO domain does not open it",
+        "only the email sign-up endpoint counts as email sign-up"
       ]
     },
     {
@@ -1708,6 +1756,24 @@
         "follow strip: one list drives every public page; an empty or off-host entry renders no link",
         "share links: plain share URLs tagged utm_source=share on the storm story and the sample report",
         "follow and share add no script, frame, embed, form or third-party resource to any page"
+      ]
+    },
+    {
+      "id": "REQ-WEB-007",
+      "title": "Site feedback is validated, rate limited and admin-only",
+      "statement": "In RELEASE \"full\" the website Worker shall store site feedback only for a known answer (yes, partly or no) with a trial-needs text of at most 500 characters, refuse an email given without the consent line, allow at most 5 submissions an hour per hashed sender without storing the raw address, list feedback only to ADMIN_EMAILS, and in RELEASE \"public\" show no feedback card and answer 404 to POST /api/feedback.",
+      "rationale": "Feedback from site visitors replaces part of the customer interviews (GAU-64) without tracking, unconsented contact data or abuse of the store.",
+      "parent": "GAU-64",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "feedback: a valid answer is stored with an expiry, redirected (post/redirect/get) and thanked; no IP or cookie",
+        "feedback: oversized answers and bodies, unknown answers or pages, cross-site posts and bots are refused; nothing stored",
+        "feedback: an email without the consent line is refused, and the answer is kept on the page to retry",
+        "feedback: five an hour per hashed sender, counted apart from applications",
+        "feedback admin: only ADMIN_EMAILS see the list and the weekly summary; values escaped; summary has no emails",
+        "public release: no feedback card on the pages, and POST /api/feedback answers 404",
+        "feedback: list metadata fits KV's 1 KiB even for a 500-character multibyte answer, and says when it was cut"
       ]
     },
     {

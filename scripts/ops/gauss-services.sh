@@ -1975,15 +1975,30 @@ gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo
 # needed a session awake to merge main in, re-queue, wait and merge. A request queued with --pr
 # now does that itself. Same rules as the standing approval (CLAUDE.md): passed on the exact head,
 # head contains origin/main, GitHub says CLEAN, not a draft, and nothing it changes matches
-# TRAIN_HOLD (auth, RBAC, crypto/TLS, secrets, CyberTiger, keys); those pass and wait for Josh.
+# TRAIN_HOLD (auth, RBAC, crypto/TLS, secrets, CyberTiger, keys, Argo crypto, gatebox, sudoers, CI, the
+# train), and it was opened by a TRAIN_AUTHORS login from this repo, not a fork; others pass and wait for Josh.
 # Only fast-forward pushes of a merge commit to the PR's own branch; never a force push.
 TRAIN_REPO="${GAUSS_TRAIN_REPO:-Pallas117/Constellation}"
 TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's merge hold: while it exists the train never merges
-TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.}"
+# VC-002 (3 Dec 2026 catalogue): also Argo's crypto and trust code (relay*, aeskw, update, hub, linkkeys),
+# the gatebox forced command, sudoers rules, authorized_keys, the fleet installer, CI workflows and this
+# script (the train itself), so an agent can never auto-merge a change to what decides merges.
+TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
+# VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
+TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
 
 train_pr() { # train_pr <pr>: "state head branch base draft merge-state" on one line, or fail
   gh pr view "$1" --repo "$TRAIN_REPO" --json state,headRefOid,headRefName,baseRefName,isDraft,mergeStateStatus \
     -q '[.state, .headRefOid, .headRefName, .baseRefName, (.isDraft|tostring), .mergeStateStatus] | join(" ")' 2>/dev/null
+}
+train_trusted() { # train_trusted <pr>: 0 opened by a TRAIN_AUTHORS login from this repo; 1 not (or a fork); 2 GitHub didn't say
+  local who login cross a
+  who=$(gh pr view "$1" --repo "$TRAIN_REPO" --json author,isCrossRepository \
+    -q '[.author.login, (.isCrossRepository|tostring)] | join(" ")' 2>/dev/null) || return 2
+  read -r login cross <<<"$who"
+  [ -n "$login" ] && [ "$cross" = false ] || return 1 # a fork, or an answer without both fields, is never trusted
+  for a in $TRAIN_AUTHORS; do [ "$login" = "$a" ] && return 0; done
+  return 1
 }
 
 # Waiting PRs are not gated again (18 Nov, Josh: "make a better merge train process"). That day #160 was
@@ -2100,6 +2115,10 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
   [ -z "$why" ] && [ "$draft" = true ] && why="draft"
   [ -z "$why" ] && ! git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha" && why="main moved during the run: re-queue it"
   [ -z "$why" ] && [ "$merge" != CLEAN ] && why="GitHub says $merge"
+  if [ -z "$why" ]; then # VC-003: a stranger's or a fork's PR passes but never merges here
+    local trc=0; train_trusted "$pr" || trc=$?
+    case $trc in 0) ;; 2) why="GitHub didn't say who opened PR #$pr" ;; *) why="author/fork not trusted: Josh merges" ;; esac
+  fi
   if [ -z "$why" ]; then
     files=$(git --git-dir="$repo" diff --name-only "refs/remotes/origin/main...$sha")
     held=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_HOLD" || true; } | sed -n 1,3p | tr '\n' ' ') # sed reads it all: no SIGPIPE
@@ -2109,7 +2128,7 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     gates_result "$sha" "$tree" HELD "passed, not merged: $why"
     case "$why" in # waits for a person: no more runs for the same change until it can merge (train_waits)
       draft) train_note "$pr" draft "$sha" "$(train_change "$repo" "$sha")" "draft" ;;
-      touches*) train_note "$pr" person "$sha" "$(train_change "$repo" "$sha")" "Josh merges" ;;
+      touches*|author/fork*) train_note "$pr" person "$sha" "$(train_change "$repo" "$sha")" "Josh merges" ;;
     esac
     # 12 Nov: merging one PR moved main under the next one's run, which then sat HELD until a person
     # re-queued it. Re-queue it at the front instead (train_sync merges main in), at most 3 times a day.
