@@ -1184,6 +1184,35 @@
       ]
     },
     {
+      "id": "REQ-PER-005",
+      "title": "Telemetry line integrity and dead letter",
+      "statement": "Every telemetry line shall be written with a checksum and verified on read; a line that does not parse or verify shall be kept with its reason in a dead-letter file and counted, shall not crash the reader and shall not hide the valid lines.",
+      "rationale": "A torn write or flipped byte on the durable buffer must be visible and recoverable, not silently dropped (Zone C).",
+      "parent": "GAU-157",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "checksum: a written line verifies, a changed one does not, an old unchecked line passes (Zone C)",
+        "dead letter: a bad row lands in the dead-letter file with its reason and valid rows still append (Zone C)",
+        "dead letter: a very long bad line is cut, not stored whole (Zone C)"
+      ]
+    },
+    {
+      "id": "REQ-PER-006",
+      "title": "Telemetry size cap and rotation",
+      "statement": "The live telemetry file shall rotate at a configurable size cap and keep a configurable number of files (default 256 MiB and 4, floor 1 MiB and 2), so the telemetry store cannot fill the disk.",
+      "rationale": "Retention by lines is scheduled daily and can stall; a byte cap bounds disk use on the 8 GB host regardless (Zone C).",
+      "parent": "GAU-157",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "size cap: the live file rotates at the cap, keeps N files, and reads span the rotation (Zone C)",
+        "size cap: right after a rotation a read still returns recent history from the rotated file (Zone C)",
+        "size cap env: floor, ceiling and junk fall back to safe values (Zone C)",
+        "rotateFiles shifts names up and removes the oldest (Zone C)"
+      ]
+    },
+    {
       "id": "REQ-OPS-008",
       "title": "Deploy only gated main",
       "statement": "The deploy command shall refuse a commit that is not on origin/main or has no passing gate record for its tree, unless an emergency reason is given, and an emergency deploy shall text the phone, be recorded and stay flagged in the health check.",
@@ -1250,6 +1279,23 @@
         "gates run: a merge-only request the gatebox passed overtakes a full gate the Mac cannot admit (short wait, not counted)",
         "gates run: a deferred request keeps the gatebox's pass of its exact commit (screened once)",
         "gates run: one wait for admission is 30 min by default (GAUSS_GATES_WAIT_MIN), not 120"
+      ]
+    },
+    {
+      "id": "REQ-OPS-015",
+      "title": "Merge-train gate verdicts are posted to GitHub as the gauss/gates commit status",
+      "statement": "For a merge-train request (--pr) the gate runner shall post the gauss/gates commit status on the exact sha: pending when queued, success naming the tree when the gates pass, failure when they fail; the description shall hold no local paths; a request without a PR shall post nothing; and GitHub being unreachable shall be logged without changing the gate result.",
+      "rationale": "GAU-256: GitHub can only require a tested tree before a merge if the gate verdict is on the commit server side.",
+      "parent": "GAU-256",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "train status: enqueue --pr posts pending (gauss/gates) on the queued sha",
+        "train status: a pass posts success on the gated head, naming its tree",
+        "train status: requests that were never gated post no verdict",
+        "train status: a plain request (no --pr) posts no commit status",
+        "train status: a failed gate posts failure on the exact sha (no paths in the public description)",
+        "train status: GitHub unreachable is logged and the gate result stands"
       ]
     },
     {
@@ -1634,6 +1680,20 @@
       "owner": "Josh",
       "verifiedBy": [
         "security: strict CSP, no scripts, no inline styles or handlers, nothing loaded from elsewhere"
+      ]
+    },
+    {
+      "id": "REQ-WEB-006",
+      "title": "Follow and share links are plain links from one list",
+      "statement": "The website shall build its follow strip and share links from the one list in website/worker/social.js, render no link for an entry whose URL is empty or is not https on that channel's own host, show the strip on no signed-in, operator-only or Turnstone page, and add no script, frame, embed or third-party resource for them.",
+      "rationale": "Visitors can reach the social channels without any tracker, SDK or pixel, and a missing or mistyped handle never produces a dead or misdirected link.",
+      "parent": "GAU-228",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "follow strip: one list drives every public page; an empty or off-host entry renders no link",
+        "share links: plain share URLs tagged utm_source=share on the storm story and the sample report",
+        "follow and share add no script, frame, embed, form or third-party resource to any page"
       ]
     },
     {
