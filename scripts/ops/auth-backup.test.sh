@@ -24,7 +24,11 @@ sqlite3 "$db" "
   CREATE TABLE user (id TEXT PRIMARY KEY, email TEXT, role TEXT);
   CREATE TABLE session (id TEXT PRIMARY KEY, userId TEXT, token TEXT);
   CREATE TABLE account (id TEXT PRIMARY KEY, userId TEXT, password TEXT);
+  CREATE TABLE verification (id TEXT PRIMARY KEY, identifier TEXT, value TEXT);
   INSERT INTO user VALUES ('u1','a@example.test','admin'),('u2','o@example.test','operator'),('u3','v@example.test','user');
+  INSERT INTO account VALUES ('a1','u1','hash-a1'),('a2','u2','hash-a2'),('a3','u3','hash-a3');
+  INSERT INTO session VALUES ('s1','u1','tok-live-admin-1111'),('s2','u2','tok-live-oper-2222');
+  INSERT INTO verification VALUES ('v1','reset:a@example.test','tok-reset-3333');
 "
 
 # 1. Backup: a checked copy, private, with a manifest line.
@@ -38,6 +42,14 @@ f=$(ls "$dir"/auth-*.db | sed -n 1p)
 expect "manifest" '"users":"3","admins":"1","operators":"1","fewpasskeys":"-"' "$(cat "$dir/manifest.jsonl")"
 grep -q 'example.test' "$dir/manifest.jsonl" && bad "manifest must hold counts only, no emails" || ok
 ls "$dir"/*.part >/dev/null 2>&1 && bad "a .part file was left" || ok
+
+# 1b. The copy holds no usable session or one-time token, not even in free pages; accounts and credentials stay.
+section "auth backup: a copy holds no session or one-time token and keeps accounts and credentials"
+[ "$(sqlite3 "$f" 'SELECT count(*) FROM session;')" = 0 ] && ok || bad "backup still has session rows"
+[ "$(sqlite3 "$f" 'SELECT count(*) FROM verification;')" = 0 ] && ok || bad "backup still has verification rows"
+grep -aq 'tok-live-\|tok-reset-' "$f" && bad "a token is still in the backup file's bytes" || ok
+[ "$(sqlite3 "$f" 'SELECT count(*) FROM account WHERE password LIKE '"'"'hash-%'"'"';')" = 3 ] && ok || bad "credentials lost in backup"
+[ "$(sqlite3 "$db" 'SELECT count(*) FROM session;')" = 2 ] && ok || bad "backup must not touch the live database's sessions"
 
 # 2. Restore test on a temporary copy; passkeys counted once the table exists.
 section "auth backup: restore test on a temporary copy warns when admins have fewer than two passkeys"
@@ -87,6 +99,24 @@ aside=$(ls "$t/live"/.auth.db.before-restore-* 2>/dev/null | sed -n 1p)
 out=$("$S" restore "$t/corrupt.db" --db "$db" 2>&1); rc=$?
 [ $rc -eq 1 ] && ok || bad "restoring a corrupt file must be refused"
 [ "$(sqlite3 "$db" 'SELECT count(*) FROM user;')" = 3 ] && ok || bad "a refused restore must leave the database alone"
+
+# 6b. Restore never revives a session, even from an old copy that still holds them (taken before this fix).
+section "auth backup: restore ends every session so an old session token is refused, and keeps accounts and credentials"
+cp "$aside" "$t/old-style.db"   # a copy with live session rows, as older backups have
+sqlite3 "$db" "INSERT INTO session VALUES ('s9','u1','tok-live-new-9999');"
+out=$("$S" restore "$t/old-style.db" --db "$db" 2>&1); rc=$?
+[ $rc -eq 0 ] && ok || bad "restore of an old-style copy exit $rc: $out"
+expect "restore line" 'all sessions ended' "$out"
+# better-auth looks a session cookie up by its token: no row means the cookie is refused (401).
+[ -z "$(sqlite3 "$db" "SELECT id FROM session WHERE token IN ('tok-live-admin-1111','tok-live-oper-2222','tok-live-new-9999');")" ] && ok || bad "an old session token survived restore"
+[ "$(sqlite3 "$db" 'SELECT count(*) FROM verification;')" = 0 ] && ok || bad "one-time tokens survived restore"
+grep -aq 'tok-live-\|tok-reset-' "$db" && bad "a token is still in the restored file's bytes" || ok
+[ "$(sqlite3 "$db" 'SELECT count(*) FROM user;')" = 4 ] && ok || bad "accounts lost on restore"
+[ "$(sqlite3 "$db" 'SELECT count(*) FROM account WHERE password LIKE '"'"'hash-%'"'"';')" = 3 ] && ok || bad "credentials lost on restore"
+[ "$(sqlite3 "$t/old-style.db" 'SELECT count(*) FROM session;')" = 2 ] && ok || bad "restore must not change the source file"
+ls "$t/live"/*.restore-part >/dev/null 2>&1 && bad "a staged restore file was left" || ok
+sqlite3 "$t/nosess.db" "CREATE TABLE user (id TEXT, role TEXT); CREATE TABLE session (id TEXT); CREATE TABLE account (id TEXT);"
+"$S" restore "$t/nosess.db" --db "$t/live/x.db" >/dev/null 2>&1 && ok || bad "restore without a verification table should work"
 
 # 7. Usage.
 section "auth backup: usage errors exit 2"

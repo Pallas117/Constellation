@@ -14,6 +14,10 @@
 # - verify also reports how many admins and operators have fewer than two passkeys (counts only, no names), so
 #   nobody is one lost phone away from being locked out (TM-20). That table exists once passkeys ship (GAU-235).
 # - restore never deletes: the current file moves aside as <db>.before-restore-<time>. Stop the backend first.
+# - Copies never hold live sign-ins: session rows (bearer tokens) and verification rows (reset/verify/OAuth-state
+#   tokens) are deleted from the copy and the file is vacuumed, so the deleted tokens don't survive in free pages.
+#   restore does the same to what it puts in place (older copies included), so a restore never brings back a
+#   session that was signed out, idle-ended or revoked: everyone signs in again. Accounts and credentials stay.
 #
 # Prints one line per run; exit 0 ok, 1 failed, 2 usage. Needs sqlite3 (macOS and most Linux have it).
 set -euo pipefail
@@ -33,6 +37,16 @@ SQLITE="${SQLITE3:-sqlite3}"
 usage() { sed -n '4,6p' "$0" | sed 's/^# //' >&2; exit 2; }
 fail() { echo "auth-backup: FAILED: $*"; exit 1; }
 q() { "$SQLITE" -batch -noheader "$1" "$2"; } # q <db> <sql>
+
+# scrub <file>: drop sign-in sessions and one-time tokens, then VACUUM so no deleted token is left on disk.
+scrub() {
+  local f=$1 t sql="PRAGMA secure_delete=ON; DELETE FROM session;"
+  for t in verification; do
+    [ "$(q "$f" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='$t';")" = 1 ] && sql="$sql DELETE FROM $t;"
+  done
+  q "$f" "$sql VACUUM;" >/dev/null || return 1
+  [ "$(q "$f" "SELECT count(*) FROM session;")" = 0 ]
+}
 
 # check <file>: prints "users=N admins=N operators=N fewpasskeys=N|-" or fails.
 check() {
@@ -81,6 +95,7 @@ case $cmd in
     rm -f "$tmp"
     q "$db" ".backup '$tmp'" >/dev/null || { rm -f "$tmp"; fail "sqlite3 .backup of $db"; }
     if ! summary=$(check "$tmp"); then rm -f "$tmp"; fail "the copy didn't check out: $summary"; fi
+    scrub "$tmp" || { rm -f "$tmp"; fail "couldn't remove sessions from the copy"; }
     chmod 600 "$tmp" && mv "$tmp" "$out"
     # Keep the newest $keep copies (ours only).
     ls -1t "$dir"/auth-*.db 2>/dev/null | tail -n +"$((keep + 1))" | while IFS= read -r old; do rm -f -- "$old"; done
@@ -105,14 +120,19 @@ case $cmd in
   restore)
     [ -n "$file" ] && [ -f "$file" ] || usage
     if ! summary=$(check "$file"); then fail "won't restore $(basename "$file"): $summary"; fi
+    # Scrub a private copy next to the target first, so a failure leaves the live file untouched.
+    staged="$db.restore-part"
+    rm -f "$staged"
+    cp "$file" "$staged" && chmod 600 "$staged" || { rm -f "$staged"; fail "couldn't stage $(basename "$file")"; }
+    scrub "$staged" || { rm -f "$staged"; fail "couldn't remove sessions from $(basename "$file")"; }
     if [ -e "$db" ]; then
       aside="$db.before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
       mv "$db" "$aside"
       for ext in -wal -shm; do [ -e "$db$ext" ] && mv "$db$ext" "$aside$ext"; done
       echo "auth-backup: kept the old database as $aside"
     fi
-    cp "$file" "$db" && chmod 600 "$db"
-    echo "auth-backup: restored $(basename "$file") to $db ($(echo "$summary" | sed -n 1p)). Start the backend, check /health and sign in."
+    mv "$staged" "$db"
+    echo "auth-backup: restored $(basename "$file") to $db ($(echo "$summary" | sed -n 1p)); all sessions ended, everyone signs in again. Start the backend, check /health and sign in."
     ;;
   *) usage ;;
 esac
