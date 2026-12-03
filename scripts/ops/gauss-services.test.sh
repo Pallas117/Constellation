@@ -75,7 +75,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -885,34 +885,59 @@ out=$(cd "$LIVE" && run gates enqueue "$H2" 2>&1)
 expect "gates enqueue: a branch whose head moved still supersedes its old queued head, pushed or not" $?
 g update-ref -d refs/heads/topic; g update-ref -d refs/remotes/origin/topic
 rm -f "$GQ"/*.req
-sleep 30 & LIVE_RUNNER=$!; mkdir -p "$WD/gates/runner"; echo "$LIVE_RUNNER" >"$WD/gates/runner/pid"; echo old >"$WD/gates/runner.sh"
-out=$(cd "$LIVE" && run gates enqueue "$H1" 2>&1); kill "$LIVE_RUNNER" 2>/dev/null; wait "$LIVE_RUNNER" 2>/dev/null
-[[ "$out" == *"working (pid $LIVE_RUNNER)"* ]] && cmp -s "$SCRIPT" "$WD/gates/runner.sh"
-expect "gates enqueue: refreshes the runner's copy even while a runner is working" $?
-rm -rf "$WD/gates/runner" "$GQ"/*.req
-# The runner's copy only moves forward (2026-11-03: an older branch's enqueue replaced the merge
-# train's runner). A repo whose history carries the script: main M0, the runner's source N1, C1 on
-# top of it, and an older branch O1 beside them; a checkout of each runs its own copy.
+# The runner merges PRs, so it never runs a candidate's code (GAU-258, 2 Dec; before that 2026-11-03: an
+# older branch's enqueue replaced the merge train's runner). A repo whose history carries the script: main M0
+# then M1, a candidate N1 on top of M0 (not on main), C1 on top of N1, and an older branch O1; every commit's
+# script differs. The runner's copy comes from git at the control revision: a pin on main, else origin/main.
 RR="$T/runner-repo"; rr() { git -C "$RR" -c user.email=t@t -c user.name=t "$@"; }
 rcommit() { cp "$SCRIPT" "$RR/scripts/ops/gauss-services.sh"; echo "# $1" >>"$RR/scripts/ops/gauss-services.sh"; rr add -A; rr commit -qm "$1"; rr rev-parse HEAD; }
 git init -q "$RR"; mkdir -p "$RR/scripts/ops"
-M0=$(rcommit m0); N1=$(rcommit n1); C1=$(rcommit c1); rr checkout -q --detach "$M0"; O1=$(rcommit o1); rr update-ref refs/remotes/origin/main "$M0"
-for x in M0 N1 C1 O1; do rr worktree add -q --detach "$T/rr-$x" "${!x}"; done
+O1=$(rcommit o1); M0=$(rcommit m0); N1=$(rcommit n1); C1=$(rcommit c1); rr checkout -q --detach "$M0"; M1=$(rcommit m1)
+rr update-ref refs/remotes/origin/main "$M0"
+for x in M0 N1 C1 O1 M1; do rr worktree add -q --detach "$T/rr-$x" "${!x}"; done
 runner_from() { (cd "$LIVE" && SCRIPT="$T/rr-$1/scripts/ops/gauss-services.sh" run gates enqueue "$H1" 2>&1); }
-runs() { [ "$(git -C "$T/rr-$1" show HEAD:scripts/ops/gauss-services.sh | shasum)" = "$(shasum <"$WD/gates/runner.sh")" ] && grep -qx "sha=${!1}" "$WD/gates/runner.src"; }
-rm -f "$WD/gates/runner.src"; echo old >"$WD/gates/runner.sh"
-runner_from N1 >/dev/null; runs N1; expect "gates runner: with no runner.src, an enqueue refreshes the copy as before and records its commit" $?
-out=$(runner_from O1); runs N1 && [[ "$out" == *"Runner kept: it runs ${N1:0:7} and this checkout (${O1:0:7}) doesn't contain it."* ]]
-expect "gates runner: an older branch's enqueue keeps a newer runner, and says why" $?
-out=$(runner_from C1); runs C1 && [[ "$out" != *"Runner kept"* ]]; expect "gates runner: a checkout that contains the runner's commit refreshes it" $?
-runner_from M0 >/dev/null; runs M0; expect "gates runner: origin/main's script always refreshes it" $?
-runner_from C1 >/dev/null; echo "# edited" >>"$T/rr-C1/scripts/ops/gauss-services.sh"
-out=$(runner_from C1); runs C1 && [[ "$out" == *"Runner kept: it runs ${C1:0:7} and this script isn't committed as is."* ]]
-expect "gates runner: a script with uncommitted changes doesn't replace a recorded runner" $?
-git -C "$T/rr-C1" checkout -q -- scripts/ops/gauss-services.sh
-echo "# by hand" >>"$WD/gates/runner.sh"; runner_from O1 >/dev/null; runs O1
-expect "gates runner: a runner.sh changed without runner.src (by hand, or an older script) refreshes as before" $?
-out=$(run gates result status); [[ "$out" == *"runner code: ${O1:0:7} (from $T/rr-O1/scripts/ops)"* ]]; expect "gates result status: names the commit the runner's code came from" $?
+in_rr() { local at=$1; shift; (cd "$LIVE" && SCRIPT="$T/rr-$at/scripts/ops/gauss-services.sh" run "$@" 2>&1); }
+runs() { [ "$(git -C "$RR" show "${!1}:scripts/ops/gauss-services.sh" | shasum)" = "$(shasum <"$WD/gates/runner.sh")" ] && grep -qx "sha=${!1}" "$WD/gates/runner.src"; }
+sleep 30 & LIVE_RUNNER=$!; mkdir -p "$WD/gates/runner"; echo "$LIVE_RUNNER" >"$WD/gates/runner/pid"; echo old >"$WD/gates/runner.sh"; rm -f "$WD/gates/runner.src"
+out=$(runner_from N1); kill "$LIVE_RUNNER" 2>/dev/null; wait "$LIVE_RUNNER" 2>/dev/null
+[[ "$out" == *"working (pid $LIVE_RUNNER)"* ]] && runs M0
+expect "gates runner: a candidate's enqueue installs origin/main's script from git, not its own (even while a runner works)" $?
+rm -rf "$WD/gates/runner" "$GQ"/*.req
+echo "# edited" >>"$T/rr-M0/scripts/ops/gauss-services.sh"; rm -f "$WD/gates/runner.src"; runner_from M0 >/dev/null; runs M0
+expect "gates runner: uncommitted edits in the enqueuing checkout never reach the runner" $?
+git -C "$T/rr-M0" checkout -q -- scripts/ops/gauss-services.sh
+runner_from C1 >/dev/null; runs M0; expect "gates runner: a checkout that contains the runner's commit still can't install its own script" $?
+git -C "$RR" show "$N1:scripts/ops/gauss-services.sh" >"$WD/gates/runner.sh"
+printf 'sha=%s\nblob=%s\n' "$N1" "$(git -C "$RR" rev-parse "$N1:scripts/ops/gauss-services.sh")" >"$WD/gates/runner.src"
+out=$(runner_from O1); runs M0 && [[ "$out" == *"now runs ${M0:0:7} (was ${N1:0:7})"* ]]
+expect "gates runner: a runner from a commit not on main is replaced by main's" $?
+rr update-ref refs/remotes/origin/main "$M1"; runner_from O1 >/dev/null; runs M1; expect "gates runner: follows origin/main forward" $?
+rr update-ref refs/remotes/origin/main "$M0"; out=$(runner_from O1); runs M1 && [[ "$out" == *"Runner kept: it runs ${M1:0:7} (on main), newer than this checkout's origin/main ${M0:0:7}"* ]]
+expect "gates runner: a stale origin/main never rolls the runner back" $?
+rr update-ref refs/remotes/origin/main "$M1"
+out=$(in_rr M1 gates pin "$N1"); [ ! -f "$WD/gates/control.pin" ] && [[ "$out" == *"Refused: ${N1:0:7} is not on origin/main"* ]]
+expect "gates pin: refuses a commit that is not on origin/main" $?
+out=$(in_rr M1 gates pin "$M0"); [[ "$out" == *"Pinned the gate runner to ${M0:0:7}"* ]] && runner_from C1 >/dev/null && runs M0
+expect "gates pin: the runner runs the pinned reviewed commit, even behind origin/main" $?
+out=$(run gates result status); [[ "$out" == *"runner code: ${M0:0:7} (from $T/rr-C1/scripts/ops)"* ]] && [[ "$out" == *"gate runner pinned to $M0"* ]]
+expect "gates result status: names the runner's commit and its pin" $?
+printf 'sha=%s\n' "$N1" >"$WD/gates/control.pin"; out=$(runner_from C1); runs M0 && [[ "$out" == *"pin ${N1:0:7} is not on origin/main here: not refreshing"* ]]
+expect "gates runner: a pin edited by hand to a commit off main is not installed" $?
+in_rr M1 gates pin --clear >/dev/null; runner_from O1 >/dev/null; runs M1; expect "gates pin --clear: the runner follows origin/main again" $?
+echo "# by hand" >>"$WD/gates/runner.sh"; runner_from O1 >/dev/null; runs M1
+expect "gates runner: a runner.sh changed by hand is replaced with the control revision's" $?
+# Review of #386 (3 Dec): a pin may never name code older than the runner-pin change itself (the floor), and a
+# repo that lacks the runner's commit keeps the runner rather than guessing which is newer.
+out=$(PINFLOOR="$M1" in_rr M1 gates pin "$M0"); [ ! -f "$WD/gates/control.pin" ] && [[ "$out" == *"Refused: ${M0:0:7} is older than the runner-pin code"* ]]
+expect "gates pin: refuses a commit on main that is older than the runner-pin code (floor)" $?
+printf 'sha=%s\n' "$M0" >"$WD/gates/control.pin"; out=$(PINFLOOR="$M1" runner_from O1); runs M1 && [[ "$out" == *"pin ${M0:0:7} is older than the runner-pin code"* ]]
+expect "gates runner: a pin edited by hand to a commit below the floor is not installed" $?
+rm -f "$WD/gates/control.pin"
+printf 'sha=%s\nblob=%s\nctl=1\n' "1111111111111111111111111111111111111111" "$(git hash-object --no-filters "$WD/gates/runner.sh")" >"$WD/gates/runner.src"
+before=$(shasum <"$WD/gates/runner.sh"); out=$(runner_from O1)
+[ "$(shasum <"$WD/gates/runner.sh")" = "$before" ] && [[ "$out" == *"Runner kept: it runs 1111111, which this checkout's repo doesn't have"* ]]
+expect "gates runner: a repo without the runner's commit keeps the runner (no guessing backwards)" $?
+rm -f "$WD/gates/runner.src"; runner_from O1 >/dev/null; runs M1; expect "gates runner: after that, a described copy is installed again" $?
 rm -f "$GQ"/*.req
 n=$(wc -l <"$GR"); out=$(run gates run-one "$GQ/withdrawn.req" 2>&1); [ $? = 0 ] && [[ "$out" == *"withdrawn"* ]] && [ "$(wc -l <"$GR")" = "$n" ]
 expect "gates run-one: a request withdrawn while waiting is skipped, with no result line" $?
@@ -942,7 +967,8 @@ cat >"$T/bin/gh" <<GHSTUB
 case "\$1 \$2" in
   "pr view") read -r st br base dr ms <"$GHD/pr\$3" || exit 1
     echo "\$st \$(git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br") \$br \$base \$dr \$ms" ;;
-  "pr merge") echo "gh merge \$3 \${@: -1}" >>"\$ACTIONS"; exit \${GHMERGEFAIL:-0} ;;
+  "pr merge") echo "gh merge \$3 \${@: -1}" >>"\$ACTIONS"; echo "gh merge-args \$*" >>"\$ACTIONS"
+    [ ! -f "$GHD/merge-refused" ] || { echo "Required status check \"gauss/gates\" is expected." >&2; exit 1; }; exit \${GHMERGEFAIL:-0} ;;
   "pr list") base=\$(printf '%s\n' "\$@" | grep -A1 -x -- --base | tail -1)
     if [ -n "\$base" ]; then cat "$GHD/children-\$base" 2>/dev/null; else cat "$GHD/open" 2>/dev/null; fi ;;
   "pr edit") echo "gh retarget \$3" >>"\$ACTIONS" ;;
@@ -950,6 +976,10 @@ case "\$1 \$2" in
     [ ! -f "$GHD/api-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     st=; ctx=; desc=; for x in "\$@"; do case "\$x" in state=*) st=\${x#state=} ;; context=*) ctx=\${x#context=} ;; description=*) desc=\${x#description=} ;; esac; done
     echo "\${4##*/} \$st \$ctx \$desc|\$4" >>"$GHD/statuses" ;;
+  "api repos/"*/rules/branches/main|"api repos/"*/rulesets/*) # GAU-256: the caller's own --jq runs on a JSON fixture; none = offline
+    q=; prev=; for x in "\$@"; do [ "\$prev" = --jq ] && q=\$x; prev=\$x; done
+    case "\$2" in */rules/branches/main) f="$GHD/rules.json" ;; *) f="$GHD/ruleset.json" ;; esac
+    [ -f "\$f" ] || { echo "error connecting to api.github.com" >&2; exit 1; }; jq -r "\$q" "\$f" ;;
   *) exit 1 ;;
 esac
 GHSTUB
@@ -1385,6 +1415,45 @@ out=$(cd "$LIVE" && run gates waiting 2>&1)
 [[ "$out" == *"#13 ${N5:0:7} draft, CLEAN: Brand refresh"* ]] && [[ "$out" == *"next: mark it ready (gh pr ready 13)"* ]] && [[ "$out" != *"#21 "* ]]
 expect "gates waiting: lists open PRs whose head passed (with the next step), and nothing that hasn't" $?
 rm -f "$GHD/open"
+# GAU-256 (3 Dec): the train merges again, but only while GitHub itself reports gauss/gates as a
+# required check with strict current-base, and never while Josh's train-hold marker exists.
+rules() { # rules <context> <strict true|false>: GitHub's effective-rules JSON for main (ruleset 7)
+  printf '[{"type":"pull_request","ruleset_id":7},{"type":"required_status_checks","ruleset_id":7,"parameters":{"strict_required_status_checks_policy":%s,"required_status_checks":[{"context":"%s"}]}}]\n' "$2" "$1" >"$GHD/rules.json"
+}
+bypass() { printf '{"id":7,"current_user_can_bypass":"%s"}\n' "$1" >"$GHD/ruleset.json"; }
+EN1=$(tc "$RM" enforced-1.txt e1); EN2=$(tc "$RM" enforced-2.txt e2); EN3=$(tc "$RM" enforced-3.txt e3); EN4=$(tc "$RM" enforced-4.txt e4)
+EN5=$(tc "$RM" enforced-5.txt e5); EN6=$(tc "$RM" enforced-6.txt e6); EN7=$(tc "$RM" enforced-7.txt e7)
+g push -q origin "$EN1:refs/heads/enf1" "$EN2:refs/heads/enf2" "$EN3:refs/heads/enf3" "$EN4:refs/heads/enf4" \
+  "$EN5:refs/heads/enf5" "$EN6:refs/heads/enf6" "$EN7:refs/heads/enf7" && g fetch -q origin
+for n in 1 2 3 4 5 6 7; do echo "OPEN enf$n main false CLEAN" >"$GHD/pr5$n"; done
+rules gauss/gates true; bypass never; mkdir -p "$T/home/.claude"; : >"$GHD/statuses"
+(cd "$LIVE" && run gates enqueue "$EN1" --pr 51 >/dev/null 2>&1); run gates run >/dev/null 2>&1; acts=$(cat "$T/actions")
+grep -q "^[^ ]* $EN1 [^ ]* MERGED PR #51 merged by the train" "$GR" && [[ "$acts" == *"gh merge 51 $EN1"* ]] \
+  && [[ "$acts" == *"--match-head-commit $EN1"* ]] && grep -q "^$EN1 success gauss/gates " "$GHD/statuses"
+expect "train: with gauss/gates required (strict) on main, a passed head is merged at that exact sha" $?
+: >"$T/home/.claude/train-hold"
+(cd "$LIVE" && run gates enqueue "$EN2" --pr 52 >/dev/null 2>&1); run gates run >/dev/null 2>&1; acts=$(cat "$T/actions")
+grep -q "^[^ ]* $EN2 [^ ]* HELD passed, not merged: train hold (Josh lifts it)" "$GR" && [[ "$acts" != *"gh merge 52"* ]] \
+  && [[ "$(run gates result status 2>&1)" == *"automatic merging: HELD by the train hold"* ]]
+expect "train: Josh's train-hold marker stops the merge even when GitHub enforces the check" $?
+rm -f "$T/home/.claude/train-hold"; rules some/other-check true
+(cd "$LIVE" && run gates enqueue "$EN3" --pr 53 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 53 "$EN3"; expect "train: a ruleset without gauss/gates keeps merges held" $?
+rules gauss/gates false
+(cd "$LIVE" && run gates enqueue "$EN5" --pr 55 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 55 "$EN5"; expect "train: gauss/gates without strict current-base keeps merges held" $?
+rules gauss/gates true; bypass always
+(cd "$LIVE" && run gates enqueue "$EN6" --pr 56 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 56 "$EN6"; expect "train: a ruleset the runner's login can bypass keeps merges held" $?
+bypass never; rm -f "$GHD/rules.json"
+(cd "$LIVE" && run gates enqueue "$EN7" --pr 57 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+train_held 57 "$EN7"; expect "train: GitHub unreachable for the rules fails closed (held)" $?
+rules gauss/gates true; : >"$GHD/merge-refused"
+(cd "$LIVE" && run gates enqueue "$EN4" --pr 54 >/dev/null 2>&1); run gates run >/dev/null 2>&1
+grep -q "^[^ ]* $EN4 [^ ]* HELD passed, but GitHub refused the merge (exit 1: Required status check \"gauss/gates\" is expected.)" "$GR" \
+  && ! grep -q "^[^ ]* $EN4 [^ ]* MERGED" "$GR"
+expect "train: a merge GitHub refuses is recorded HELD with GitHub's reason, not merged" $?
+rm -f "$GHD/rules.json" "$GHD/ruleset.json" "$GHD/merge-refused" "$GQ"/*.req
 g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$T/home/.gitconfig"
 
 # Fleet memory watch (GAU-240): the guard texts when another mesh device's memory is at risk or
