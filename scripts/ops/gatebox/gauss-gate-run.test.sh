@@ -1,5 +1,5 @@
 #!/bin/bash
-# gauss-gate-run.test.sh: tests for the gate user's forced command (gauss-gate-run v3). Linux only: it needs
+# gauss-gate-run.test.sh: tests for the gate user's forced command (gauss-gate-run v4). Linux only: it needs
 # /proc, flock, setsid and GNU coreutils, so it runs on the gate box (install-gate-run.sh runs it before it
 # installs) or any Linux host, as an ordinary user, in a temp dir. Elsewhere it says "skipped" and exits 0.
 # npm and node are stubs; the "GitHub" mirror is a local bare repo. Nothing leaves the machine.
@@ -24,7 +24,7 @@ export STUBLOG=$T/npm.log MODEFILE=$T/mode; : >"$STUBLOG"
 cat >"$T/bin/npm" <<'EOF'
 #!/bin/bash
 id=$(basename "$(dirname "$PWD")")
-echo "$(date +%s%N) $id start $1" >>"$STUBLOG"
+echo "$(date +%s%N) $id start $*" >>"$STUBLOG"
 mode=$(cat "$MODEFILE" 2>/dev/null || echo pass); rc=0
 if [ "$1" = test ]; then
   case "$mode" in
@@ -35,17 +35,23 @@ if [ "$1" = test ]; then
     big) awk 'BEGIN { for (i = 1; i <= 50000; i++) printf "line %d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i }' ;;
   esac
 fi
-echo "$(date +%s%N) $id end $1" >>"$STUBLOG"
+[ "$1 $2" = "run test:ops" ] && [ "$mode" = opsfail ] && rc=1
+[ "$1 $2" = "run test:ui:gate" ] && [ "$mode" = uifail ] && rc=1
+echo "$(date +%s%N) $id end $*" >>"$STUBLOG"
 exit $rc
 EOF
 printf '#!/bin/bash\necho v26.0.0-test\n' >"$T/bin/node"; chmod +x "$T/bin/npm" "$T/bin/node"
+# go and plutil stubs, so the ops step (and v4 full) can run on any Linux host.
+printf '#!/bin/bash\nexit 0\n' >"$T/bin/go"; cp "$T/bin/go" "$T/bin/plutil"; chmod +x "$T/bin/go" "$T/bin/plutil"
+# v4 full: the browser dir must exist and be read-only for the gate user (here: this user).
+mkdir -p "$T/pw" "$T/pw-rw"; chmod 555 "$T/pw"
 mode() { echo "$1" >"$MODEFILE"; }
 
 # gr <request words>: one request as sshd would pass it (SSH_ORIGINAL_COMMAND), outside SSH so overrides apply.
 gr() {
   env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY GAUSS_GATE_TEST_HOME="$H" GAUSS_GATE_TEST_ORIGIN="${ORIGIN:-$T/origin.git}" \
     GAUSS_GATE_TEST_PATH="$T/bin" GAUSS_GATE_TEST_NAP=0 GAUSS_GATE_TEST_JOB_S="${JOB_S:-60}" GAUSS_GATE_TEST_MIN_DISK_G="${MIN_DISK:-0}" \
-    GAUSS_GATE_TEST_KEEP_N="${KEEP_N:-100}" GAUSS_GATE_TEST_LOG_HEAD="${LOG_HEAD:-6291456}" SSH_ORIGINAL_COMMAND="$*" bash "$RUN"
+    GAUSS_GATE_TEST_KEEP_N="${KEEP_N:-100}" GAUSS_GATE_TEST_LOG_HEAD="${LOG_HEAD:-6291456}" GAUSS_GATE_TEST_PW_DIR="${PW:-$T/pw}" SSH_ORIGINAL_COMMAND="$*" bash "$RUN"
 }
 R=Pallas117/Constellation
 st() { gr status "$@" | awk '{print $3}'; }
@@ -127,6 +133,9 @@ bad "$R $A ops run=zz" 'option not allowed: run=zz'
 bad "$R $A ops run=abcdef12 extra" 'too many words'
 bad "status $A;rm" 'need a full 40-char sha'
 bad "status $A ops x" 'too many words'
+bad "$R $A full run=zz" 'option not allowed: run=zz'
+bad "status $A full x" 'too many words'
+bad "$R $A ops full" 'option not allowed: full'
 bad 'log ../../etc/passwd' 'need a full 40-char sha'
 bad "log $A 1234567" 'line count must be a number'
 bad "log $A *" 'line count must be a number'
@@ -138,8 +147,8 @@ out=$(env -u SSH_CONNECTION GAUSS_GATE_TEST_HOME="$H" SSH_ORIGINAL_COMMAND="" ba
 [ "$(gr log "$A" 5000 | wc -l)" -le 2000 ] && [ "$(gr log "$A" 3 | wc -l)" = 3 ]; expect "T9 log line count is clamped to 2000" $?
 
 # T10: readiness (T8 left a "running" state file whose runner is gone: not reported as the current job).
-out=$(gr ping); rc=$?; [ "$rc" = 0 ] && [[ "$out" == "ready v3 node=v26.0.0-test disk_free="*" lock=free job=-" ]]; expect "T10 ping: ready ($out)" $?
-out=$(MIN_DISK=999999 gr ping); rc=$?; [ "$rc" = 75 ] && [[ "$out" == "not-ready v3 low-disk "* ]]; expect "T10 ping: not ready on low disk" $?
+out=$(gr ping); rc=$?; [ "$rc" = 0 ] && [[ "$out" == "ready v4 node=v26.0.0-test disk_free="*" lock=free job=-" ]]; expect "T10 ping: ready ($out)" $?
+out=$(MIN_DISK=999999 gr ping); rc=$?; [ "$rc" = 75 ] && [[ "$out" == "not-ready v4 low-disk "* ]]; expect "T10 ping: not ready on low disk" $?
 
 # T11: infrastructure failures are kept but retried on the next request.
 mode pass; ORIGIN=$T/missing.git
@@ -173,6 +182,28 @@ C=$(git -C "$T/src" rev-parse HEAD); mode stray
 gr $R "$C" >/dev/null 2>&1 & c=$!
 wait_state done "$C" && ! pgrep -u "$(id -u)" -f "sleep 3001" >/dev/null; expect "T15 a leftover test process is ended and the job finishes" $?
 drop "$c"; pkill -9 -f "sleep 3001" 2>/dev/null; mode pass
+
+# T16 (v4 full, GAU-278): ops, then the UI tests, then the VCRM, in that order, with a read-only browser dir;
+# skipped (never installs) without one; a UI failure stops it before the VCRM; an ops failure skips it.
+newc() { (cd "$T/src" && echo "$1" >f && git commit -qam "$1" && git push -q "$T/origin.git" HEAD:refs/heads/main); git -C "$T/src" rev-parse HEAD; }
+D=$(newc d); Dt=$(git -C "$T/src" rev-parse "$D^{tree}"); mode pass; : >"$STUBLOG"
+gr $R "$D" full >"$T/o16" 2>&1; rc=$?
+order=$(grep -oE 'start run (test:ops|test:ui:gate|verify)' "$STUBLOG" | awk '{print $3}' | tr '\n' ' ')
+[ "$rc" = 0 ] && grep -q "^ops rc=0 in .* s on $D\$" "$T/o16" && grep -q "^full rc=0 in .* s on $D tree=$Dt\$" "$T/o16" && [ "$order" = "test:ops test:ui:gate verify " ]
+expect "T16 full: ops, UI, VCRM in order; 'full rc=0 ... tree=' names the exact tree ($order)" $?
+gr status "$D" full | grep -Ec "^job $D-full done rc=0 " >/dev/null && grep -q "^full rc=0 " "$H/jobs/$D-full/result"
+expect "T16 full has its own durable job record and result line" $?
+E=$(newc e); : >"$STUBLOG"; PW=$T/pw-rw gr $R "$E" full >"$T/o16b" 2>&1
+grep -q "^full skipped: no read-only browser dir at $T/pw-rw\$" "$T/o16b" && ! grep -q "test:ui:gate" "$STUBLOG"
+expect "T16 a writable (or missing) browser dir: full skipped, no UI run, nothing installed" $?
+F=$(newc f); : >"$STUBLOG"; mode uifail; gr $R "$F" full >"$T/o16c" 2>&1
+grep -q "^full rc=1 in .* s on $F tree=" "$T/o16c" && ! grep -q "start run verify" "$STUBLOG"
+expect "T16 a UI failure: full rc=1 and the VCRM step is not run" $?
+G=$(newc g); : >"$STUBLOG"; mode opsfail; gr $R "$G" full >"$T/o16d" 2>&1
+grep -q "^ops rc=1 " "$T/o16d" && grep -q "^full skipped: ops did not pass\$" "$T/o16d" && ! grep -q "test:ui:gate" "$STUBLOG"
+expect "T16 an ops failure: full skipped" $?
+mode pass
+! grep -vE '^\s*#' "$RUN" | grep -Ec 'playwright install|npx playwright' >/dev/null; expect "T16 the runner never installs browsers" $?
 
 echo "gauss-gate-run: $pass passed, $fail failed"
 [ "$fail" = 0 ]
