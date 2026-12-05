@@ -25,6 +25,7 @@ export const SOURCES = Object.freeze({
   kp: "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
   wind: "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
   mag: "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
+  plasma: "https://services.swpc.noaa.gov/products/geospace/propagated-solar-wind-1-hour.json",
   news: "https://api.spaceflightnewsapi.net/v4/articles/?limit=12&ordering=-published_at",
   ukri: "https://www.ukri.org/opportunity/feed/",
   uksa: "https://www.gov.uk/government/organisations/uk-space-agency.atom",
@@ -116,7 +117,32 @@ export function normaliseRocketLaunch(json) {
   return items;
 }
 
-export function normaliseWeather({ scales, kp, wind, mag }) {
+/** Newest valid solar-wind proton density (cm^-3) from SWPC propagated-solar-wind-1-hour.json (header + rows). */
+function latestPlasmaDensity(plasma) {
+  if (!Array.isArray(plasma) || plasma.length === 0) return null;
+  if (Array.isArray(plasma[0])) {
+    const head = plasma[0].map((c) => String(c ?? "").trim().toLowerCase());
+    const dIdx = head.indexOf("density");
+    const tIdx = head.indexOf("time_tag");
+    if (dIdx < 0) return null;
+    for (let i = plasma.length - 1; i >= 1; i -= 1) {
+      const row = plasma[i];
+      if (!Array.isArray(row)) continue;
+      const density = num(row[dIdx]);
+      if (density !== null && density >= 0) return { density, at: tIdx >= 0 ? utc(row[tIdx]) : null };
+    }
+    return null;
+  }
+  for (let i = plasma.length - 1; i >= 0; i -= 1) {
+    const row = plasma[i];
+    if (!row || typeof row !== "object") continue;
+    const density = num(row.density ?? row.proton_density);
+    if (density !== null && density >= 0) return { density, at: utc(row.time_tag) };
+  }
+  return null;
+}
+
+export function normaliseWeather({ scales, kp, wind, mag, plasma = null }) {
   const now = scales?.["0"];
   if (!now?.G || !now?.S || !now?.R) throw new Error("NOAA scales: no current entry");
   const level = (o) => {
@@ -131,9 +157,13 @@ export function normaliseWeather({ scales, kp, wind, mag }) {
   if (kpValue !== null && kpValue >= 0 && kpValue <= 9 && kpAt) out.kp = { value: kpValue, at: kpAt };
   const w = Array.isArray(wind) ? wind[0] : null;
   const m = Array.isArray(mag) ? mag[0] : null;
+  const p = latestPlasmaDensity(plasma);
   const speed = num(w?.proton_speed);
   const bz = num(m?.bz_gsm);
-  if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag ?? m?.time_tag) };
+  const density = p?.density ?? null;
+  if (speed !== null || bz !== null || density !== null) {
+    out.wind = { speed, bz, bt: num(m?.bt), density, at: utc(w?.time_tag ?? m?.time_tag ?? p?.at) };
+  }
   return out;
 }
 
@@ -346,11 +376,11 @@ const LOADERS = {
     }
   },
   weather: async (f) => {
-    // The storm scales are required; Kp and solar wind are extras that may be missing.
-    const [scales, kp, wind, mag] = await Promise.allSettled(["scales", "kp", "wind", "mag"].map((k) => fetchJson(SOURCES[k], f)));
+    // The storm scales are required; Kp, solar wind, magnetic field and plasma density are extras that may be missing.
+    const [scales, kp, wind, mag, plasma] = await Promise.allSettled(["scales", "kp", "wind", "mag", "plasma"].map((k) => fetchJson(SOURCES[k], f)));
     if (scales.status === "rejected") throw scales.reason;
     const v = (r) => (r.status === "fulfilled" ? r.value : null);
-    return normaliseWeather({ scales: scales.value, kp: v(kp), wind: v(wind), mag: v(mag) });
+    return normaliseWeather({ scales: scales.value, kp: v(kp), wind: v(wind), mag: v(mag), plasma: v(plasma) });
   },
 };
 

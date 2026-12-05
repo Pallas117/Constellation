@@ -159,11 +159,15 @@ export function renderWeather(rec, now = Date.now()) {
   const kp = w.kp
     ? `<article class="tile"><h3 class="label">Planetary Kp index</h3><p class="big">${esc(w.kp.value.toFixed(1))}</p><p class="m">3-hour interval from ${esc(hhmm(new Date(w.kp.at)))} UTC. Kp 5 or more is a geomagnetic storm.</p></article>`
     : "";
-  const speed = w.wind?.speed;
-  const travel = speed > 0 ? ` · at this speed it reaches Earth in about ${Math.round(L1_KM / speed / 60)} min` : "";
+  const speed = w.wind?.speed ?? null;
+  const travel = speed > 0 ? `at this speed it reaches Earth in about ${Math.round(L1_KM / speed / 60)} min` : "";
+  const windMeta = [];
+  if (w.wind?.bz !== null && w.wind?.bz !== undefined) windMeta.push(`Bz ${esc(signed(w.wind.bz))} nT`);
+  if (w.wind?.bt !== null && w.wind?.bt !== undefined) windMeta.push(`Bt ${esc(w.wind.bt)} nT`);
+  windMeta.push(`density ${w.wind?.density !== null && w.wind?.density !== undefined ? `${esc(w.wind.density.toFixed(1))} cm⁻³` : "—"}`);
   const wind = w.wind
     ? `<article class="tile"><h3 class="label">Solar wind at L1</h3><p class="big">${speed !== null ? `${esc(Math.round(speed))} km/s` : "n/a"}</p>` +
-      `<p class="m">${w.wind.bz !== null ? `Bz ${esc(signed(w.wind.bz))} nT` : ""}${w.wind.bt !== null ? `, Bt ${esc(w.wind.bt)} nT` : ""}${esc(travel)}</p></article>`
+      `<p class="m">${windMeta.join(", ")}${travel ? ` · ${esc(travel)}` : ""}</p></article>`
     : "";
   return (
     `${top}<p class="lead">${esc(weatherSummary(w))}</p><div class="scales">${scale("G", "Geomagnetic storms")}${scale("S", "Solar radiation storms")}${scale("R", "Radio blackouts")}</div>` +

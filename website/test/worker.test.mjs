@@ -57,11 +57,17 @@ test("launches: Launch Library 2 records become small, display-ready items", () 
 });
 
 test("space weather: NOAA scales, Kp and solar wind; NOAA times are UTC whatever the machine's time zone", () => {
-  const w = normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag") });
+  const w = normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag"), plasma: fixture("plasma") });
   assert.deepEqual(w.G, { level: 0, text: "none" });
   assert.equal(w.at, "2026-10-17T12:52:00.000Z");
   assert.deepEqual(w.kp, { value: 0.67, at: "2026-10-17T09:00:00.000Z" });
-  assert.deepEqual(w.wind, { speed: 431, bz: 2, bt: 6, at: "2026-10-17T12:45:00.000Z" });
+  assert.deepEqual(w.wind, { speed: 431, bz: 2, bt: 6, density: 4.62, at: "2026-10-17T12:45:00.000Z" });
+  // Negative or malformed plasma density fails closed to null without dropping wind.
+  const badPlasma = normaliseWeather({
+    scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag"),
+    plasma: [["time_tag", "density"], ["2026-10-17T12:45:00Z", -999.9]],
+  });
+  assert.equal(badPlasma.wind.density, null);
   // Older array-of-arrays Kp format, and missing extras.
   const old = normaliseWeather({ scales: fixture("scales"), kp: [["time_tag", "Kp"], ["2026-10-17 09:00:00.000", "3.33"]], wind: null, mag: null });
   assert.equal(old.kp.value, 3.33);
@@ -79,10 +85,10 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const first = await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT });
   assert.deepEqual(core(first), { launches: "updated", weather: "updated", events: "updated" });
   assert.deepEqual([first.news, first.ukri, first.uksa, first.programmes], ["updated", "updated", "updated", "not configured"]);
-  assert.equal(f.calls.length, 9, "six for the public pages, three for members (news, UKRI, UKSA)");
+  assert.equal(f.calls.length, 10, "seven for the public pages, three for members (news, UKRI, UKSA)");
   assert.equal((await readFeed(env, "launches")).data.length, 10);
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
-  assert.equal(f.calls.length, 9, "no upstream calls while fresh");
+  assert.equal(f.calls.length, 10, "no upstream calls while fresh");
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 5 minutes");
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 15 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 30 * MIN })), { launches: "updated", weather: "updated", events: "fresh" });
@@ -92,7 +98,7 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const pub = makeFetch();
   const open = await refreshFeeds({ LIVE: memoryKV() }, { fetchImpl: pub, now: RECORDED_AT });
   assert.deepEqual([open.news, open.ukri, open.uksa, open.programmes], ["not configured", "not configured", "not configured", "not configured"], "a public release fetches no members' feeds");
-  assert.equal(pub.calls.length, 6);
+  assert.equal(pub.calls.length, 7);
 });
 
 test("events: Luma's calendar becomes titles, times and public links only; cancelled events dropped", () => {
@@ -120,9 +126,15 @@ test("refresh: an upstream failure keeps the last good data and records the erro
   assert.equal(rec.fetchedAt, new Date(RECORDED_AT).toISOString());
   assert.equal(rec.error, "ll.thespacedevs.com HTTP 429");
   // Solar wind down but scales up: still a good refresh.
-  const ok = await refreshFeeds(env, { fetchImpl: makeFetch({ wind: 500, mag: 500 }), now: RECORDED_AT + 61 * MIN });
+  const ok = await refreshFeeds(env, { fetchImpl: makeFetch({ wind: 500, mag: 500, plasma: 500 }), now: RECORDED_AT + 61 * MIN });
   assert.equal(ok.weather, "updated");
   assert.equal((await readFeed(env, "weather")).data.wind, null);
+  // Density endpoint failing alone still keeps speed/Bz and fails closed to density: null.
+  const noPlasma = await refreshFeeds(env, { fetchImpl: makeFetch({ plasma: 503 }), now: RECORDED_AT + 67 * MIN });
+  assert.equal(noPlasma.weather, "updated");
+  const noPlasmaWeather = await readFeed(env, "weather");
+  assert.equal(noPlasmaWeather.data.wind.speed, 431);
+  assert.equal(noPlasmaWeather.data.wind.density, null);
 });
 
 test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and never follows a redirect", async () => {
@@ -135,7 +147,7 @@ test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and n
   assert.equal(ll2.headers.authorization, `Token ${key}`, "trimmed, with LL2's required prefix");
   assert.equal(ll2.redirect, "manual");
   const others = f.requests.filter((r) => !isLl2(r));
-  assert.equal(others.length, 5, "NOAA x4 and Luma");
+  assert.equal(others.length, 6, "NOAA x5 and Luma");
   assert.ok(others.every((r) => !("authorization" in r.headers) && r.redirect === "follow"), "no other upstream sees the key");
 
   // No key, or anything that isn't a plain token: LL2 is called anonymously, as before.
@@ -192,14 +204,16 @@ test("rendering escapes upstream text", () => {
 test("doors show live readouts, nothing when data is missing, and say when data is stale", () => {
   const now = RECORDED_AT;
   const launches = { data: normaliseLaunches(fixture("launches")), fetchedAt: new Date(now).toISOString() };
-  const weather = { data: normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag") }), fetchedAt: new Date(now).toISOString() };
+  const weather = { data: normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag"), plasma: fixture("plasma") }), fetchedAt: new Date(now).toISOString() };
   assert.match(renderConstellationDoor(launches, now), /Next launch<\/span><span class="door-big">T\u22121\u00a0d 21\u00a0h<\/span><span class="door-line">Falcon 9 Block 5 · Bandwagon 5/);
   assert.match(renderGaussDoor(weather, now), /G0<\/span> · <span>S0<\/span> · <span>R0<\/span>.*Kp\u00a00\.7 · solar wind 431\u00a0km\/s · Bz\u00a0\+2\u00a0nT/);
   assert.equal(renderGaussDoor(null, now), "");
   assert.equal(renderConstellationDoor({ data: [] }, now), "");
   assert.match(renderGaussDoor(weather, now + 3 * 60 * MIN), /class="as-of">as of 17 Oct 13:00 UTC/);
   assert.match(renderWeather(weather, now), /Quiet: no geomagnetic storm/);
-  assert.match(renderWeather(weather, now), /reaches Earth in about 58 min/);
+  assert.match(renderWeather(weather, now), /density 4\.6 cm⁻³.*reaches Earth in about 58 min/);
+  const noDensity = { data: { ...weather.data, wind: { ...weather.data.wind, density: null } }, fetchedAt: weather.fetchedAt };
+  assert.match(renderWeather(noDensity, now), /density —/);
   assert.match(renderLaunches(null, now), /chip">Offline<.*unavailable right now/);
 });
 
@@ -292,7 +306,7 @@ test("routes: a fresh deploy fetches once in the background, before the first cr
   const res = await worker.fetch(new Request("https://lightbound.space/gauss/"), fresh, ctx); // the landing page reads no feeds
   assert.equal(res.status, 200, "page still serves while data loads");
   await settle();
-  assert.equal(f.calls.length, 6, "a public release: launches, events and four for space weather");
+  assert.equal(f.calls.length, 7, "a public release: launches, events and five for space weather");
   assert.ok(await readFeed(fresh, "launches"));
 });
 
