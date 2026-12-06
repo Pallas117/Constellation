@@ -1,7 +1,8 @@
 # Memory sidecar (Cosmic Brain)
 
 Gauss's evidence memory runs as a separate local service from the private repo
-`Pallas117/gauss-brain`. This backend talks to it only through `backend/memory/client.ts`.
+`Pallas117/gauss-brain`. See the [Constellation client](../backend/memory/client.ts),
+[route handlers](../backend/server.ts), and [role policy](../backend/rbac.ts) for this repo's API behavior.
 
 ```
 browser ──/api/rag/*──▶ Constellation backend (:3001, role policy in rbac.ts)
@@ -16,38 +17,43 @@ browser ──/api/rag/*──▶ Constellation backend (:3001, role policy in r
 
 | Route | Policy | Behaviour |
 |---|---|---|
-| `GET /api/rag/status` | operator | Document, chunk and graph counts plus last index time. No local paths. 503 with a reason when the service is down |
-| `POST /api/rag/query` | operator | `{query, topK?}` (max 2,000 chars) returns `{answer, sources}`. Only checksum-verified sources, and absolute paths are reduced to file names. The answer abstains ("Unknown/insufficient evidence") when nothing verified matches |
+| `GET /api/rag/status` | operator | Document, chunk and graph counts plus last index time. Omits local paths. Returns 503 with a reason if the service is unconfigured or unavailable. |
+| `POST /api/rag/query` | operator | Accepts `{query, topK?}` with a nonempty query up to 2,000 characters. Passes through the sidecar's answer and keeps sources the sidecar marks `verified: true`. Reduces absolute source paths to file names. |
 
-Indexing and memory changes (`remember`, `compact`, `forget`) have **no route here**. They are
-operator tasks on the memory host (`scripts/run-memory.sh <audience> --index`, approval tooling
-in gauss-brain). An internet-facing API should not be able to change what Gauss remembers.
+Indexing and corpus changes are operator tasks on the memory host. Use the runbook in the
+authorized `gauss-brain` checkout.
 
 ## Configuration
 
 `GAUSS_MEMORY_URL` (default `http://127.0.0.1:3002`, `off` to disable). Only a loopback http
 URL is accepted. Anything else is treated as not configured.
 
-**On an internet-facing host, point it at the public instance only.** Each audience is a
-separate process with its own database files, so the public instance physically cannot
-return member or operator documents.
+**On an internet-facing host, point it at the public instance only.** The Constellation
+client uses the configured loopback address. Check which audience catalog that process
+serves on the memory host.
 
-## Running it next to the backend
+## Verify the sidecar you are using
 
-```bash
-cd ~/Documents/Documents/lightbound/Gauss/Gauss\ AI/gauss-brain
-scripts/run-memory.sh public --index   # build data/public from corpus/public's approved documents
-scripts/run-memory.sh public           # serve on 127.0.0.1:3002
-```
+Locate the authorized `gauss-brain` checkout on the memory host and
+[verify its path and revision](WORKTREE_ARCHITECTURE.md#verify-the-checkout-and-revision)
+before following its runbook. Use that checkout's instructions for starting the service,
+indexing a catalog, and approving sources. Constellation's
+[ops script](../scripts/ops/gauss-services.sh) records the answer model retirement and
+treats the model as opt-in. Check the running service before reporting its behavior.
 
 A document reaches the public catalog only when a person approves it as `public`, at the
-checksum they approved (`scripts/memory/corpus_manifest.py approve …`). Apply GAU-12 before
-approving: no unsupported flight, qualification, dose, damage, customer or QPIN claims.
+checksum they approved. Before approving or citing it, check the passage against the claim.
+Correct or qualify unsupported flight, qualification, dose, damage, customer, or QPIN
+claims in their source Markdown.
 
-## Not yet
+## Cite memory evidence
 
-- The service is evidence-only: `GAUSS_BRAIN_URL` (a local model) is unset, so answers
-  abstain. The Gauss AI orchestrator (next PR) turns evidence into cited answers with Claude.
-- It runs as LaunchAgents installed from gauss-brain (`scripts/memory-services.sh install public`: memory on :3002, local answer model on :3032). `scripts/ops/gauss-services.sh check` reports both. To serve the operator corpus instead, run `scripts/memory-services.sh install operator` (:3022) and put `GAUSS_MEMORY_URL=http://127.0.0.1:3022` in the live checkout's `.env`; the backend and `check` both read it there.
-- Retrieval always returns its nearest chunks, even for unrelated questions. Callers must
-  judge relevance before citing.
+A source marked verified carries the sidecar's integrity result. Check that the passage
+actually supports the claim. Record the audience, source path, chunk ID, source checksum
+when present, and catalog index time when available. If a run returns no supporting
+passage, record that outcome.
+
+For a runtime observation, record both the Constellation and sidecar revisions and follow
+the [evidence and private handoff guidance](WORKTREE_ARCHITECTURE.md#record-evidence-and-hand-off-work).
+Reviewing a retrieved passage or a previous response documents what that source says.
+Independent reproduction requires a separate run with the recorded inputs.

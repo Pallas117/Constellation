@@ -111,8 +111,8 @@ Jetson/GPU log pack (GAU-245, PR #281).
 
 ### 3.5 Memory (RAG) and ML
 - `/api/rag/{status,query}` (operator) → `backend/memory/client.ts` → the gauss-brain evidence
-  memory sidecar on loopback (`docs/memory-sidecar.md`). It returns checksum-verified passages
-  or abstains.
+  memory sidecar on loopback. See the [memory sidecar guide](memory-sidecar.md) for response
+  behavior and how to interpret source verification.
 - `backend/ml-client/client.ts` → the local inference server (`ml/infer/infer_server.py`);
   nightly training in `ml/train/`.
 
@@ -148,7 +148,7 @@ Jetson/GPU log pack (GAU-245, PR #281).
 | Customer logs | file → `ingestLog` → trust record → evidence pack → signature | banned-wording check on limitation text |
 | Device health | Argo → `/api/mesh/report` → `MeshStore` → `/mesh` | device token, staff+ to view |
 | Store-and-forward | Argo relay → `/api/mesh/bundles` → peer Argo | hub sees ciphertext only |
-| Evidence memory | approved docs → gauss-brain → `/api/rag` | operator only, abstains without evidence |
+| Evidence memory | approved docs → gauss-brain → `/api/rag` | operator only, sources marked verified by the sidecar |
 
 ## 6. Argo (`tools/argo/`)
 A device agent (macOS LaunchAgent) that keeps the operator's link usable on hotspots and public

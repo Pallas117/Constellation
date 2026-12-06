@@ -11,20 +11,47 @@ Several people and agents work on this repo in parallel, each in their own git w
 | Live deploy | `<main checkout>.worktrees/live` | Detached at the deployed commit and changed only through the deploy runbook (`scripts/ops/gauss-services.sh`). Never pruned. |
 | Claude desktop sessions | `<main checkout>/.claude/worktrees/<random-name>` | Created by the app, one per session, on a placeholder `claude/<name>` branch; the work branch is checked out inside. The app removes them when the session is archived. |
 
-On the dev Mac, look paths up with `gauss-where constellation` and `gauss-where constellation-live` instead of hard-coding them. The checkout folder name contains a space, so quote every path.
+On the dev Mac, if `gauss-where` is installed, use `gauss-where constellation` and `gauss-where constellation-live` to find the main and live checkouts. Quote paths that contain spaces. Use Git to verify the checkout you will actually work in.
+
+## Verify the checkout and revision
+
+Run these commands in the intended checkout before editing, running a check, or resuming a handoff:
+
+```sh
+git worktree list --porcelain
+git rev-parse --show-toplevel
+git status --short --branch
+git rev-parse HEAD 'HEAD^{tree}'
+```
+
+Match the checkout path and branch (or detached HEAD) to the task. The last command prints the commit SHA and then its tree SHA. Both describe the committed state, so record any staged, unstaged, or untracked files used by a run.
+
+From the checkout root, confirm a path is tracked with `git ls-files -- README.md`, and inspect its committed contents with `git show HEAD:README.md`. Substitute the path you need. For a historical claim, use its cited commit in place of `HEAD`. Use `git diff HEAD -- README.md` to see changes to the tracked file in the current checkout. Check script names and arguments against the current implementation before copying commands from a note.
 
 ## Start work
 
 1. **Pick the Linear issue and use its branch name** (`jzwnathan/gau-<n>-…`), so the PR links to it automatically. Without an issue, use `<type>/<name>` (`fix/`, `chore/`, `docs/`, `ops/`).
 2. **Create the worktree:** `npm run wt:create -- <branch>`. It fetches first and branches from `origin/main`, not from your local `main`, which may be stale. The new branch has no upstream until its first push.
-3. **Install:** Node 26 (`.nvmrc`), then `npm ci`. That also builds the native MHD module.
+3. **Install:** Use the Node version in [`.nvmrc`](../.nvmrc), then run `npm ci`. That also builds the native MHD module. See [remote development](REMOTE_DEVELOPMENT.md) for environment setup.
 
 ## While you work
 
-- **Push early and open a draft PR.** Nothing should exist only on one machine. Put `Part of GAU-<n>` (or `Fixes GAU-<n>` when the PR completes the issue) in the description. GitHub closes only the first issue in `Fixes #a, #b`, so give each issue its own keyword.
+- **Push shareable changes early and open a draft PR.** The Linear branch name links the issue automatically. For GitHub issues you intend to close, give each issue its own closing keyword.
 - **In a shared folder, run `git pull --ff-only` before committing.**
-- **Run the local gate** before asking for review, because GitHub Actions are disabled: `npm test` and `npm run build`, plus `go test ./...` in `tools/argo` if you touched it. Put the results in the PR.
+- **Run the local gate** before asking for review: `npm test` and `npm run build`, plus `go test ./...` in `tools/argo` if you touched it. Record the results with the revision they cover.
 - **Keep work in progress small:** about 8 open PRs at a time. Stack PRs only when you have to, and merge stacks bottom-up. When a base merges, retarget the next PR to `main` and merge `main` into it. Don't rebase branches you've already pushed.
+
+## Record evidence and hand off work
+
+- **Documented:** A source describes the result or expected behavior. Cite the file and commit or the versioned artifact.
+- **Observed:** A person or agent ran the check and recorded what happened on a specific checkout and revision.
+- **Independently reproduced:** A second person or agent reran the check from a separate checkout at the recorded revision, with the relevant inputs and setup, and obtained the same result. Reading the first run's log is a review of that observation.
+
+For each run, record who ran it and when (UTC), the checkout path, branch, commit and tree, any local changes used, the exact command and working directory, relevant tool versions and input or fixture identifiers, the exit status, and the actual result. Link to the supporting log, report, screenshot, or recording. Record failures and blocked attempts with the same context. If a command includes sensitive arguments, redact their values and give the authorized recipient a safe way to supply them.
+
+Keep one current Markdown checkpoint per active checkout in access-controlled storage outside the repository. Update it before pausing, switching sessions or tools, or handing off. Include the task or PR, checkout identity and local changes, completed work, evidence with its status, open questions or blockers, and the next action. Share the checkpoint location privately with the next person or agent. On resume, verify the checkout and revision again and check whether the evidence still applies.
+
+Keep secrets, customer or partner data, and raw private artifacts out of Git, including branches, diffs, and commit messages. Keep private evidence in its approved location and reference it from the checkpoint. Use sanitized summaries or artifacts in public PRs. If a claim lacks support, correct or qualify it in the Markdown that makes it, and record what evidence is still needed.
 
 ## Finish
 

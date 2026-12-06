@@ -1,7 +1,8 @@
 # Critical Bugs & Fixes
 
-**Priority**: CRITICAL - Fix Before Next Deploy
-**Impact**: Data loss, memory leaks, connection exhaustion, pipeline failures
+This historical report describes an earlier implementation. Check the cited paths and
+reproduce a finding on the [current checkout](WORKTREE_ARCHITECTURE.md#verify-the-checkout-and-revision)
+before using it to prioritize work or make a deployment decision.
 
 ---
 
