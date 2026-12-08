@@ -8,6 +8,7 @@ import {
   passkeyWarnings,
   passkeyCredentialFrom,
   passkeyOriginAllowed,
+  passkeyStepUpVerdict,
   stepUpFresh,
   toMillis,
 } from "./passkey-policy.js";
@@ -93,6 +94,32 @@ test("the first passkey needs only a session; later passkey changes need a touch
   assert.equal(passkeyChangeAllowed(3, new Date(now - 60_000).toISOString(), now), true, "the row may hold an ISO string");
   assert.equal(passkeyChangeAllowed(1, new Date(now - STEP_UP_MAX_AGE_MS - 1), now), false, "a stale touch");
   assert.equal(passkeyChangeAllowed(1, "not a date", now), false);
+});
+
+test("the step-up guard fails closed when an accepted session's row can't be read back (review of #388, I-2)", async () => {
+  const now = Date.parse("2026-12-03T08:00:00Z");
+  const session = { id: "s1", userId: "u1" };
+  const live = { userId: "u1", expiresAt: new Date(now + 3_600_000) };
+  const count = (n: number) => async () => n;
+  const rowOf = (row: unknown) => async () => row as never;
+
+  assert.equal(await passkeyStepUpVerdict(null, rowOf(live), count(1), now), "no-session", "the plugin answers 401");
+  assert.equal(await passkeyStepUpVerdict({ id: "", userId: "u1" }, rowOf(live), count(1), now), "no-session");
+  // better-auth found a session but its row is gone, expired, unreadable or someone else's: refused, even with no passkey yet.
+  assert.equal(await passkeyStepUpVerdict(session, rowOf(null), count(0), now), "refused");
+  assert.equal(await passkeyStepUpVerdict(session, rowOf(undefined), count(0), now), "refused");
+  assert.equal(await passkeyStepUpVerdict(session, rowOf({ ...live, expiresAt: new Date(now - 1) }), count(0), now), "refused");
+  assert.equal(await passkeyStepUpVerdict(session, rowOf({ ...live, expiresAt: "not a date" }), count(0), now), "refused");
+  assert.equal(await passkeyStepUpVerdict(session, rowOf({ ...live, userId: "u2" }), count(0), now), "refused");
+  // The normal rules once the row is there.
+  assert.equal(await passkeyStepUpVerdict(session, rowOf(live), count(0), now), "allowed", "the first passkey");
+  assert.equal(await passkeyStepUpVerdict(session, rowOf(live), count(1), now), "refused", "no passkey touch");
+  assert.equal(await passkeyStepUpVerdict(session, rowOf({ ...live, passkeyAt: new Date(now - 60_000) }), count(1), now), "allowed");
+  assert.equal(
+    await passkeyStepUpVerdict(session, rowOf({ ...live, passkeyAt: new Date(now - STEP_UP_MAX_AGE_MS - 1) }), count(1), now),
+    "refused",
+    "a stale touch",
+  );
 });
 
 test("the passkey limiter judges /api/auth paths as better-auth routes them, and flags rewritten ones", () => {

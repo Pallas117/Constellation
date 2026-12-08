@@ -135,6 +135,36 @@ export function passkeyChangeAllowed(passkeyCount: number, sessionPasskeyAt: unk
   return stepUpFresh(toMillis(sessionPasskeyAt), now);
 }
 
+/** The stored session row the step-up guard reads (passkeyAt is never returned by get-session). */
+export interface StepUpSessionRow {
+  userId: string;
+  expiresAt: unknown;
+  passkeyAt?: unknown;
+}
+
+/**
+ * The step-up guard's decision for a passkey change.
+ * - "no-session": better-auth itself found no session for the request; the plugin's own session check answers 401.
+ * - "allowed": the account has no passkey yet, or this session's passkey touch is fresh.
+ * - "refused": anything else, including a session better-auth accepted whose row can't be read back, has expired or
+ *   belongs to another user. Fails closed (review of #388, I-2): if the two lookups ever disagree (a session store
+ *   change, hashed tokens on an upgrade), the change is refused rather than let through without a step-up.
+ */
+export async function passkeyStepUpVerdict(
+  session: { id: string; userId: string } | null | undefined,
+  loadRow: (sessionId: string) => Promise<StepUpSessionRow | null | undefined>,
+  countPasskeys: (userId: string) => Promise<number>,
+  now = Date.now(),
+): Promise<"no-session" | "allowed" | "refused"> {
+  if (!session?.id || !session.userId) return "no-session";
+  const row = await loadRow(session.id);
+  if (!row || row.userId !== session.userId) return "refused";
+  const expires = toMillis(row.expiresAt);
+  if (expires === null || expires <= now) return "refused";
+  const passkeys = await countPasskeys(row.userId);
+  return passkeyChangeAllowed(passkeys, row.passkeyAt, now) ? "allowed" : "refused";
+}
+
 /**
  * The /api/auth path better-auth will act on, for the passkey limiter in server.ts. Express mounts match the raw
  * path, but better-auth routes on the cleaned-up URL, so `/api/auth/sign-in/../passkey/verify-authentication` would

@@ -274,6 +274,40 @@ test("a password sign-in that names the passkey fields still gets a plain sessio
   assert.equal(row.passkeyCredentialId, null);
 });
 
+test("the session hook writes explicit nulls, so a pre-filled passkey stamp never survives (review of #388, I-1)", async () => {
+  const before = auth.options.databaseHooks?.session?.create?.before;
+  assert.ok(before, "the session create hook is set");
+  const copied = { userId: "u1", token: "t", expiresAt: new Date(Date.now() + 60_000), passkeyAt: new Date(), passkeyCredentialId: "copied" };
+  // better-auth merges the hook's data over its input, so the hook must name both keys.
+  for (const path of ["/sign-in/email", "/two-factor/verify-totp", "/admin/impersonate-user", "/passkey/verify-registration"]) {
+    const result = (await before(copied as never, { path, body: { response: { id: "forged" } } } as never)) as { data: Record<string, unknown> };
+    const merged = { ...copied, ...result.data };
+    assert.equal(merged.passkeyAt, null, path);
+    assert.equal(merged.passkeyCredentialId, null, path);
+  }
+  const signedIn = (await before({ ...copied, passkeyAt: undefined } as never, { path: "/passkey/verify-authentication", body: { response: { id: "cred-1" } } } as never)) as {
+    data: Record<string, unknown>;
+  };
+  assert.ok(signedIn.data.passkeyAt instanceof Date);
+  assert.equal(signedIn.data.passkeyCredentialId, "cred-1");
+});
+
+test("a passkey change with no session or a revoked one gets the plugin's 401, never a pass", async () => {
+  const { db, handler, browser, userId } = await setup();
+  const device = new SoftAuthenticator();
+  assert.equal((await register(browser, device)).result.status, 200);
+  const passkeyId = (db.prepare("SELECT id FROM passkey WHERE userId = ?").get(userId) as { id: string }).id;
+
+  const anonymous = new Browser(handler);
+  assert.equal((await anonymous.call("/passkey/generate-register-options")).status, 401);
+  assert.equal((await anonymous.call("/passkey/delete-passkey", { id: passkeyId })).status, 401);
+
+  db.prepare("DELETE FROM session WHERE token = ?").run(tokenOf(browser.sessionToken));
+  assert.equal((await browser.call("/passkey/generate-register-options")).status, 401);
+  assert.equal((await browser.call("/passkey/delete-passkey", { id: passkeyId })).status, 401);
+  assert.equal(passkeyCount(db, userId), 1);
+});
+
 test("passkey sign-in without user verification, from a foreign origin or with an unknown key opens no session", async () => {
   const { handler, browser } = await setup();
   const device = new SoftAuthenticator();

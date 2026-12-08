@@ -1,6 +1,6 @@
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import Database from "better-sqlite3";
 import { authDbPath } from "./auth-db.js";
@@ -12,10 +12,10 @@ import {
     PASSKEY_STEP_UP_CODE,
     PASSKEY_STEP_UP_MESSAGE,
     USER_VERIFICATION_REQUIRED,
-    passkeyChangeAllowed,
     passkeyConfigFrom,
     passkeyCredentialFrom,
-    toMillis,
+    passkeyStepUpVerdict,
+    type StepUpSessionRow,
 } from "./passkey-policy.js";
 import {
     emailSignUpAllowed,
@@ -209,14 +209,15 @@ export const auth = betterAuth({
         session: {
             create: {
                 before: async (session, ctx) => {
-                    // Only a verified passkey sign-in marks a session; strip the
-                    // fields from every other session so nothing else can set them.
-                    const { passkeyAt: _at, passkeyCredentialId: _credential, ...rest } = session as typeof session & {
-                        passkeyAt?: unknown;
-                        passkeyCredentialId?: unknown;
-                    };
+                    // Only a verified passkey sign-in marks a session. better-auth merges this result OVER the
+                    // original data, so leaving a key out keeps whatever was there: every other session gets explicit
+                    // nulls (review of #388, I-1), e.g. one copied from an existing session by a later plugin.
                     const credentialId = ctx?.path === PASSKEY_SIGN_IN_PATH ? passkeyCredentialFrom(ctx.body) : null;
-                    return { data: credentialId ? { ...rest, passkeyAt: new Date(), passkeyCredentialId: credentialId } : rest };
+                    return {
+                        data: credentialId
+                            ? { ...session, passkeyAt: new Date(), passkeyCredentialId: credentialId }
+                            : { ...session, passkeyAt: null, passkeyCredentialId: null },
+                    };
                 },
             },
         },
@@ -252,19 +253,18 @@ type AuthHookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0]
 
 /**
  * Refuses a passkey add, rename or delete (428 PASSKEY_STEP_UP_REQUIRED) when the account already has a passkey and
- * the calling session was not opened by a passkey touch in the last 5 minutes. Without a valid session it does
- * nothing: the plugin's own session check answers 401.
+ * the calling session was not opened by a passkey touch in the last 5 minutes. The session comes from better-auth's
+ * own getSessionFromCtx, the lookup the plugin's sessionMiddleware uses, so "no session" here is the plugin's 401.
+ * A session it accepts whose row can't be read back is refused (fail closed; review of #388, I-2).
  */
 async function requireFreshPasskeyForChange(ctx: AuthHookContext): Promise<void> {
-    const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
-    if (!token) return;
-    const row = await ctx.context.adapter.findOne<{ userId: string; expiresAt: unknown; passkeyAt?: unknown }>({
-        model: "session",
-        where: [{ field: "token", value: token }],
-    });
-    if (!row || (toMillis(row.expiresAt) ?? 0) <= Date.now()) return;
-    const passkeys = await ctx.context.adapter.count({ model: "passkey", where: [{ field: "userId", value: row.userId }] });
-    if (!passkeyChangeAllowed(passkeys, row.passkeyAt)) {
+    const current = await getSessionFromCtx(ctx);
+    const verdict = await passkeyStepUpVerdict(
+        current?.session,
+        (id) => ctx.context.adapter.findOne<StepUpSessionRow>({ model: "session", where: [{ field: "id", value: id }] }),
+        (userId) => ctx.context.adapter.count({ model: "passkey", where: [{ field: "userId", value: userId }] }),
+    );
+    if (verdict === "refused") {
         // 428, not 401/403: CyberTiger counts those against the address, and a stale touch is not an attack.
         throw new APIError("PRECONDITION_REQUIRED", { message: PASSKEY_STEP_UP_MESSAGE, code: PASSKEY_STEP_UP_CODE });
     }

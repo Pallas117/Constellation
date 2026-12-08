@@ -39,9 +39,12 @@ Requirement: `REQ-SEC-003` in `requirements/requirements.json`.
 **Why the fresh touch.** Without it, a stolen session cookie or an unattended signed-in browser could enrol the
 attacker's own phone and then sign in with it, or delete the owner's passkeys (review of #211, BLOCKING 1). The
 check runs in better-auth's `hooks.before` for `/passkey/generate-register-options`, `/passkey/verify-registration`,
-`/passkey/update-passkey` and `/passkey/delete-passkey`, reading the session row directly. Password and SSO sessions
-never carry `passkeyAt`: only a verified passkey sign-in sets it (`databaseHooks.session.create`), and nothing a client
-sends can. The answer is 428, not 401/403, because CyberTiger counts 401/403 answers and blocks the address.
+`/passkey/update-passkey` and `/passkey/delete-passkey`. It finds the session the same way the plugin does
+(better-auth's `getSessionFromCtx`), then reads that session's row for `passkeyAt`; if the row can't be read back,
+has expired or names another user, the change is refused (fails closed). Password and SSO sessions never carry
+`passkeyAt`: only a verified passkey sign-in sets it, and `databaseHooks.session.create` writes explicit nulls on every
+other new session (better-auth merges the hook's result over its input, so leaving the keys out would keep them). The
+fields are `input: false`, so nothing a client sends can set them. The answer is 428, not 401/403, because CyberTiger counts 401/403 answers and blocks the address.
 
 The session fields are stored with `returned: false`, so `get-session` never hands them to the browser.
 
