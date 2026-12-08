@@ -8,6 +8,7 @@ import {
   authenticateOptional,
   authenticateRequest,
   authenticateSocket,
+  refuseIdleSessionOnAuthRoutes,
   roleSatisfies,
   type AuthContext,
   type AuthenticatedRequest,
@@ -165,6 +166,8 @@ app.use("/api/auth", (req, _res, next) => {
   else delete req.headers[DIRECT_LOCAL_HEADER];
   next();
 });
+// Idle operator sessions are refused on auth routes too; sign-in remains open.
+app.use("/api/auth", withAsyncMiddleware(refuseIdleSessionOnAuthRoutes));
 
 // Passkey ceremonies (GAU-235) are rate-limited per client address here, in front of better-auth: a sign-in is two
 // requests (options, then verify), and adding a passkey two more. Decided on the cleaned-up path better-auth routes
@@ -299,6 +302,7 @@ function cyberTigerGuard(req: express.Request, res: express.Response, next: expr
       role: tracked.auth?.role,
       userId: tracked.auth?.userId,
       latencyMs: Date.now() - detail.startedAtMs,
+      sessionEnded: tracked.sessionEnded === true,
     });
   });
 
