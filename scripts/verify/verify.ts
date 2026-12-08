@@ -93,7 +93,7 @@ results.tests = step("Test suite", process.execPath, [
   "--import", "tsx", "--import", "./backend/test-setup.ts", "--test",
   "--test-reporter=spec", "--test-reporter-destination=stdout",
   "--test-reporter=junit", `--test-reporter-destination=${junitPath}`,
-  "backend/**/*.test.ts", "frontend/src/lib/**/*.test.ts",
+  "backend/**/*.test.ts", "frontend/src/lib/**/*.test.ts", "scripts/**/*.test.ts",
 ], testEnv);
 
 // Ops behaviour (watchdog, failover, dev isolation; REQ-OPS-004..007, FMEA FM-20..24). Hermetic:
