@@ -1,6 +1,6 @@
 # Gauss (Constellation) architecture
 
-Last checked against `main` 96469f2 (2026-11-17). Every component below names its file, so a
+Last checked against `main` 28d00def (2026-12-03), on 2026-12-09 (GAU-220). Every component below names its file, so a
 reviewer can check this page against the code. When you add or remove a subsystem, route group or
 gate step, update this page in the same PR.
 
@@ -45,7 +45,7 @@ TypeScript nowcast (`backend/physics/mhd-nowcast.ts`) is the default.
 | `scripts/` | `ops/gauss-services.sh` (services, gates, deploy), `verify/` (VCRM gate), `release/`, `trust/`, `replay/`, `worktree/` |
 | `tests/e2e/` | Playwright specs |
 | `docs/` | This page, ADRs (`docs/adr/`), OpenAPI (`docs/api/openapi.json`), archive |
-| Legacy | `supabase/migrations/` (SQL only; database access removed, `backend/server.ts`), `binding.gyp` (native MHD build) |
+| Legacy | `binding.gyp` (parked native MHD build). The Supabase-era SQL schema was removed in GAU-220; nothing read or wrote it. |
 
 ## 3. Backend
 
@@ -98,7 +98,7 @@ WebSockets: `/ws/feed/space-weather`, `/ws/feed/mms-reconnection` (`backend/lib/
    `/api/v1` adds freshness (`shared/policy/freshness.ts`: stale after 15 min, REQ-ING-001).
    Wire format: `backend/lib/proto.ts` (`sw.point/2.0.0`).
 
-Pending, not on main yet: canonical-telemetry validation at the sink (GAU-244, PR #277).
+Plausibility bounds for canonical points are one shared table (`backend/lib/canonical-check.ts`, GAU-244).
 
 ### 3.4 Trust records and evidence (`backend/trust/`)
 Customer inference logs (CSV/JSON/JSONL) → `ingestLog` (`ingest.ts`, mappings in `mappings/`) →
@@ -106,8 +106,8 @@ Customer inference logs (CSV/JSON/JSONL) → `ingestLog` (`ingest.ts`, mappings 
 `backend/replay/` or the live feed; `orbit.ts` L-shell, `saa.ts` SAA flag) → `buildEvidencePack`
 (`evidence.ts`, PDF via `evidence-pdf.ts`) → Ed25519 signing (`signing.ts`, keys unlocked by
 `key-lock.ts`). Live route: `POST /api/v1/data/trust/records` (`backend/commerce/routers.ts`).
-CLIs: `scripts/trust/`. Pending: processor radiation profiles (GAU-58, PR #160) and the
-Jetson/GPU log pack (GAU-245, PR #281).
+Processor radiation profiles: `profiles.ts` (GAU-58). Jetson/GPU inference logs: `ingest.ts`
+(fixture `fixtures/jetson-orin-inferences.jsonl`, GAU-245). CLIs: `scripts/trust/`.
 
 ### 3.5 Memory (RAG) and ML
 - `/api/rag/{status,query}` (operator) → `backend/memory/client.ts` → the gauss-brain evidence
@@ -150,6 +150,17 @@ Jetson/GPU log pack (GAU-245, PR #281).
 | Store-and-forward | Argo relay → `/api/mesh/bundles` → peer Argo | hub sees ciphertext only |
 | Evidence memory | approved docs → gauss-brain → `/api/rag` | operator only, abstains without evidence |
 
+### 5.1 Data stores
+All local files; no external database (backup and restore: [INSTALL.md §8](INSTALL.md#8-backup-and-restore)).
+
+| Store | Where | Holds |
+|---|---|---|
+| Sign-in | `.auth.db`, SQLite (`backend/better-auth.ts`) | accounts, sessions, roles |
+| Commerce | `COMMERCE_DB_PATH`, SQLite (`backend/commerce/`) | organisations, API-key hashes, usage, trust-record log |
+| Telemetry | `GAUSS_BEDROCK_DIR`: `telemetry.jsonl` + `archive/` (`backend/lib/local-db.ts`) | refined telemetry; last 24 h reloaded on start |
+| Mesh | `MESH_STORE_PATH`, `MESH_BUNDLE_PATH` (`backend/mesh/store.ts`, `bundles.ts`) | Argo devices (hashed tokens), ciphertext bundles |
+| Models | `ml/models/registry.json` (live `models`, `archived`), `promoted.json` | Kp model versions, gate results |
+
 ## 6. Argo (`tools/argo/`)
 A device agent (macOS LaunchAgent) that keeps the operator's link usable on hotspots and public
 Wi-Fi and reports device health to the hub. Diagnose: `classify.go` (OK, OFFLINE, CAPTIVE, DNS,
@@ -185,8 +196,13 @@ The workflow files stay valid for when Actions return.
 | Requirements | `npm run verify`: baseline well-formed → website tests → full tests (JUnit) → ops tests → build → VCRM + FMEA | `scripts/verify/verify.ts`, `requirements/` |
 | System | deploy health check (backend, frontend, same-origin API, data live) | `gauss-services.sh check` |
 
-- **Gate set**: `test:ops`, `quality:full`, `verify` (`GATES` in `scripts/ops/gauss-services.sh`).
-  `verify` already runs the tests and the build.
+- **Gate set**: `test:ops`, `quality:full`, `test:ui:gate` (Playwright: auth, pipeline HUD, mesh
+  revoke), `verify` (`GATES` in `scripts/ops/gauss-services.sh`). `verify` already runs the tests and the build.
+- **Gatebox** (optional, off unless `GAUSS_GATEBOX` or `$WATCH_DIR/gatebox` names a host): a Linux
+  machine on the tailnet screens the Linux-portable gates on the exact commit over SSH with a forced
+  command (`scripts/ops/gatebox/`, GAU-223); the ops tests and the VCRM still run on the Mac. Talos is
+  meant to be that box (`scripts/ops/talos/`; its README marks the kit UNVERIFIED on real hardware).
+  `scripts/ops/vps/` is an always-on hub kit, not yet run anywhere (its README).
 - **Gate runner and merge train**: `gauss-services.sh gates enqueue <sha> [--pr N]` hands the run
   to one runner (one at a time, deduped by tree, records by tree). With `--pr` it merges main into
   the PR just before the run and merges the PR after a pass only when the PR is CLEAN, contains
@@ -196,6 +212,9 @@ The workflow files stay valid for when Actions return.
   asked for with `gates enqueue <sha> --pr N --final` (or by marking the draft ready). A PR that
   conflicts with main is not retried until its branch moves. A FAILED line names the failing tests
   and requirements. `gates result <sha>` reads the record.
+- **Services**: `gauss-services.sh install` runs the backend (:3001) and built frontend (:8080) as
+  user LaunchAgents from a dedicated live checkout, with a watchdog; ops events go to
+  `~/Library/Logs/gauss/events.jsonl`.
 - **Deploy**: `gauss-services.sh deploy <sha>` refuses commits not on main or without a passing
   record, refreshes a fallback, switches live (keeping its data) and rolls back by itself if the
   services don't come up. `scripts/release/deploy.ts` (tag-based) is the older path.
@@ -211,7 +230,29 @@ ingested into the VCRM.
 
 From the same evidence the gate computes an implementation readiness score per requirement and per parent issue (`scripts/verify/readiness.ts`, read by `readiness-io.ts`; unit tests in `backend/lib/readiness.test.ts`), written to `test-results/verification/readiness.md` and `readiness.json`. It is report only. The parts are explained in `requirements/README.md`.
 
-## 9. Documents that predate this layout
+## 9. Seven-zone spine (designed; mostly not built here)
+GAU-17 defines seven operational zones A-G as one replayable analysis contract above CCSDS/cFS
+transport, each returning `nominal`, `degraded`, `unknown` or `blocked` and failing closed; zone H is
+the ground-side learning loop, kept out of the flight-critical path. The contract schema
+(`gauss-seven-zone-v1`, GAU-18) is **not in this repo**: a search for it finds nothing, and the
+CCSDS/cFS work lives in an unpublished R&D tree (`docs/adr/0001-cfs-ccsds-stack-assessment.md`,
+GAU-186). Below is what this repo runs today against each zone; none of it emits zone truth states yet.
+
+| Zone | Contract (GAU-17) | What runs in this repo today | State |
+|---|---|---|---|
+| A Sense | CCSDS frame receipt, raw retention, provenance | HTTPS/JSON adapters (`backend/adapters/`); no CCSDS | partial, no CCSDS |
+| B Interop | header/APID/sequence checks, XTCE, units, time | sense checks (`backend/lib/sense-checks.ts`), proto wire format (`backend/lib/proto.ts`); no XTCE | partial |
+| C Buffer | cFS bus / Yamcs replay, gaps, DTN state | BPv7 store-and-forward (`backend/mesh/bundles.ts`, `tools/argo/relay.go`), replay (`backend/replay/`); no cFS/Yamcs | partial |
+| D Physics | deterministic MHD, belts, radiation, space weather | `backend/physics/` (TS nowcast; C++ core parked) | running |
+| E Analytics | canonical telemetry, quality, uncertainty, lineage | canonical point + freshness (`backend/physics/mhd-nowcast.ts`, `shared/policy/freshness.ts`), trust records (`backend/trust/`) | running, no zone state |
+| F Mesh | ground/Tailscale/DTN delivery health | Argo + mesh hub (`tools/argo/`, `backend/mesh/`) | running |
+| G Ops | bounded advisory output, audit, UI/API, command inhibition | frontend, `API_POLICY`, CyberTiger; Gauss has no command path at all | running (advisory only) |
+| H Learn | ground learning loop | nightly Kp training (`ml/train/`), gate runner | running, ground only |
+
+`scripts/ops/state-snapshot.ts` reuses the letters A-H for ops metrics (§6.1); that is a reporting
+view, not the GAU-17 contract. Nothing here is flight qualified; host tests are not qualification.
+
+## 10. Documents that predate this layout
 These describe earlier designs and are kept for history; trust this page and the code over them:
 `IMPLEMENTATION_SUMMARY_1-4.md`, `AUTOMATIONS_5-9_GUIDE.md` (assume GitHub Actions),
 `CRITICAL_BUGS_AND_FIXES.md` (names removed Neo4j code), `OFFLOAD_GUIDE.md`,

@@ -197,7 +197,6 @@ npm run release:prepare                  # Pre-release validation
 - `.github/workflows/type-safety-lint.yml` — TypeScript + ESLint
 - `.github/workflows/test-coverage.yml` — Unit + E2E tests
 - `.github/workflows/release-pipeline.yml` — Build + version + changelog
-- `.github/workflows/migration-safety.yml` — Database safety
 - `.github/workflows/performance-regression.yml` — Performance monitoring
 
 ## Code Quality & Bug Report

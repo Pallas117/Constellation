@@ -1,42 +1,6 @@
 {
   "models": [
     {
-      "version": "unet-baseline-v0",
-      "trained_at": "2026-02-17T00:00:00Z",
-      "epochs": 0,
-      "metrics": {
-        "loss": null,
-        "samples": 0,
-        "message": "Bootstrap registry entry"
-      },
-      "dataset": "ml/data/train_dataset.jsonl",
-      "status": "invalid-no-training-data"
-    },
-    {
-      "version": "unet-baseline-v1",
-      "trained_at": "2026-02-19T14:55:29.621109+00:00",
-      "epochs": 20,
-      "metrics": {
-        "loss": null,
-        "samples": 0,
-        "message": "No data"
-      },
-      "dataset": "ml/data/train_dataset.jsonl",
-      "status": "invalid-no-training-data"
-    },
-    {
-      "version": "unet-baseline-v1",
-      "trained_at": "2026-02-19T16:30:26.847182+00:00",
-      "epochs": 20,
-      "metrics": {
-        "loss": null,
-        "samples": 0,
-        "message": "No data"
-      },
-      "dataset": "ml/data/train_dataset.jsonl",
-      "status": "invalid-no-training-data"
-    },
-    {
       "version": "kp3h-mlp-v1-87236383",
       "file": "kp3h-mlp-v1-87236383.json",
       "trained_at": "2026-10-12T04:41:14.992406+00:00",
@@ -86,6 +50,47 @@
           "finite": true
         }
       }
+    }
+  ],
+  "archived": [
+    {
+      "version": "unet-baseline-v0",
+      "trained_at": "2026-02-17T00:00:00Z",
+      "epochs": 0,
+      "metrics": {
+        "loss": null,
+        "samples": 0,
+        "message": "Bootstrap registry entry"
+      },
+      "dataset": "ml/data/train_dataset.jsonl",
+      "status": "archived",
+      "archived_reason": "invalid-no-training-data: recorded with 0 training samples and no model file (GAU-220)"
+    },
+    {
+      "version": "unet-baseline-v1",
+      "trained_at": "2026-02-19T14:55:29.621109+00:00",
+      "epochs": 20,
+      "metrics": {
+        "loss": null,
+        "samples": 0,
+        "message": "No data"
+      },
+      "dataset": "ml/data/train_dataset.jsonl",
+      "status": "archived",
+      "archived_reason": "invalid-no-training-data: recorded with 0 training samples and no model file (GAU-220)"
+    },
+    {
+      "version": "unet-baseline-v1-run2",
+      "trained_at": "2026-02-19T16:30:26.847182+00:00",
+      "epochs": 20,
+      "metrics": {
+        "loss": null,
+        "samples": 0,
+        "message": "No data"
+      },
+      "dataset": "ml/data/train_dataset.jsonl",
+      "status": "archived",
+      "archived_reason": "invalid-no-training-data: recorded with 0 training samples and no model file (GAU-220)"
     }
   ]
 }

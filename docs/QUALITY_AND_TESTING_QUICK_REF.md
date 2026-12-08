@@ -73,7 +73,6 @@ Check: Repository → Actions tab
 - ✅ type-safety-lint.yml — Every PR
 - ✅ test-coverage.yml — Every PR
 - ✅ release-pipeline.yml — Push to main
-- ✅ migration-safety.yml — Migration changes
 - ✅ performance-regression.yml — Every commit
 
 ## CI Feedback
