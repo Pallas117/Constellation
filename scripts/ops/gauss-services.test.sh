@@ -1177,7 +1177,7 @@ expect "gates result status: the third line of the gatebox file turns on the ops
 # runner asks for "full" and writes the record by tree from the log; nothing runs here.
 OLDMAIN=$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)
 fb() { (cd "$LIVE" && run gates "$@" 2>&1); }
-gbf() { GAUSS_GATEBOX=gatebox GBRC=say0 GBOPS=pass "$@"; }
+gbf() { GAUSS_GATEBOX=gatebox GBRC=${GBRC:-say0} GBOPS=${GBOPS:-pass} "$@"; }
 F1=$(tc "$OLDMAIN" fb1.txt fb1); F2=$(tc "$OLDMAIN" fb2.txt fb2); g push -q origin "$F1:refs/heads/main" && g fetch -q origin
 out=$(fb record --from-box "$F1"); grep -q "^frombox=1\$" "$GQ"/*.req && grep -q "^sha=$F1\$" "$GQ"/*.req; expect "from box: gates record --from-box queues a commit on origin/main" $?
 out=$(GBFULL=pass GBTREE=$(tree_of "$F1") gbf run gates run 2>&1)
@@ -1198,7 +1198,7 @@ expect "from box: the runner checks origin/main again; a request for another com
 ok=0; for case in fail skip tree vcrm opsfail down; do
   Fx=$(tc "$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)" "fb-$case.txt" "$case"); g push -q origin "$Fx:refs/heads/main" && g fetch -q origin
   (cd "$LIVE" && run gates enqueue "$Fx" --from-box >/dev/null 2>&1)
-  case $case in opsfail) out=$(GBFULL=pass GBTREE=$(tree_of "$Fx") gbf GBOPS=fail run gates run 2>&1) ;; down) out=$(GBFULL=pass gbf GBRC=255 run gates run 2>&1) ;;
+  case $case in opsfail) out=$(GBOPS=fail GBFULL=pass GBTREE=$(tree_of "$Fx") gbf run gates run 2>&1) ;; down) out=$(GBRC=255 GBFULL=pass gbf run gates run 2>&1) ;;
     *) out=$(GBFULL=$case GBTREE=$(tree_of "$Fx") gbf run gates run 2>&1) ;; esac
   want=ERROR; { [ "$case" = fail ] || [ "$case" = opsfail ]; } && want=FAILED
   [ "$(grep " $Fx " "$GR" | tail -1 | cut -d' ' -f4)" = "$want" ] && [ ! -f "$WD/gates/$(tree_of "$Fx").json" ] && ! grep -q '^heavy ' "$T/actions" \
