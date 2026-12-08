@@ -134,7 +134,7 @@ export function rebalanceDeviceNetwork(request: SwapRequest = {}): { plan: Retur
   for (const assignment of plan.assignments) {
     const device = listDevices().find((deviceRecord) => deviceRecord.id === assignment.deviceId);
     if (!device) continue;
-    updateDeviceStatus(device.id, { status: assignment.score < 45 ? "needs_reauth" : device.status });
+    updateDeviceStatus(device.id, { status: assignment.score < 45 ? "needs_reauth" : device.status }, "system");
     device.swap = {
       tier: assignment.tier,
       assignedLoadPercent: assignment.recommendedLoadPercent,

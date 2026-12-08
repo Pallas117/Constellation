@@ -5,9 +5,15 @@ import {
   MAX_DEVICES_PER_USER,
   MAX_SIGNAL_KEYS,
   MAX_SIGNAL_VALUE_LENGTH,
+  MAX_DEVICE_NAME_CHARS,
   registerDevice,
+  statusChangeAllowed,
   updateDeviceStatus,
+  updateDeviceTelemetry,
+  type DeviceStatus,
+  type StatusActor,
 } from "./device-registry.js";
+import type { DeviceTelemetry } from "../types.js";
 
 const owned = (userId: string) => listDevices().filter((device) => device.userId === userId);
 
@@ -25,12 +31,83 @@ test("logging in again from the same browser reuses its device record (GAU-209)"
   assert.notEqual(registerDevice("u-other", "fp-a").id, first.id);
 });
 
-test("signing in again re-trusts needs_reauth but not untrusted (GAU-209)", () => {
+const telemetry = (over: Partial<DeviceTelemetry> = {}): DeviceTelemetry => ({
+  temperatureC: 40,
+  batteryPercent: 80,
+  powerWatts: 10,
+  computeLoadPercent: 20,
+  networkLatencyMs: 50,
+  lastReportedAt: new Date().toISOString(),
+  ...over,
+});
+
+test("REQ-SEC-017 / VC-008: signing in again never raises trust (needs_reauth and untrusted stay)", () => {
   const device = registerDevice("u-status", "fp-s");
-  updateDeviceStatus(device.id, { status: "needs_reauth" });
-  assert.equal(registerDevice("u-status", "fp-s").status, "trusted");
-  updateDeviceStatus(device.id, { status: "untrusted" });
+  updateDeviceStatus(device.id, { status: "trusted" }, "proof");
+  updateDeviceTelemetry(device.id, telemetry({ batteryPercent: 5 }));
+  assert.equal(device.status, "needs_reauth");
+  assert.equal(registerDevice("u-status", "fp-s").status, "needs_reauth", "re-register is not a proof");
+  updateDeviceStatus(device.id, { status: "untrusted" }, "proof");
   assert.equal(registerDevice("u-status", "fp-s").status, "untrusted");
+});
+
+test("VC-008: health telemetry only moves a trusted device to needs_reauth", () => {
+  for (const from of ["unverified", "untrusted", "revoked"] as const) {
+    const device = registerDevice("u-health", `fp-health-${from}`);
+    updateDeviceStatus(device.id, { status: from }, "admin");
+    updateDeviceTelemetry(device.id, telemetry({ temperatureC: 95, batteryPercent: 2 }));
+    assert.equal(device.status, from, `${from} keeps its status`);
+  }
+  const trusted = registerDevice("u-health", "fp-health-trusted");
+  updateDeviceStatus(trusted.id, { status: "trusted" }, "proof");
+  updateDeviceTelemetry(trusted.id, telemetry({ temperatureC: 95 }));
+  assert.equal(trusted.status, "needs_reauth");
+});
+
+test("VC-008: a fingerprint change resets trust to unverified", () => {
+  const device = registerDevice("u-fp", "fp-old");
+  updateDeviceStatus(device.id, { status: "trusted" }, "proof");
+  updateDeviceStatus(device.id, { fingerprintHash: "fp-old" }, "owner");
+  assert.equal(device.status, "trusted", "the same fingerprint keeps it");
+  updateDeviceStatus(device.id, { fingerprintHash: "fp-new" }, "owner");
+  assert.equal(device.status, "unverified");
+  assert.equal(device.fingerprintHash, "fp-new");
+});
+
+test("VC-008: only a proof or an admin raises trust; only an admin lifts a revocation", () => {
+  const cases: Array<[DeviceStatus, DeviceStatus, StatusActor, boolean]> = [
+    ["unverified", "trusted", "owner", false],
+    ["unverified", "trusted", "system", false],
+    ["needs_reauth", "trusted", "owner", false],
+    ["unverified", "trusted", "proof", true],
+    ["needs_reauth", "trusted", "proof", true],
+    ["unverified", "trusted", "admin", true],
+    ["revoked", "unverified", "owner", false],
+    ["revoked", "trusted", "proof", false],
+    ["revoked", "untrusted", "proof", false],
+    ["revoked", "needs_reauth", "system", false],
+    ["revoked", "unverified", "admin", true],
+    ["trusted", "revoked", "owner", true],
+    ["trusted", "unverified", "owner", true],
+    ["unverified", "needs_reauth", "system", false],
+    ["trusted", "needs_reauth", "system", true],
+  ];
+  for (const [from, to, actor, allowed] of cases) {
+    assert.equal(statusChangeAllowed(from, to, actor), allowed, `${actor}: ${from} -> ${to}`);
+  }
+  // The service enforces it too, not only the routes.
+  const device = registerDevice("u-revoke", "fp-revoke");
+  updateDeviceStatus(device.id, { status: "revoked" }, "owner");
+  updateDeviceStatus(device.id, { status: "unverified" }, "owner");
+  updateDeviceStatus(device.id, { status: "trusted" }, "proof");
+  assert.equal(device.status, "revoked");
+});
+
+test("VC-009: device names are capped in the service as well as the route", () => {
+  const device = registerDevice("u-name", "fp-name", undefined, "n".repeat(10_000));
+  assert.equal(device.name?.length, MAX_DEVICE_NAME_CHARS);
+  registerDevice("u-name", "fp-name", undefined, "m".repeat(10_000));
+  assert.equal(device.name?.length, MAX_DEVICE_NAME_CHARS);
 });
 
 test("devices per user are capped, evicting the least recently seen (GAU-209)", () => {
@@ -52,6 +129,6 @@ test("stored fingerprint signals are bounded (GAU-209)", () => {
   assert.equal((signals.big as string).length, MAX_SIGNAL_VALUE_LENGTH);
   assert.equal("nested" in signals || "nan" in signals, false);
 
-  updateDeviceStatus(device.id, { fingerprintSignals: huge as Record<string, string | number> });
+  updateDeviceStatus(device.id, { fingerprintSignals: huge as Record<string, string | number> }, "owner");
   assert.equal(Object.keys(device.fingerprintSignals!).length, MAX_SIGNAL_KEYS);
 });

@@ -107,6 +107,7 @@ test("ws upgrades: a guard refusal answers 401/403 before the handshake and no s
       const who = req.headers["x-who"];
       if (who === "anon") return { allow: false, status: 401 };
       if (who === "bad-origin") return { allow: false, status: 403 };
+      if (who === "blocked") return { allow: false, drop: true };
       return { allow: true, context: "ctx" };
     },
   );
@@ -134,6 +135,8 @@ test("ws upgrades: a guard refusal answers 401/403 before the handshake and no s
     });
   assert.deepEqual(await status("anon"), { status: 401, opened: false });
   assert.deepEqual(await status("bad-origin"), { status: 403, opened: false });
+  // VC-011: a dropped upgrade gets no HTTP response at all (no status, no body), only a closed socket.
+  assert.deepEqual(await status("blocked"), { status: null, opened: false });
   assert.equal(connections, 0, "refused upgrades never reach the connection handler");
   assert.deepEqual(await status("ok"), { status: null, opened: true });
   assert.equal(connections, 1);

@@ -6,8 +6,15 @@ import type { WebSocketServer } from "ws";
 // path. Given `{ server, path }`, every WebSocketServer handles every upgrade and the ones whose
 // path doesn't match answer it with HTTP 400, which kills a socket the matching one has just
 // accepted (the client reads the 400 as a bad frame and closes with 1006). GAU-201.
-/** Result of the pre-handshake check: refuse with an HTTP status, or allow and pass a value to the connection. */
-export type UpgradeDecision<T> = { allow: true; context: T } | { allow: false; status: 401 | 403 };
+/**
+ * Result of the pre-handshake check: allow and pass a value to the connection, refuse with an
+ * HTTP status, or drop: destroy the socket with no response at all (a client CyberTiger has
+ * blocked or rate-limited gets nothing to read, as VC-011 asks).
+ */
+export type UpgradeDecision<T> =
+  | { allow: true; context: T }
+  | { allow: false; status: 401 | 403 }
+  | { allow: false; drop: true };
 export type UpgradeGuard<T> = (req: http.IncomingMessage) => Promise<UpgradeDecision<T>>;
 
 export function routeUpgrades<T = undefined>(
@@ -33,6 +40,10 @@ export function routeUpgrades<T = undefined>(
     socket.on("error", () => socket.destroy());
     guard(req).then(
       (decision) => {
+        if (!decision.allow && "drop" in decision) {
+          socket.destroy();
+          return;
+        }
         if (!decision.allow) {
           reject(socket, decision.status, decision.status === 401 ? "Unauthorized" : "Forbidden");
           return;

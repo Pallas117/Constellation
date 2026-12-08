@@ -42,6 +42,7 @@ import { encodeCanonicalPoint } from "./lib/proto.js";
 import { linkGuardian } from "./lib/connectivity.js";
 import { bedrock } from "./lib/local-db.js";
 import { routeUpgrades, type UpgradeDecision } from "./lib/ws-upgrade.js";
+import { originAllowed, parseAllowedOrigins } from "./lib/allowed-origins.js";
 import { retentionFromEnv, startTelemetryRetention } from "./lib/telemetry-retention.js";
 import { queryLimit } from "./lib/query-limit.js";
 import { auroraMapReply, encodedReply, sendJsonList } from "./lib/json-response.js";
@@ -101,31 +102,11 @@ app.use((req, res, next) => {
 // After the security headers, so a rejected body (400/413/415) carries them too.
 app.use(express.json({ limit: "2mb" }));
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:8080,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8080")
-  .split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-const allowedOriginSet = new Set(allowedOrigins);
+const allowedOriginSet = new Set(parseAllowedOrigins());
 
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
+/** Exact ALLOWED_ORIGINS match only, in every NODE_ENV (VC-007: no any-loopback-port fallback). */
 export function isAllowedOrigin(origin: string | null | undefined): boolean {
-  if (!origin) {
-    return true; // Allow requests without Origin header
-  }
-  // Check if origin is in allowed list
-  if (allowedOriginSet.has(origin)) {
-    return true;
-  }
-  // In development, be more permissive
-  if (process.env.NODE_ENV !== "production") {
-    try {
-      return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname);
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return originAllowed(origin, allowedOriginSet);
 }
 
 app.use(
@@ -675,12 +656,20 @@ const WS_MAX_PAYLOAD_BYTES = 4096;
 const wsSpaceWeather = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 const wsMmsRecon = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 
-/** Origin + session + role, checked before the handshake. Failures count against the real client address. */
+/**
+ * CyberTiger, then origin + session + role, checked before the handshake. Failures count against
+ * the real client address (extractClientIp), and a caller on this machine (isDirectLocal) is never
+ * auto-blocked, as on the HTTP path.
+ */
 async function guardUpgrade(req: http.IncomingMessage): Promise<UpgradeDecision<AuthContext>> {
+  // VC-011: the same blocklist, signature and rate-limit check as cyberTigerGuard. A blocked or
+  // rate-limited address gets its socket destroyed with no response body.
+  const inspected = cyberTiger.inspectRequest(req as unknown as express.Request);
+  if (!inspected.allowed) return { allow: false, drop: true };
   const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : null;
-  const ip = cyberTiger.extractClientIp(req as unknown as express.Request);
+  const { ip, local } = inspected;
   const record = (status: 401 | 403) =>
-    cyberTiger.recordResponse({ requestId: `ws-${Date.now()}`, ip, method: "WS", path: (req.url ?? "/ws").split("?")[0], status });
+    cyberTiger.recordResponse({ requestId: inspected.requestId, ip, local, method: "WS", path: (req.url ?? "/ws").split("?")[0], status });
   if (!isAllowedOrigin(requestOrigin)) {
     record(403);
     return { allow: false, status: 403 };
