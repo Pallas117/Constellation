@@ -743,7 +743,7 @@ rm -f "$(grep -l "sha=$N" "$GQ"/*.req)"
 # With "ops" asked (GBOPS): pass, fail, skip (a tool missing), anon (no commit named), other (another commit); unset = an older gauss-gate-run.
 stub tailscale 'echo "pong from talos (100.1.2.3) via ${TSVIA:-DERP(sin)} in 120ms"'
 stub ssh 'echo "ssh $*" >>"$ACTIONS"; a=${@: -1}; read -r _ s o _ <<<"$a"
-[ "$GBRC" = tscheck ] && { printf '# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/tsk0link9\n' >&2; exit 142; } # check mode: the alarm ends the hang
+[ "$GBRC" = tscheck ] && { printf "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/tsk0link9\n" >&2; exit 142; } # check mode: the alarm ends the hang
 case "$a" in # v3 verbs; unset GBPING/GBSTATUS/GBID = a v2 runner, which refuses them
   ping) [ -n "$GBPING" ] || { echo "repo not allowed: ping"; exit 64; }; echo "$GBPING"; case "$GBPING" in ready*) exit 0 ;; *) exit 75 ;; esac ;;
   status*) [ -n "$GBSTATUS" ] || { echo "repo not allowed: status"; exit 64; }

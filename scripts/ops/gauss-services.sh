@@ -1639,7 +1639,7 @@ gates_box() {
   if gatebox_tscheck_seen "$err"; then
     rm -f "$err"; printf '3 ssh     FAIL  Tailscale SSH on port %s asks for an approval (never opened here): approve it in the Tailscale app, or the kit --sshd-alt-port at Talos, then gauss-talos-link --apply\n' "$(gb_port "$host")"; return 3
   fi
-  [ -n "$out" ] || out=$(grep -v '^$' "$err" 2>/dev/null | head -1); rm -f "$err"
+  [ -n "$out" ] || out=$(awk 'NF { print; exit }' "$err" 2>/dev/null); rm -f "$err"
   if [ "$rc" != 64 ] || [[ "$out" != "repo not allowed: id"* ]]; then
     printf '3 ssh     FAIL  a shell request was not refused (exit %s: %s)\n' "$rc" "${out:-no answer}"
     if [ "$rc" != 255 ] && [ "$rc" != 142 ]; then
