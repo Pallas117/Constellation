@@ -28,6 +28,14 @@ const fontLicences = (): Plugin => ({
 // backend (GAUSS_API_TARGET), so development never reaches the live backend.
 const API_TARGET = process.env.GAUSS_API_TARGET || "http://127.0.0.1:3001";
 
+// GitHub Codespaces forwards the dev server as https://<codespace>-8080.app.github.dev
+// (private: only the codespace's owner can open it). Vite refuses Host names it
+// doesn't know, so allow that domain, and only inside a codespace.
+const CODESPACES_HOSTS =
+  process.env.CODESPACES === "true"
+    ? [`.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || "app.github.dev"}`]
+    : undefined;
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   root: __dirname,
@@ -37,8 +45,9 @@ export default defineConfig(({ mode }) => ({
     port: Number(process.env.GAUSS_DEV_WEB_PORT || 8080),
     strictPort: true,
     cors: false,
+    allowedHosts: CODESPACES_HOSTS,
     proxy: {
-      "/api": { target: API_TARGET, changeOrigin: false },
+      "/api": { target: API_TARGET, changeOrigin: false, xfwd: true },
       "/ws": { target: API_TARGET.replace(/^http/, "ws"), ws: true, changeOrigin: false },
     },
   },
@@ -55,9 +64,11 @@ export default defineConfig(({ mode }) => ({
     // Mac too. tailscale serve does the same for the tailnet name. The Host
     // header is kept so the backend sees the origin the browser used. The live
     // install leaves GAUSS_API_TARGET unset (:3001); the e2e suite points it at
-    // a closed port so no test can reach a real backend.
+    // a closed port so no test can reach a real backend. xfwd adds
+    // X-Forwarded-For so the backend never mistakes a proxied browser for a
+    // direct local caller (CyberTiger exempts those from blocking, TM-01).
     proxy: {
-      "/api": { target: API_TARGET, changeOrigin: false },
+      "/api": { target: API_TARGET, changeOrigin: false, xfwd: true },
       "/ws": { target: API_TARGET.replace(/^http/, "ws"), ws: true, changeOrigin: false },
     },
   },

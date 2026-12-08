@@ -252,7 +252,7 @@ export class BedrockDB {
     return run;
   }
 
-  /** Lines skipped by the last read because they were not valid JSON (e.g. a torn final write). */
+  /** Lines skipped by the last read: not valid JSON (e.g. a torn final write) or not a JSON object. */
   public lastSkippedLines = 0;
 
   /**
