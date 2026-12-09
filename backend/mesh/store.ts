@@ -720,8 +720,22 @@ export class MeshStore {
     if (!this.file || !fs.existsSync(this.file)) return;
     const mtime = fs.statSync(this.file).mtimeMs;
     if (mtime === this.loadedMtimeMs) return;
+    // Parse before touching the map: a half-written or corrupt file keeps the fleet we have
+    // (clearing first left every later call throwing, so byToken answered 500, not 401).
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(this.file, "utf8"));
+    } catch {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed)) {
+      // Remember this mtime so the warning is logged once; the next good write reloads.
+      this.loadedMtimeMs = mtime;
+      console.warn("[mesh] devices file unreadable; keeping the devices already loaded");
+      return;
+    }
     this.devices.clear();
-    for (const d of JSON.parse(fs.readFileSync(this.file, "utf8")) as MeshDevice[]) {
+    for (const d of parsed as MeshDevice[]) {
       this.devices.set(d.name, d);
     }
     this.loadedMtimeMs = mtime;

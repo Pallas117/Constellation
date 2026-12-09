@@ -71,12 +71,13 @@ import { createDataApiRouter, createOrgRouter, createPilotRequestHandler } from 
 import { EnvironmentHistory } from "./trust/environment.js";
 import { createEvidenceRouter } from "./trust/evidence-router.js";
 import { getL1Structures } from "./adapters/noaa-swpc.js";
+import { envNumber, envPort } from "./lib/env-number.js";
 
 const app = express();
 const cyberTiger = new CyberTigerDaemon();
 // What the backend starts on boot; GAU-228 parks some of it on small hosts (backend/lib/boot-switches.ts).
 const switches = bootSwitches();
-const selfHealer = new SelfHealerAgent({ proxyPort: Number(process.env.PROXY_PORT ?? 3001) });
+const selfHealer = new SelfHealerAgent({ proxyPort: envPort(process.env.PROXY_PORT, 3001) });
 
 // Forward self-healer events into CyberTiger event stream for HUD visibility
 selfHealer.on("heal-event", (evt) => {
@@ -753,11 +754,14 @@ trackLiveness(wsMmsRecon);
 
 type AuthedSocket = WebSocket & { auth?: AuthContext };
 
-let broadcastCount = 0;
+// One tick counter per topic: with a shared counter, SAT-mode throttling (every 3rd tick) could
+// starve one topic whenever the other was sent on interleaved ticks (bug sweep 2026-12-09 #6).
+const broadcastCounts = new Map<string, number>();
 
 function broadcast(wss: WebSocketServer, topic: string, payload: unknown): void {
   const link = linkGuardian.getStatus();
-  broadcastCount++;
+  const broadcastCount = (broadcastCounts.get(topic) ?? 0) + 1;
+  broadcastCounts.set(topic, broadcastCount);
 
   // Satellite (SAT) Mode Throttling: Only broadcast every 3rd tick (~3s frequency) to save bandwidth
   if (link.mode === "SAT" && broadcastCount % 3 !== 0) {
@@ -836,7 +840,7 @@ selfHealer.register({
   },
 });
 
-const swapIntervalMs = Number(process.env.SWAP_BALANCE_INTERVAL_MS ?? 45_000);
+const swapIntervalMs = envNumber(process.env.SWAP_BALANCE_INTERVAL_MS, 45_000, { min: 1_000 });
 let swapInterval: NodeJS.Timeout | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 let stopRetention: (() => void) | null = null;
@@ -844,7 +848,7 @@ let backendStarted = false;
 
 export async function startBackend(options?: { host?: string; port?: number }): Promise<{ app: express.Express; server: http.Server; host: string; port: number }> {
   const host = (options?.host ?? ((process.env.PROXY_HOST ?? "127.0.0.1").trim())) || "127.0.0.1";
-  const port = options?.port ?? Number(process.env.PROXY_PORT ?? 3001);
+  const port = options?.port ?? envPort(process.env.PROXY_PORT, 3001);
 
   if (server.listening) {
     const address = server.address();

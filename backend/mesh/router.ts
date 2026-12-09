@@ -5,6 +5,7 @@ import { BUNDLE_ID_RE, BundleStore, MAX_BUNDLE_BYTES, parseKeys } from "./bundle
 import { MeshStore, parseReport, type MeshDevice } from "./store.js";
 
 const ALLOWED_EXIT_COUNTRIES = new Set(["MY", "SG"]);
+const EXIT_NODE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MIN_REPORT_INTERVAL_MS = 10_000;
 const BUNDLE_UPLOADS_PER_MINUTE = 120;
 const MAX_STATUS_IDS = 512;
@@ -13,8 +14,9 @@ const MAX_STATUS_IDS = 512;
 export function exitNodesFromEnv(raw = process.env.MESH_EXIT_NODES ?? "") {
   return raw
     .split(",")
-    .map((entry) => entry.trim().split(":"))
-    .filter(([name, cc]) => name && ALLOWED_EXIT_COUNTRIES.has((cc ?? "").toUpperCase()))
+    .map((entry) => entry.split(":").map((part) => part.trim()))
+    // The name is printed into a tailscale command: tailnet machine names only.
+    .filter(([name, cc, ...rest]) => rest.length === 0 && EXIT_NODE_NAME_RE.test(name ?? "") && ALLOWED_EXIT_COUNTRIES.has((cc ?? "").toUpperCase()))
     .map(([name, cc]) => ({ name, country: cc.toUpperCase() }));
 }
 

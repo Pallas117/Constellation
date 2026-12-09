@@ -256,6 +256,8 @@ test("only MY/SG exit nodes are ever offered", () => {
     { name: "exit-sg-1", country: "SG" },
     { name: "exit-my-1", country: "MY" },
   ]);
+  // Spaces around parts are trimmed; names that are not tailnet machine names are dropped (sweep #8).
+  assert.deepEqual(exitNodesFromEnv(" exit-sg-1 : SG ,Exit SG:SG,x;rm -rf:MY,a:SG:extra,-bad:MY"), [{ name: "exit-sg-1", country: "SG" }]);
   const exitStep = onboardingSteps([]).find((s) => s.id === "exit-node")!;
   assert.equal(exitStep.pending, true);
 });
@@ -274,6 +276,18 @@ test("devices enrolled by another process (npm run mesh:enroll) are picked up an
   assert.equal(server.byToken(enrolled.token)?.name, "judith");
   server.record(server.byToken(enrolled.token)!, parseReport(okReport)!);
   assert.deepEqual(new MeshStore(file).list().map((d) => d.name), ["existing", "judith"]);
+
+  // A corrupt rewrite keeps the loaded fleet: tokens still resolve instead of throwing (sweep #3).
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, "{ half-written");
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    assert.equal(server.byToken(enrolled.token)?.name, "judith");
+    assert.equal(server.byToken("argo_wrong"), undefined);
+  } finally {
+    console.warn = warn;
+  }
 });
 
 type Onboarding = { canEnroll: boolean; canSeeTeam: boolean; steps: unknown[] };
