@@ -57,9 +57,9 @@ between the two with a backend writing to it makes `git checkout` refuse or over
 
 | Variable | Default | Secret | Purpose |
 |---|---|---|---|
-| `NODE_ENV` | unset | no | Set `production`: the sign-in bypass can never apply and only `ALLOWED_ORIGINS` are accepted (`backend/auth.ts`, `backend/server.ts`). The reference install does not set it, so production mode end to end is **UNVERIFIED**. |
+| `NODE_ENV` | unset | no | Set `production`: the sign-in bypass can never apply and (origins are exact-match whatever NODE_ENV is; see `ALLOWED_ORIGINS`) (`backend/auth.ts`, `backend/server.ts`). The reference install does not set it, so production mode end to end is **UNVERIFIED**. |
 | `PROXY_HOST` / `PROXY_PORT` | `127.0.0.1` / `3001` | no | Backend address. Keep loopback; the server warns on `0.0.0.0`. |
-| `ALLOWED_ORIGINS` | `http://localhost:8080,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8080` | no | Comma-separated origins allowed by CORS and sign-in. Include the exact URL people open. |
+| `ALLOWED_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001` | no | Comma-separated origins allowed by CORS, the WebSocket check and sign-in. Exact match only (`backend/lib/allowed-origins.ts`): include the exact URL people open; `*`, `null` and non-http(s) entries are ignored with a warning. |
 | `BETTER_AUTH_URL` | unset | no | The URL people open. Read by the better-auth library, which warns when it is unset. |
 | `BETTER_AUTH_SECRET` | unset | **yes** | Long random value that signs sessions. Read by better-auth itself, not by Gauss code; required in production per better-auth's documentation (**UNVERIFIED** here). |
 | `AUTH_REQUIRED` | `true` | no | Never set `false` outside your own machine: that bypass makes every visitor an admin. It is honoured only when `NODE_ENV` is `development` or `test`; unset, `production` or anything else keeps sign-in required. |

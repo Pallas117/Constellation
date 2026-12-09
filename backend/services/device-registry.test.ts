@@ -132,3 +132,18 @@ test("stored fingerprint signals are bounded (GAU-209)", () => {
   updateDeviceStatus(device.id, { fingerprintSignals: huge as Record<string, string | number> }, "owner");
   assert.equal(Object.keys(device.fingerprintSignals!).length, MAX_SIGNAL_KEYS);
 });
+
+test("rebalance does not refresh lastSeen or status of a healthy device (bug sweep 2026-12-09 #1)", async () => {
+  const { rebalanceDeviceNetwork } = await import("./device-swap-manager.js");
+  const device = registerDevice("u-rebalance", "fp-rebalance");
+  updateDeviceStatus(device.id, { status: "trusted" }, "proof");
+  updateDeviceTelemetry(device.id, telemetry());
+  const stale = "2026-01-01T00:00:00.000Z";
+  device.lastSeen = stale;
+  const { plan } = rebalanceDeviceNetwork();
+  const assignment = plan.assignments.find((a) => a.deviceId === device.id);
+  assert.ok(assignment, "the device is assigned");
+  assert.ok(assignment.score >= 45, `healthy telemetry scores >= 45 (got ${assignment.score})`);
+  assert.equal(device.lastSeen, stale, "an unchanged status must not look like a fresh sighting");
+  assert.equal(device.status, "trusted");
+});

@@ -704,15 +704,20 @@ const wsMmsRecon = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYL
  * the real client address (extractClientIp), and a caller on this machine (isDirectLocal) is never
  * auto-blocked, as on the HTTP path.
  */
-async function guardUpgrade(req: http.IncomingMessage): Promise<UpgradeDecision<AuthContext>> {
+async function guardUpgrade(req: http.IncomingMessage, knownPath: boolean): Promise<UpgradeDecision<AuthContext>> {
   // VC-011: the same blocklist, signature and rate-limit check as cyberTigerGuard. A blocked or
   // rate-limited address gets its socket destroyed with no response body.
   const inspected = cyberTiger.inspectRequest(req as unknown as express.Request);
   if (!inspected.allowed) return { allow: false, drop: true };
   const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : null;
   const { ip, local } = inspected;
-  const record = (status: 401 | 403) =>
+  const record = (status: 400 | 401 | 403) =>
     cyberTiger.recordResponse({ requestId: inspected.requestId, ip, local, method: "WS", path: (req.url ?? "/ws").split("?")[0], status });
+  // Screened above like any request, but no server handles this path: no auth lookup, plain 400.
+  if (!knownPath) {
+    record(400);
+    return { allow: false, status: 400 };
+  }
   if (!isAllowedOrigin(requestOrigin)) {
     record(403);
     return { allow: false, status: 403 };

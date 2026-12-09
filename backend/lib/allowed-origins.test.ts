@@ -17,6 +17,19 @@ test("VC-007: a configured ALLOWED_ORIGINS is used alone, trimmed", () => {
   assert.deepEqual(parseAllowedOrigins(""), []);
 });
 
+test("VC-007: entries are normalised to the browser's origin form; wildcard, null and non-http entries are dropped", () => {
+  const warnings: string[] = [];
+  const origins = parseAllowedOrigins(
+    "https://Gauss.Example/, http://127.0.0.1:8080/app, *, https://*.example.com, null, javascript:alert(1), ftp://x.example, https://u:p@x.example, not a url, https://gauss.example",
+    (m) => warnings.push(m),
+  );
+  assert.deepEqual(origins, ["https://gauss.example", "http://127.0.0.1:8080"]);
+  assert.equal(warnings.length, 7);
+  assert.ok(warnings.every((w) => w.startsWith("ALLOWED_ORIGINS: ignored")));
+  // A default port is dropped the way browsers send it.
+  assert.deepEqual(parseAllowedOrigins("https://gauss.example:443", () => undefined), ["https://gauss.example"]);
+});
+
 test("VC-007: only exact matches are allowed; no Origin header is allowed", () => {
   const set = new Set(["http://localhost:8080"]);
   assert.equal(originAllowed(undefined, set), true);

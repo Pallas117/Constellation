@@ -162,3 +162,40 @@ test("ws upgrades: a frame over maxPayload closes the connection with 1009 (REQ-
   });
   assert.equal(code, 1009);
 });
+
+test("ws upgrades: an unknown path is still screened by the guard; blocked drops, else 400 (VC-011)", async (t) => {
+  const server = http.createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  const known: boolean[] = [];
+  routeUpgrades(server, new Map([["/g", wss]]), async (req, knownPath) => {
+    known.push(knownPath);
+    if (req.headers["x-who"] === "blocked") return { allow: false, drop: true };
+    return { allow: true, context: "ctx" };
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    wss.close();
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as { port: number };
+  const status = (path: string, who: string) =>
+    new Promise<number | null>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { "x-who": who } });
+      ws.on("open", () => {
+        ws.terminate();
+        resolve(-1);
+      });
+      ws.on("unexpected-response", (_r, res) => {
+        res.resume();
+        resolve(res.statusCode ?? null);
+      });
+      ws.on("error", () => resolve(null));
+    });
+  // A guard that allows does not upgrade an unknown path: still 400.
+  assert.equal(await status("/nope", "ok"), 400);
+  // A blocked client gets no response on an unknown path either.
+  assert.equal(await status("/nope", "blocked"), null);
+  assert.deepEqual(known, [false, false], "the guard ran for both unknown-path upgrades, told the path is unknown");
+  assert.equal(wss.clients.size, 0);
+});

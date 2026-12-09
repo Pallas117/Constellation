@@ -17,13 +17,43 @@ export const DEFAULT_ALLOWED_ORIGINS: readonly string[] = [
   "http://127.0.0.1:3001",
 ];
 
+/**
+ * One ALLOWED_ORIGINS entry as the exact origin a browser sends (scheme://host[:port], lower-case
+ * host, no path or trailing slash), or null when it is not a single http(s) origin. Wildcards
+ * ("*", "https://*.example") and "null" are refused: better-auth would treat "*" as a pattern, and
+ * the "null" origin is sent by sandboxed iframes and file: pages, so neither can be exact.
+ */
+export function normalizeOrigin(entry: string): string | null {
+  const value = entry.trim();
+  if (!value || value.includes("*") || value.toLowerCase() === "null") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 /** Parse a comma-separated ALLOWED_ORIGINS value; unset means the explicit dev list above. */
-export function parseAllowedOrigins(raw: string | undefined = process.env.ALLOWED_ORIGINS): string[] {
+export function parseAllowedOrigins(
+  raw: string | undefined = process.env.ALLOWED_ORIGINS,
+  warn: (message: string) => void = (message) => console.warn(message),
+): string[] {
   if (raw === undefined) return [...DEFAULT_ALLOWED_ORIGINS];
-  return raw
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const origins: string[] = [];
+  for (const entry of raw.split(",")) {
+    if (!entry.trim()) continue;
+    const origin = normalizeOrigin(entry);
+    if (origin === null) {
+      // The entry text is operator config, not a secret; length-capped so a bad value can't flood the log.
+      warn(`ALLOWED_ORIGINS: ignored "${entry.trim().slice(0, 80)}" (only exact http(s) origins; no "*" or "null")`);
+      continue;
+    }
+    if (!origins.includes(origin)) origins.push(origin);
+  }
+  return origins;
 }
 
 /**
