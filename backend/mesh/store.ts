@@ -706,6 +706,9 @@ export function parseReport(body: unknown, now = new Date()): MeshReport | null 
 export class MeshStore {
   private devices = new Map<string, MeshDevice>();
   private loadedMtimeMs = -1;
+  /** Set while the devices file won't parse; persist() refuses to write so a bad hand edit is never overwritten (PR #399 B1). */
+  private fileUnreadable = false;
+  private refusalLogged = false;
 
   constructor(private readonly file: string | null) {
     this.reloadIfChanged();
@@ -731,9 +734,12 @@ export class MeshStore {
     if (!Array.isArray(parsed)) {
       // Remember this mtime so the warning is logged once; the next good write reloads.
       this.loadedMtimeMs = mtime;
+      this.fileUnreadable = true;
       console.warn("[mesh] devices file unreadable; keeping the devices already loaded");
       return;
     }
+    this.fileUnreadable = false;
+    this.refusalLogged = false;
     this.devices.clear();
     for (const d of parsed as MeshDevice[]) {
       this.devices.set(d.name, d);
@@ -861,6 +867,12 @@ export class MeshStore {
 
   private persist(): void {
     if (!this.file) return;
+    if (this.fileUnreadable) {
+      // Writing now would replace the operator's (broken) edit with the stale fleet: undo a revocation, lose the evidence.
+      if (!this.refusalLogged) console.warn("[mesh] devices file unreadable; not saving device changes until it is fixed");
+      this.refusalLogged = true;
+      return;
+    }
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify([...this.devices.values()], null, 2), { mode: 0o600 });

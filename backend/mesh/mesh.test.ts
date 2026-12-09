@@ -290,6 +290,48 @@ test("devices enrolled by another process (npm run mesh:enroll) are picked up an
   }
 });
 
+test("an unreadable devices file is never overwritten, and a fixed file's revocation takes effect (PR #399 B1)", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mesh-")), "devices.json");
+  const store = new MeshStore(file);
+  const a = store.enroll("device-a", "u");
+  const b = store.enroll("device-b", "u");
+  assert.ok("token" in a && "token" in b);
+
+  // An operator hand-edits the file to remove device-b and leaves a syntax error.
+  await new Promise((r) => setTimeout(r, 20)); // distinct mtime
+  const corrupt = JSON.stringify([a.device], null, 2).slice(0, -2) + ",,]";
+  fs.writeFileSync(file, corrupt);
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(" "));
+  try {
+    const devA = store.byToken(a.token);
+    assert.equal(devA?.name, "device-a"); // the loaded fleet is kept
+    store.record(devA!, parseReport(okReport)!);
+    store.record(devA!, parseReport(okReport)!);
+    // (1) The corrupt file, the operator's edit and the evidence, is untouched on disk.
+    assert.equal(fs.readFileSync(file, "utf8"), corrupt);
+    // (2) The log says the file is unreadable and that the store is not writing it.
+    assert.ok(warnings.some((w) => /unreadable/.test(w)), `no 'unreadable' warning in ${JSON.stringify(warnings)}`);
+    assert.ok(warnings.some((w) => /not sav/i.test(w)), `no 'not saving' warning in ${JSON.stringify(warnings)}`);
+    assert.equal(warnings.filter((w) => /not sav/i.test(w)).length, 1, "the refusal is logged once");
+  } finally {
+    console.warn = warn;
+  }
+
+  // (3) The operator fixes the file to contain only device-a: device-b's token stops authenticating.
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, JSON.stringify([a.device], null, 2));
+  assert.equal(store.byToken(b.token), undefined);
+  assert.equal(store.byToken(a.token)?.name, "device-a");
+  // Writes resume once the file is readable again.
+  store.record(store.byToken(a.token)!, parseReport(okReport)!);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((d: { name: string }) => d.name), ["device-a"]);
+});
+
 type Onboarding = { canEnroll: boolean; canSeeTeam: boolean; steps: unknown[] };
 
 test("onboarding is for staff and above, and tells the page whether team status is visible", async () => {
