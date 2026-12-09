@@ -22,6 +22,7 @@ const MeshDashboard = lazy(() => import("./pages/MeshDashboard"));
 const ApiKeys = lazy(() => import("./pages/ApiKeys"));
 const Evidence = lazy(() => import("./pages/Evidence"));
 const LogWiring = lazy(() => import("./pages/LogWiring"));
+const AccountSecurity = lazy(() => import("./pages/AccountSecurity"));
 
 const queryClient = new QueryClient();
 
@@ -96,6 +97,15 @@ function AppRoutes() {
             element={
               <ProtectedRoute minRole="user">
                 <LogWiring />
+              </ProtectedRoute>
+            }
+          />
+          {/* Passkeys for the signed-in account (GAU-235) */}
+          <Route
+            path="/account/security"
+            element={
+              <ProtectedRoute minRole="user">
+                <AccountSecurity />
               </ProtectedRoute>
             }
           />

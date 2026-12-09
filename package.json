@@ -42,7 +42,7 @@
     "test:physics": "node --import tsx --test \"frontend/src/lib/physics/**/*.test.ts\"",
     "test:backend:harness": "node --import tsx --import ./backend/test-setup.ts --test backend/server.harness.test.ts",
     "test:argo-e2e": "tsx scripts/argo-relay-e2e.ts",
-    "test:ops": "bash scripts/ops/gauss-services.test.sh && bash scripts/ops/vps/vps-kit.test.sh && bash scripts/ops/talos/talos-kit.test.sh && bash scripts/dev/dev-tools.test.sh && ARGO_SHORT=1 bash tools/argo/check.sh",
+    "test:ops": "bash scripts/ops/gauss-services.test.sh && bash scripts/ops/vps/vps-kit.test.sh && bash scripts/ops/talos/talos-kit.test.sh && bash scripts/dev/dev-tools.test.sh && bash scripts/ops/auth-backup.test.sh && ARGO_SHORT=1 bash tools/argo/check.sh",
     "test:argo": "bash tools/argo/check.sh",
     "ci:argo": "bash tools/argo/ci-local.sh",
     "test:ui": "playwright test",
@@ -91,6 +91,8 @@
     "smoke:website": "node website/tools/smoke.mjs"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.29",
+    "@better-auth/passkey": "1.7.29",
     "@fontsource/ibm-plex-sans": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@radix-ui/react-dialog": "^1.3.1",
@@ -105,7 +107,7 @@
     "@tanstack/react-query": "^5.108.4",
     "@types/better-sqlite3": "^7.6.13",
     "@types/three": "^0.187.0",
-    "better-auth": "^1.7.28",
+    "better-auth": "1.7.29",
     "better-sqlite3": "^12.8.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
