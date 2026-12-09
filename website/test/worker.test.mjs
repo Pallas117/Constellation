@@ -22,7 +22,8 @@ import { formatIn, isUnsocial, offsetLabel, pickedZone, renderPlanner, tzOffset,
 import { listCalls, rsvp, saveCall } from "../worker/calls.js";
 import { PROGRAMMES_URL, newsJson, programmesCsv, ukriXml, uksaAtom } from "./fixtures/opportunities.mjs";
 import { collect, interestsFor, rank, tagsOf } from "../worker/opportunities.js";
-import { FEEDBACK_DAYS, NEED_MAX, feedbackSummary, listFeedback } from "../worker/feedback.js";
+import { CONTACT } from "../worker/release.js";
+import { EMAIL_QUESTIONS, FEEDBACK_DAYS, NEED_MAX, feedbackSummary, listFeedback } from "../worker/feedback.js";
 
 const pub = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 const MIN = 60_000;
@@ -1638,13 +1639,55 @@ test("feedback admin: only ADMIN_EMAILS see the list and the weekly summary; val
   assert.match(await (await send(env, await as(access, "boss@example.test", "/app/admin/"))).text(), /href="\/app\/admin\/feedback\/"/);
 });
 
-test("public release: no feedback card on the pages, and POST /api/feedback answers 404", async () => {
-  for (const path of ["/gauss/", "/gauss/evidence/", "/gauss/evidence/?feedback=sent"]) {
-    const html = await (await call(path)).text();
-    assert.ok(!html.includes('id="feedback"'), path);
-    assert.ok(html.includes("<!--live:feedback--><!--/live:feedback-->"), path);
+const slot = (html) => html.match(/<!--live:feedback-->([\s\S]*?)<!--\/live:feedback-->/)[1];
+const mailtoOf = (html) => slot(html).match(/<a class="btn" href="([^"]+)"/)[1].replaceAll("&amp;", "&");
+
+test("public release: the feedback slot is an email route (questions + mailto, no form), and POST /api/feedback answers 404", async () => {
+  for (const [path, page] of [["/gauss/", "replay"], ["/gauss/evidence/", "evidence"], ["/gauss/evidence/?feedback=sent", "evidence"]]) {
+    const card = slot(await (await call(path)).text());
+    assert.match(card, /<p class="k">FEEDBACK<\/p>/, path);
+    assert.ok(!/<form|<input|<textarea|action=/.test(card), `no form in ${path}`);
+    for (const q of EMAIL_QUESTIONS) assert.ok(card.includes(q), `${path}: ${q}`);
+    const url = new URL(mailtoOf(await (await call(path)).text()));
+    assert.equal(url.protocol + url.pathname, `mailto:${CONTACT}`);
+    assert.equal(url.searchParams.get("subject"), `Gauss feedback · ${page} · src none`);
+    const body = url.searchParams.get("body");
+    for (const q of EMAIL_QUESTIONS) assert.ok(body.includes(`${q}\n`), q);
+    assert.equal(body.split("\n").filter((l) => l && !EMAIL_QUESTIONS.includes(l)).length, 0, "no answers prefilled");
   }
   assert.equal((await call("/api/feedback", { method: "POST", headers: { origin: "https://lightbound.space", "content-type": "application/x-www-form-urlencoded" }, body: "page=gauss&answer=yes" })).status, 404);
+  assert.equal((await call("/api/feedback", { method: "POST", headers: { origin: "https://lightbound.space", "content-type": "application/x-www-form-urlencoded" }, body: "page=gauss&answer=yes&src=i07" })).status, 404);
+});
+
+test("public release: a valid ?src tag goes only into the mailto subject (encoded); malformed tags are dropped", async () => {
+  const html = await (await call("/gauss/?src=i07")).text();
+  assert.match(slot(html), /subject=Gauss%20feedback%20%C2%B7%20replay%20%C2%B7%20src%20i07&amp;body=/);
+  assert.equal(new URL(mailtoOf(html)).searchParams.get("subject"), "Gauss feedback · replay · src i07");
+  assert.ok(!new URL(mailtoOf(html)).searchParams.get("body").includes("i07"), "tag only in the subject");
+  for (const bad of ["%3Cscript%3E", "I07", "a%20b", "x".repeat(30), "-i07", "i07%26body%3Dhi", "%22onx%3D"]) {
+    const page = await (await call(`/gauss/evidence/?src=${bad}`)).text();
+    assert.equal(new URL(mailtoOf(page)).searchParams.get("subject"), "Gauss feedback · evidence · src none", bad);
+    assert.ok(!slot(page).includes("<script>") && !slot(page).includes('"onx'), bad);
+  }
+});
+
+test("feedback (full): ?src becomes a hidden field, is stored on the record and in its metadata, and summary.txt counts it", async () => {
+  const { env, access } = await appEnv();
+  const card = await (await send(env, new Request("https://lightbound.space/gauss/?src=i07"))).text();
+  assert.match(card, /<input type="hidden" name="src" value="i07">/);
+  assert.ok(!(await (await send(env, new Request("https://lightbound.space/gauss/?src=%3Cb%3E"))).text()).includes('name="src"'), "malformed tag: no field");
+  await send(env, post("/api/feedback", { ...fb, src: "i07" }));
+  await send(env, post("/api/feedback", { ...fb, page: "gauss", answer: "yes", src: "i07" }));
+  await send(env, post("/api/feedback", { ...fb, answer: "no", src: "<script>" }));
+  await send(env, post("/api/feedback", { ...fb, answer: "no" }));
+  const items = await listFeedback(env);
+  assert.deepEqual(items.map((i) => i.src ?? "").sort(), ["", "", "i07", "i07"]);
+  const stored = [...env.DATA.map.entries()].filter(([k]) => k.startsWith("fb:")).map(([, v]) => JSON.parse(v.v));
+  assert.deepEqual(stored.map((i) => i.src ?? "").sort(), ["", "", "i07", "i07"], "malformed tag dropped from the record");
+  const txt = await (await send(env, await as(access, "boss@example.test", "/app/admin/feedback/summary.txt"))).text();
+  assert.match(txt, /^By tag: i07 2, none 2$/m);
+  const retry = await (await send(env, post("/api/feedback", { ...fb, answer: "maybe", src: "i07" }))).text();
+  assert.match(retry, /<input type="hidden" name="src" value="i07">/, "kept when the page is shown again");
 });
 
 test("feedback: list metadata fits KV's 1 KiB even for a 500-character multibyte answer, and says when it was cut", async () => {
@@ -1654,6 +1697,8 @@ test("feedback: list metadata fits KV's 1 KiB even for a 500-character multibyte
   const meta = env.DATA.map.get(key).meta;
   assert.ok(new TextEncoder().encode(JSON.stringify(meta)).length <= 1024);
   assert.equal(meta.cut, true);
+  await send(env, post("/api/feedback", { ...fb, need: "é".repeat(NEED_MAX), email: "a".repeat(60) + "@example.test", emailConsent: "yes", src: "a".repeat(24) }));
+  for (const [k, v] of env.DATA.map) if (k.startsWith("fb:")) assert.ok(new TextEncoder().encode(JSON.stringify(v.meta)).length <= 1024, "with a tag too");
   assert.equal(JSON.parse(env.DATA.map.get(key).v).need.length, NEED_MAX, "the full answer is kept in the value");
   assert.match(feedbackSummary(await listFeedback(env)), /\[\.\.\.\]$/m);
 });

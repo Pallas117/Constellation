@@ -4,7 +4,7 @@
 //   /gauss/                 plans (from tiers.js) and the Constellation door's next launch
 //   /constellation/         launch schedule, space weather, and the Gauss door's readout
 //   /gauss/apply/, /constellation/apply/   application forms (plan preselected, "received" state)
-//   /gauss/evidence/        the sample evidence report; with /gauss/ it carries the feedback card (full release)
+//   /gauss/evidence/        the sample evidence report; with /gauss/ it carries the feedback card (an email route in public)
 //   /constellation/time/    public time-zone planner for group calls (no data stored)
 //   /education/             Gauss for Education; its buttons follow EDU_SALES and EDU_STAFF_PRICE
 //   /constellation/workshops/  ask for an ethics, resilience or tech-leadership workshop for a team
@@ -21,7 +21,7 @@ import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
 import { cleanPlan, cleanSrc, handleApply, renderApplyForm, renderContact, renderSent } from "./forms.js";
 import { handleApp } from "./app.js";
-import { handleFeedback, renderFeedbackCard } from "./feedback.js";
+import { handleFeedback, renderFeedbackCard, renderFeedbackEmail } from "./feedback.js";
 import { handleWebhook } from "./stripe.js";
 import { withSecurity } from "./headers.js";
 import { forRelease, isFull } from "./release.js";
@@ -34,8 +34,11 @@ const applyPage = (kind) => () => ({
     return url.searchParams.get("sent") === "1" ? renderSent(kind) : renderApplyForm(kind, { plan, src });
   },
 });
-// The feedback card (feedback.js): full release only; a public release leaves the slot empty.
-const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
+// The feedback card (feedback.js): a form in the full release; a public release shows the questions and a mailto.
+const feedbackCard = (page) => (f, t, url, env) => {
+  const src = cleanSrc(url.searchParams.get("src") ?? "");
+  return isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent", src) : renderFeedbackEmail(page, src);
+};
 const LIVE_PAGES = {
   "/": () => ({}), // the landing page carries no readouts (they live on /gauss/ and /constellation/); filled for the release blocks
   "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
