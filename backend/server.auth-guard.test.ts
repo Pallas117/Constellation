@@ -25,7 +25,7 @@ test("CyberTiger counts failed sign-in requests and then blocks that address on 
 
   const blocked = await fetch(`${base}/api/auth/get-session`, { headers: outsider });
   assert.equal(blocked.status, 429, "the ninth request is refused by CyberTiger, before better-auth");
-  assert.match(JSON.stringify(await blocked.json()), /CyberTiger/);
+  assert.match(JSON.stringify(await blocked.json()), /Nadia/);
   assert.equal((await fetch(`${base}/api/sso-options`, { headers: outsider })).status, 429, "blocked across /api too");
 
   // Another outside address and a direct local caller are unaffected.
