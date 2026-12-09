@@ -208,7 +208,8 @@ limited() { # limited <seconds> <command...>: run it in its own process group; p
 # Gatebox (GAU-207 sizing, GAU-223): an Oracle Always Free VM on the tailnet runs the Linux-portable
 # gates (npm ci, npm test, quality:full, build) on the exact commit, fetched from public GitHub, through
 # the gate user's forced command (scripts/ops/gatebox/cloud-init.yaml). The ops tests and the VCRM need
-# macOS, so a deploy record still comes from this Mac; the gatebox screens first, so a commit that fails
+# macOS, so a deploy record comes from this Mac, or from the gatebox's full gate with merge and ops trust
+# (`--from-box`, below); the gatebox screens first, so a commit that fails
 # there is FAILED without taking this Mac's memory (16 of 70 guarded gate runs failed, 29 Oct-5 Nov,
 # `argo scale`). Off unless a host is set: GAUSS_GATEBOX or one line in $WATCH_DIR/gatebox (a tailnet name).
 # gatebox_load reads both lines; the runner calls it again for every request (24 Nov: a runner started
@@ -234,8 +235,8 @@ TAILSCALE="${GAUSS_TAILSCALE:-tailscale}"
 # that need this Mac are small). With "merge" (GAUSS_GATEBOX_TRUST, or the second line of
 # $WATCH_DIR/gatebox), a merge-train request (--pr) the gatebox passed on its exact head runs only
 # test:ops here, as a small job that may start on battery and at memory warn, and the train may then
-# merge it under its usual rules. It writes NO deploy record: `deploy` still needs the full gates on
-# this Mac (the VCRM is checked here). Anything else (no --pr, gatebox unreachable, a pass line that
+# merge it under its usual rules. It writes NO deploy record: `deploy` needs the full gates on this Mac,
+# or a `--from-box` record from the gatebox's full gate (which also needs "ops" below; REQ-OPS-018). Anything else (no --pr, gatebox unreachable, a pass line that
 # does not name the commit) runs the full gates here, as before. Off by default.
 # Ops tests on the gatebox too (GAU-239, 25 Nov: after a gatebox pass the ops step here still waited for
 # memory, swap > 4 GB). With "ops" as well (GAUSS_GATEBOX_OPS, or the third line of $WATCH_DIR/gatebox), a
@@ -259,6 +260,8 @@ GATES_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-0}"
 # so a candidate's code never runs on this Mac (GAU-258). The commit must be on origin/main when queued and
 # again when the record is written; deploy checks that a third time. Anything less (unreachable, v3 box, no
 # browser dir, a line that names another commit or tree) is ERROR with no record: then gate it here.
+# Needs both trust lines, "merge" and "ops" (gatebox_ops), checked at enqueue and again by the runner before
+# the gatebox is asked (#394 review B2, 9 Dec 2026): a host-only file is screening only, never a deploy record.
 gatebox_load() { # gatebox_load: set GATEBOX (addresses), GATEBOX_TRUST and GATEBOX_OPS from the environment or $WATCH_DIR/gatebox, as they are now
   GATEBOX="${GAUSS_GATEBOX:-$(head -1 "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
   GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-$(sed -n 2p "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
@@ -1422,6 +1425,7 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
   if [ -n "$frombox" ]; then # a deploy record from the gatebox: merged code only (checked again before the record is written)
     [ -z "$pr" ] || { echo "--from-box is for deploy records of commits on origin/main, not for PRs (--pr)" >&2; return 2; }
+    gatebox_ops || { echo "Refused: --from-box needs the gatebox file's merge and ops trust lines (lines 2 and 3 of $WATCH_DIR/gatebox, or GAUSS_GATEBOX_TRUST=merge and GAUSS_GATEBOX_OPS=ops); a deploy record is more trust than a merge. To gate it on this Mac: gates enqueue ${sha:0:7}" >&2; return 1; }
     gates_on_main "$G_REPO" "$sha" || { echo "Refused: ${sha:0:7} is not on origin/main; a gatebox deploy record is for merged code only." >&2; return 1; }
   fi
   [ -z "$final" ] || rm -f "$GATES_DIR/held/$pr" # the wait is over: this run is the one before the merge
@@ -2195,6 +2199,11 @@ gates_on_main() { # gates_on_main <git dir> <sha>: 0 when <sha> is on origin/mai
 gates_from_box() { # gates_from_box <request> <sha> <tree> <run token>: the deploy record from the gatebox's full gate; nothing runs here
   local req=$1 sha=$2 tree=$3 tok=$4 repo by rc=0 out why att GATES_FROM_BOX=1
   repo=$(req_get "$req" repo); by=$(req_get "$req" by)
+  # Trust may have gone since the request was queued (#394 review B2): no record, and the gatebox is not asked.
+  if ! gatebox_ops; then
+    rm -f "$req"; gates_result "$sha" "$tree" ERROR "from box: gatebox not trusted for deploy records (needs the merge and ops lines of the gatebox file); nothing ran. To gate it on this Mac: gates enqueue ${sha:0:7}"
+    return 1
+  fi
   if ! gates_on_main "$repo" "$sha" || [ "$(git --git-dir="$repo" rev-parse -q --verify "$sha^{tree}" 2>/dev/null)" != "$tree" ]; then
     rm -f "$req"; gates_result "$sha" "$tree" ERROR "from box: ${sha:0:7} is not on origin/main (a gatebox deploy record is for merged code only); nothing ran"
     return 1

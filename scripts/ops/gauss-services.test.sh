@@ -1244,12 +1244,13 @@ printf 'gatebox\nmerge\nops\n' >"$WD/gatebox"; out=$(run gates result status 2>&
 [[ "$out" == *"after the ops tests, there when it has the tools, else here (no deploy record)"* ]]
 expect "gates result status: the third line of the gatebox file turns on the ops tests there" $?
 # Deploy records from the gatebox (3 Dec 2026): `gates record --from-box <sha>` for a commit on origin/main; the
-# runner asks for "full" and writes the record by tree from the log; nothing runs here.
+# runner asks for "full" and writes the record by tree from the log; nothing runs here. It needs the gatebox
+# file's "merge" and "ops" trust lines (REQ-OPS-018), so gbf() sets both; the trust-off cases follow the loop.
 OLDMAIN=$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)
 fb() { (cd "$LIVE" && run gates "$@" 2>&1); }
-gbf() { GAUSS_GATEBOX=gatebox GBRC=${GBRC:-say0} GBOPS=${GBOPS:-pass} "$@"; }
+gbf() { GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TRUST=merge GAUSS_GATEBOX_OPS=ops GBRC=${GBRC:-say0} GBOPS=${GBOPS:-pass} "$@"; }
 F1=$(tc "$OLDMAIN" fb1.txt fb1); F2=$(tc "$OLDMAIN" fb2.txt fb2); g push -q origin "$F1:refs/heads/main" && g fetch -q origin
-out=$(fb record --from-box "$F1"); grep -q "^frombox=1\$" "$GQ"/*.req && grep -q "^sha=$F1\$" "$GQ"/*.req; expect "from box: gates record --from-box queues a commit on origin/main" $?
+out=$(gbf fb record --from-box "$F1"); grep -q "^frombox=1\$" "$GQ"/*.req && grep -q "^sha=$F1\$" "$GQ"/*.req; expect "from box: gates record --from-box queues a commit on origin/main" $?
 out=$(GBFULL=pass GBTREE=$(tree_of "$F1") gbf run gates run 2>&1)
 grep -q "^ssh .*gate@gatebox Pallas117/Constellation $F1 full run=[0-9a-f]*\$" "$T/actions" && ! grep -q '^heavy ' "$T/actions" && ! grep -q '^npm ' "$T/actions" \
   && grep -q "^[^ ]* $F1 [^ ]* PASSED .*npm test 12/12, test:ops 7 passed, build ok, quality ok, VCRM 9/9.*deploy record from gatebox gatebox" "$GR" && [ -z "$(ls "$GQ")" ]
@@ -1257,7 +1258,7 @@ expect "from box: a full pass on the gatebox writes the deploy record; nothing r
 (cd "$LIVE" && run gates passed "$F1" >/dev/null 2>&1) && ! (cd "$LIVE" && run gates passed "$F2" >/dev/null 2>&1) \
   && python3 -Ic 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["via"]=="gatebox" and r["tree"]==sys.argv[2] and r["sha"]==sys.argv[3] else 1)' "$WD/gates/$(tree_of "$F1").json" "$(tree_of "$F1")" "$F1"
 expect "from box: gates passed succeeds for that commit's tree only" $?
-n=$(wc -l <"$GR"); out=$(fb record --from-box "$F2"); rc=$?
+n=$(wc -l <"$GR"); out=$(gbf fb record --from-box "$F2"); rc=$?
 [ $rc = 1 ] && [[ "$out" == *"not on origin/main"* ]] && [ -z "$(ls "$GQ")" ] && [ "$(wc -l <"$GR")" = "$n" ]
 expect "from box: a commit not on origin/main is refused at enqueue" $?
 (cd "$LIVE" && run gates enqueue "$F2" >/dev/null 2>&1); echo frombox=1 >>"$(ls "$GQ"/*.req)"
@@ -1267,7 +1268,7 @@ grep -q "^[^ ]* $F2 [^ ]* ERROR from box: ${F2:0:7} is not on origin/main" "$GR"
 expect "from box: the runner checks origin/main again; a request for another commit gets no record and nothing runs" $?
 ok=0; for case in fail skip tree vcrm opsfail down; do
   Fx=$(tc "$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)" "fb-$case.txt" "$case"); g push -q origin "$Fx:refs/heads/main" && g fetch -q origin
-  (cd "$LIVE" && run gates enqueue "$Fx" --from-box >/dev/null 2>&1)
+  (cd "$LIVE" && gbf run gates enqueue "$Fx" --from-box >/dev/null 2>&1)
   case $case in opsfail) out=$(GBOPS=fail GBFULL=pass GBTREE=$(tree_of "$Fx") gbf run gates run 2>&1) ;; down) out=$(GBRC=255 GBFULL=pass gbf run gates run 2>&1) ;;
     *) out=$(GBFULL=$case GBTREE=$(tree_of "$Fx") gbf run gates run 2>&1) ;; esac
   want=ERROR; { [ "$case" = fail ] || [ "$case" = opsfail ]; } && want=FAILED
@@ -1275,6 +1276,24 @@ ok=0; for case in fail skip tree vcrm opsfail down; do
     && ! grep -q '^npm ' "$T/actions" && [ -z "$(ls "$GQ")" ] && ! grep -q -- "-key gatebox-fallback" "$T/log" || { echo "  case $case: $(grep " $Fx " "$GR" | tail -1 | cut -d' ' -f4-)"; ok=1; }
 done; [ $ok = 0 ]
 expect "from box: a failure there, a skipped or older full gate, another tree, a short VCRM or an unreachable box: no record, nothing here" $?
+# B2 (#394 review): a deploy record is the strongest trust in the gatebox file, so a host-only (screen only) or
+# merge-only file never gets one: refused at enqueue, and ERROR in the runner if trust went after it was queued.
+Ft=$(tc "$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)" fb-trust.txt trust); g push -q origin "$Ft:refs/heads/main" && g fetch -q origin
+n=$(wc -l <"$GR"); ok=0
+for tr in "" merge; do
+  out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TRUST=$tr GAUSS_GATEBOX_OPS= fb record --from-box "$Ft"); rc=$?
+  [ $rc = 1 ] && [[ "$out" == *"Refused: --from-box needs the gatebox file's merge and ops trust lines"* ]] && [ -z "$(ls "$GQ")" ] || { echo "  trust '$tr': rc=$rc $out"; rm -f "$GQ"/*.req; ok=1; }
+done; [ $ok = 0 ] && [ "$(wc -l <"$GR")" = "$n" ]
+expect "from box: a host-only or merge-only gatebox file is refused at enqueue; nothing is queued" $?
+ok=0
+for tr in "" merge; do
+  (cd "$LIVE" && gbf run gates enqueue "$Ft" --from-box >/dev/null 2>&1); [ -n "$(ls "$GQ")" ] || ok=1
+  out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TRUST=$tr GAUSS_GATEBOX_OPS= GBRC=say0 GBOPS=pass GBFULL=pass GBTREE=$(tree_of "$Ft") run gates run 2>&1)
+  [[ "$(grep " $Ft " "$GR" | tail -1)" == *" ERROR from box: gatebox not trusted for deploy records"* ]] && [ ! -f "$WD/gates/$(tree_of "$Ft").json" ] \
+    && ! grep -q '^ssh ' "$T/actions" && ! grep -q '^heavy ' "$T/actions" && ! grep -q '^npm ' "$T/actions" && [ -z "$(ls "$GQ")" ] \
+    || { echo "  trust '$tr': $(grep " $Ft " "$GR" | tail -1 | cut -d' ' -f4-)"; rm -f "$GQ"/*.req; ok=1; }
+done; [ $ok = 0 ]
+expect "from box: trust removed after enqueue: the runner ends ERROR with no record and no ssh to the gatebox" $?
 g push -q -f origin "$OLDMAIN:refs/heads/main" && g fetch -q origin
 # The forced command on the gatebox: one copy in the repo, the same in cloud-init; it refuses unknown options.
 GR_RUN="$(dirname "$SCRIPT")/gatebox/gauss-gate-run"
