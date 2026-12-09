@@ -1,10 +1,13 @@
 # Always-on VPS: Gauss hub + Argo relay peer (tailnet only)
 
-Status: **kit only, not yet run anywhere.** Josh creates the account and the VM, then runs one command. Nothing
+Status: **kit only, not yet run anywhere.** Target (GAU-282, Josh 8 Dec 2026): DigitalOcean LON1 Ubuntu LTS droplet
+`gauss-hub`, tailnet only. Ashwin runs the kit; Josh approves the tailnet login. The cutover from Judith is in
+[§9](#9-cutover-from-judith-gau-282). Josh creates the account and the VM, then runs one command. Nothing
 here creates an account, a token or a webhook, and no secret is in this folder (the Tailscale key is pasted at run
 time). Plan source: Linear GAU-223 ("Gates + always-on hub"); design of the relay: [`docs/ARGO_DTN.md`](../../../docs/ARGO_DTN.md).
 
-What you get: the Gauss backend on `127.0.0.1:3001` (put on the tailnet by `tailscale serve`, HTTPS), plus Argo as
+What you get: the Gauss web app and backend on one tailnet origin, `https://gauss-hub.<tailnet>.ts.net` (`tailscale serve`
+serves the built app at `/` and proxies `/api`, `/ws` and `/health` to the backend on `127.0.0.1:3001`), plus Argo as
 device `vps`, a store-and-forward peer. The laptop (a Mac) sends it files; the hub keeps ciphertext while either end is away.
 This is the one place a drop-out is survivable even when the Mac's own hub is asleep.
 
@@ -39,20 +42,20 @@ Honest reading, for Josh's rule "Always Free with no card charges, or not at all
 
 ## 3. Josh's steps
 
-**A. Create the VM (you, in Oracle's console).** Ubuntu 24.04 LTS (or newest LTS), shape `VM.Standard.A1.Flex`, 2 OCPU / 12 GB (or less), your SSH public key. Optional: paste [`cloud-init.yaml`](cloud-init.yaml) as user-data (it installs git and clones this public repo; no secrets).
+**A. Create the VM.** GAU-282: DigitalOcean, region LON1, Ubuntu 24.04 LTS (or newest LTS), Basic 2 vCPU / 4 GB, the runner's SSH public key, name `gauss-hub`. (Oracle, as in §1, also works.) Optional: paste [`cloud-init.yaml`](cloud-init.yaml) as user-data (it installs git and clones this public repo as root; no secrets; `bootstrap.sh` hands that clone to the `gauss` user).
 
-**B. Make a Tailscale auth key (you, in the Tailscale admin console).** Settings > Keys > Generate auth key: **one-use, not reusable, expires in 1 day**, optionally tagged. Do not paste it into chat, a ticket or a file.
-Also check Tailscale admin > DNS > **HTTPS Certificates** is enabled (needed for `tailscale serve --https`).
+**B. Joining the tailnet: no key (recommended).** At the bootstrap's hidden key prompt just press Enter. `tailscale up` prints a login URL; the runner sends that URL to Josh, who opens it signed in to the Tailscale admin console and approves the machine. The script waits up to 10 minutes (`TS_LOGIN_WAIT`), checks `tailscale ip -4` answers, and stops with a clear message if the login was not approved (run it again for a fresh URL). No key is handed to anyone.
+Alternative: Josh makes a **one-use, not reusable, 1-day** auth key (Settings > Keys) and types it himself at the hidden prompt. Never paste it into chat, a ticket or a file; the script never prints, logs or keeps it.
+Either way, Tailscale admin > DNS > **HTTPS Certificates** must be enabled (needed for `tailscale serve --https`).
 
-**C. Run one command, once, on the VM** (SSH to its public IP this one time):
+**C. Run one command, once, on the VM** (SSH to its public IP this one time). The repo must already be at `/opt/gauss/src` from cloud-init (step A); without cloud-init, fetch just the script to a temp folder and let it clone (it clones as `gauss`):
 
 ```bash
-git clone https://github.com/Pallas117/Constellation.git /opt/gauss/src 2>/dev/null || true   # skipped if cloud-init did it
 sudo bash /opt/gauss/src/scripts/ops/vps/bootstrap.sh --dry-run     # read what it will do; changes nothing
-sudo bash /opt/gauss/src/scripts/ops/vps/bootstrap.sh               # pastes the key at a hidden prompt
+sudo bash /opt/gauss/src/scripts/ops/vps/bootstrap.sh               # Enter at the key prompt, send Josh the login URL
 ```
 
-It joins the tailnet as `gauss-hub`, installs Node and Go (checked against nodejs.org's `SHASUMS256.txt` and go.dev's sha256), builds Argo from source into `/usr/local/bin/argo`, starts the hub on 127.0.0.1, runs `tailscale serve`, enrols Argo as device `vps`, and **last** turns the firewall on (deny incoming except `tailscale0`). It prints the VPS's own key fingerprint; write it down. It is safe to re-run (for example after enabling HTTPS certificates).
+It joins the tailnet as `gauss-hub`, installs Node 26.13.0 (pinned in [`node-version`](node-version), as on Judith) and Go (checked against nodejs.org's `SHASUMS256.txt` and go.dev's sha256), hands a root-owned clone to `gauss` and deepens a shallow one, builds the web app (same-origin) and Argo, writes `/etc/gauss/hub.env` (secrets generated there, data paths under `/var/lib/gauss`, passkeys for the tailnet name), starts the hub on 127.0.0.1, runs `tailscale serve`, enrols Argo as device `vps`, and **last** turns the firewall on (deny incoming except `tailscale0`). It prints the VPS's own key fingerprint; write it down. It is safe to re-run (for example after enabling HTTPS certificates); a re-run adds any setting an older `hub.env` lacks and never changes a line it has.
 
 **D. Close the public door at Oracle too.** From now on SSH over the tailnet (`ssh <user>@gauss-hub`). Once that works, delete the public port 22 ingress rule from the VCN security list (defence in depth: `ufw` is not the only wall). Check from a machine **outside** your tailnet: `nc -vz -w 3 <public-ip> 22 443 3001` must time out on all three. (Oracle's Ubuntu images ship their own iptables rules; how they combine with `ufw` is UNVERIFIED, which is why this outside check matters.)
 
@@ -125,7 +128,8 @@ Expected from the code (UNVERIFIED on a live VPS until you run it): if the tailn
 
 | What | Where |
 |---|---|
-| Hub code, `.auth.db` | `/opt/gauss/src` (owned by `gauss`; the hub unit may write only here and in `/var/lib/gauss`) |
+| Hub code, built web app | `/opt/gauss/src`, `/opt/gauss/src/frontend/dist` (owned by `gauss`; the hub unit may write only here and in `/var/lib/gauss`) |
+| Sign-in, commerce, telemetry | `/var/lib/gauss/auth/auth.db`, `commerce/commerce.db`, `bedrock/` (dirs 0700, files 0600; paths in `hub.env`) |
 | Hub data (device store, ciphertext bundles) | `/var/lib/gauss/mesh` |
 | Argo state, keys (0600), inbox | `/var/lib/gauss/.config/argo`, `.local/state/argo`, `Downloads/Argo/<device>` |
 | Secrets for the hub | `/etc/gauss/hub.env` (root, 0600, generated on the VM, never printed) |
@@ -136,11 +140,37 @@ Update later: `sudo bash bootstrap.sh --ref <tag-or-sha>` re-pulls, rebuilds Arg
 
 ## 8. Known limits and open risks
 
-- The sign-in side of the hub has no users on the VPS: only device-token routes (`/api/mesh/...`) and `/health` are in use. Creating staff accounts there is a separate decision.
-- Only the backend runs; the website is not built there (no need for the relay).
+- Until the data move (§9) the hub has no sign-in accounts. Passkeys are tied to the host name: after cutover every admin registers a new passkey on `gauss-hub.<tailnet>.ts.net` (Judith's `localhost` passkeys do not carry over).
+- The web app is a single-page app with browser-history routes. `tailscale serve` serving a folder may not fall back to `index.html` for a deep link such as `/mesh` on reload (UNVERIFIED): check it in A1–A10. If it 404s, run `vite preview` on 127.0.0.1:8080 as Judith does and point `/` at it.
+- `BETTER_AUTH_SECRET`: the plan says COPY Judith's value (GAU-282 plan, prerequisite 5); `hub.env` is generated with a new one. Before `restore`, Josh replaces that line, and `DEVICE_AUTH_SECRET` (device proofs are an HMAC of it, so it must match Judith's), with `sudoedit /etc/gauss/hub.env` (never pasted anywhere else).
 - The Linux path of `bootstrap.sh` could not be run on this Mac: it was checked with `--dry-run`, text checks and `bash -n` (shellcheck was not installed here, so lint is UNVERIFIED until it runs on CI-less review or your machine: `shellcheck scripts/ops/vps/*.sh`). First real run is the real test: expect to iterate.
 - `tailscale up --auth-key=file:PATH` is documented by Tailscale ([`tailscale up`](https://tailscale.com/docs/reference/tailscale-cli/up)); the minimum Tailscale version that supports it was not checked.
-- Node and Go checksums come from the same HTTPS site as the files: they catch corruption and a bad mirror, not a compromised publisher. Signature checks (nodejs.org release keys) are not done: UNVERIFIED.
-- The service user owns the checkout (the auth database lives next to the code), so a hub compromise could change code until the next `bootstrap.sh --ref`. Moving `.auth.db` out of the tree needs a backend change.
+- Node and Go checksums come from the same HTTPS site as the files: they catch corruption and a bad mirror, not a compromised publisher. Signature checks (nodejs.org release keys) are a named follow-up (TODO in `bootstrap.sh`): they need the keys pinned in this repo.
+- The service user owns the checkout, so a hub compromise could change code until the next `bootstrap.sh --ref`. The data no longer lives there (`AUTH_DB_PATH` etc. point to `/var/lib/gauss`); dropping `/opt/gauss/src` from the unit's `ReadWritePaths` is a follow-up once nothing else writes there.
 - Unattended upgrades use Ubuntu's default security origin and do not reboot automatically; kernel updates need a manual reboot now and then.
 - Tests: `bash scripts/ops/vps/vps-kit.test.sh` (dry runs and text checks only; part of the ops tests).
+
+## 9. Cutover from Judith (GAU-282)
+
+Order and owners. Nothing here runs from an agent. Judith's data is never changed or deleted, so rollback is always
+"start Judith again". Josh's gates: the tailnet login (or key), the pen test, and Leo Ong's data terms **before `send`**.
+
+| # | Step | Who | Needs Josh |
+|---|---|---|---|
+| 1 | `sudo bash /opt/gauss/src/scripts/ops/vps/bootstrap.sh` on the droplet (§3) | Ashwin | approves the tailnet login URL (or types a one-use key) |
+| 2 | A1–A10 baseline from the [test plan](https://linear.app/gausstalos/document/gau-282-test-plan-after-the-pen-test-vps-baseline-repo-and-data-dd70afb129d5), including the outside port check (§3D) and a deep link (`/mesh`) reload | Ashwin | no |
+| 3 | Pen test | Josh | yes |
+| 4 | `sudo bash /opt/gauss/src/scripts/ops/vps/migrate-data.sh receive-key` on the VPS: prints the age recipient (`age1...`, public) | Ashwin | no |
+| 5 | Leo Ong confirms the data terms; Josh sets `BETTER_AUTH_SECRET` **and** `DEVICE_AUTH_SECRET` to Judith's values (COPY; the second keys the device-proof HMAC in `backend/services/device-auth.ts`, so a new value breaks every registered device) with `sudoedit /etc/gauss/hub.env`, typed there and nowhere else | Josh | yes |
+| 6 | On Judith: stop the live backend and site (`scripts/ops/gauss-services.sh stop`), then `scripts/ops/vps/migrate-data.sh send age1... <user>@gauss-hub` from the live checkout. Prints the file name and sha256 | Josh (it reads live data on Judith) | yes |
+| 7 | `sudo bash /opt/gauss/src/scripts/ops/vps/migrate-data.sh restore /var/tmp/gauss-migrate/<file>.age <sha256>` on the VPS: verifies, counts, moves stores in, starts the hub, checks `/health` | Ashwin | no |
+| 8 | Users open `https://gauss-hub.<tailnet>.ts.net`, sign in with their password and register a new passkey there; check `npm run org -- list` on the VPS | everyone | no |
+| 9 | Argo on Judith points at the new hub. Judith's device record moved with the mesh store, so its token still works and no new enrolment is needed (`mesh:enroll` refuses an existing name). On Judith: `argo enroll https://gauss-hub.<tailnet>.ts.net judith < ~/.config/argo/token` (sets `gauss_url` in `~/.config/argo/config.json`; keeps the device key; do not reinstall the binary). Check with `argo status` | Josh | yes |
+| 10 | Judith stays stopped (`gauss-services.sh stop` keeps the memory service, Argo, the guard and the nightly job; only the backend and site agents are unloaded, and the guard ignores unloaded agents) | Josh | no |
+
+`send` refuses while anything answers on Judith's `:3001/health`. Optional after step 8: `scripts/ops/gauss-services.sh tailnet off`
+on Judith stops Judith's own tailnet share.
+
+**Rollback** (any time): on Judith `scripts/ops/gauss-services.sh start` (its data was never touched), and `argo enroll` back to
+Judith's URL if step 9 ran. Accounts created on the hub after cutover are not on Judith: say so before rolling back. On the hub,
+`restore` moved anything it replaced aside as `<name>.before-migrate-<time>` and never deleted it.

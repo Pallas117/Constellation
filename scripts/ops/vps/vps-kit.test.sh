@@ -21,7 +21,31 @@ out=$(TS_AUTHKEY=tskey-auth-TESTSECRET0123 bash "$B" --dry-run 2>&1); rc=$?
 n=$(printf '%s\n' "$out" | grep -c '^==> [1-9]/9 '); [ "$n" = 9 ]; expect "vps bootstrap --dry-run lists all nine steps" $?
 [[ "$out" != *TESTSECRET0123* && "$out" != *tskey-* ]]; expect "vps bootstrap never prints the Tailscale auth key" $?
 [[ "$out" == *"--auth-key=file:"* && "$out" != *"--auth-key=tskey"* ]]; expect "vps bootstrap passes the auth key to tailscale as a file, not on the command line" $?
-[[ "$out" == *"tailscale serve --bg --https=443 http://127.0.0.1:3001"* ]]; expect "vps hub is exposed on the tailnet only through tailscale serve to 127.0.0.1" $?
+[[ "$out" == *"--set-path /api http://127.0.0.1:3001/api"* && "$out" == *"--set-path /ws http://127.0.0.1:3001/ws"* && "$out" == *"--set-path /health http://127.0.0.1:3001/health"* ]]; expect "vps hub API, websocket and health are exposed only through tailscale serve to 127.0.0.1" $?
+[[ "$out" == *"--set-path / /opt/gauss/src/frontend/dist"* ]]; expect "vps web app is served from the built dist folder on the same origin" $?
+[[ "$out" == *"VITE_HELIO_PROXY_URL=same-origin npm run -s build"* ]]; expect "vps web app is built same-origin, as on Judith" $?
+! printf '%s\n' "$out" | grep -E 'tailscale (serve|funnel)' | grep -qE 'funnel|0\.0\.0\.0'; expect "vps never uses Funnel or a public bind" $?
+
+# --- Tailscale with no key (recommended path) ---
+out_nokey=$(env -u TS_AUTHKEY bash "$B" --dry-run 2>&1); rc=$?
+[ "$rc" = 0 ] && [[ "$out_nokey" == *"timeout 600 tailscale up --hostname=gauss-hub --accept-dns=false"* ]]; expect "vps bootstrap with no key logs in by URL and waits up to 10 min" $?
+[[ "$out_nokey" != *"--auth-key"* ]]; expect "vps bootstrap with no key passes no auth key at all" $?
+has 'tailscale ip -4 >/dev/null 2>&1 \\' "$B" && has 'login was not approved' "$B"; expect "vps bootstrap checks the tailnet answers after the login and says clearly when it did not" $?
+
+# --- Node pinned, clone ownership, hub.env ---
+[ "$(tr -d '[:space:]' < "$D/node-version")" = 26.13.0 ]; expect "vps Node version is pinned to 26.13.0 (Judith's) in node-version" $?
+[[ "$out" == *"node-v26.13.0-linux-"*"https://nodejs.org/dist/v26.13.0/"* ]] && ! has 'latest-v' "$B"; expect "vps bootstrap fetches exactly the pinned Node from nodejs.org/dist/v<version>" $?
+has 'TODO(GAU-282 follow-up): also verify SHASUMS256.txt.sig' "$B"; expect "vps Node signature check is a named follow-up until a keyring is pinned" $?
+has 'chown -R "$SVC_USER:$SVC_USER" "$SRC"' "$B" && has 'fetch --unshallow' "$B"; expect "vps bootstrap hands a root-owned clone to gauss and deepens a shallow one" $?
+[[ "$out" == *"chown -R gauss:gauss /opt/gauss/src"* ]]; expect "vps bootstrap --dry-run says what it does with a cloud-init clone" $?
+! sed -n '/^\*\*C\./,/^\*\*D\./p' "$D/README.md" | grep -q 'git clone'; expect "vps README step C has no manual git clone" $?
+for k in PASSKEY_RP_ID=gauss-hub.TAILNET.ts.net PASSKEY_ORIGINS=https://gauss-hub.TAILNET.ts.net AUTH_DB_PATH=/var/lib/gauss/auth/auth.db \
+  COMMERCE_DB_PATH=/var/lib/gauss/commerce/commerce.db GAUSS_BEDROCK_DIR=/var/lib/gauss/bedrock NODE_ENV=production; do
+  [[ "$out" == *"$k"* ]] || { echo "    missing $k"; false; }
+done; expect "vps hub.env sets production, passkeys for the tailnet name and data paths under /var/lib/gauss" $?
+[[ "$out" == *"install -d -m 0700 -o gauss -g gauss /var/lib/gauss"* ]]; expect "vps data folders are 0700 and owned by gauss" $?
+[[ "$out" == *" sqlite3 age "* ]]; expect "vps bootstrap installs sqlite3 and age for the data move" $?
+! grep -v '^ *#' "$B" | grep -q 'auth:migrate'; expect "vps bootstrap never creates an auth database inside the checkout" $?
 [[ "$out" == *"ufw default deny incoming"* && "$out" == *"ufw allow in on tailscale0"* ]]; expect "vps firewall denies incoming except on tailscale0" $?
 fw=$(printf '%s\n' "$out" | grep -n 'ufw --force enable' | cut -d: -f1); sv=$(printf '%s\n' "$out" | grep -n 'tailscale serve' | tail -n1 | cut -d: -f1)
 [ -n "$fw" ] && [ -n "$sv" ] && [ "$fw" -gt "$sv" ]; expect "vps firewall is enabled last, after the tailnet exposure works" $?
