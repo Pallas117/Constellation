@@ -16,7 +16,8 @@
 #   scripts/ops/gauss-services.sh fallback prepare <dir> [sha]|on|off|status   cold-standby last-known-good build
 #   scripts/ops/gauss-services.sh deploy <commit> [fallback-dir] [--emergency <reason>] [--no-fallback]   switch live to <commit>; rolls back by itself if it doesn't come up
 #   scripts/ops/gauss-services.sh gates record <checkout-dir>|list   run the five gates on a clean checkout; deploy needs a passing record
-#   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit>   hand a gate run to the queue; the session can then be archived
+#   scripts/ops/gauss-services.sh gates record --from-box <commit>   queue a deploy record from the gatebox's full gate (a commit on origin/main; nothing heavy runs here)
+#   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit> [--from-box]   hand a gate run to the queue; the session can then be archived
 #   scripts/ops/gauss-services.sh gates queue | priority <pr|sha> front|back | waiting   see/reorder the train, list passes waiting for a person
 #   scripts/ops/gauss-services.sh gates result <checkout-dir>|<commit>|status   the queue's one-line result (exit 0 passed, 1 failed, 3 queued)
 #   scripts/ops/gauss-services.sh gates why <commit>       why that commit's gate failed: what failed by name, the known cause and its fix
@@ -238,7 +239,23 @@ TAILSCALE="${GAUSS_TAILSCALE:-tailscale}"
 # merge-only request asks the gatebox for "<repo> <sha> ops": after its gates it runs test:ops in a git
 # checkout of the commit when it has every tool, and prints "ops rc=N in S s on <sha>". Only rc=0 naming
 # this commit, with "0 failed", skips the ops step here; anything else (an older gauss-gate-run, "ops
-# skipped: no <tool>", a failure there) runs the ops tests here as before. Needs "merge"; off by default.
+# skipped: no <tool>") runs the ops tests here as before. Needs "merge"; off by default.
+# A failure there is FAILED (VS-001, 3 Dec 2026): "ops rc=N ... on <sha>" with N > 0, or "0 failed" missing
+# from a pass, is the PR's own failure, so its code is never run again here as josh (and Argo's swap guard
+# deferred those runs anyway). The Mac runs the ops tests only when the gatebox can't say: unreachable, an
+# older gauss-gate-run, a tool missing, or a line naming no or another commit. GAUSS_OPS_MAC_FALLBACK=1 (an
+# emergency override, off by default) brings back the old retry here after a gatebox ops failure.
+GATES_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-0}"
+# Deploy records from the gatebox (3 Dec 2026, Josh): `gates record --from-box <sha>` (or `gates enqueue <sha>
+# --from-box`) queues a commit on origin/main for gauss-gate-run v4's "full" request: gates, test:ops,
+# test:ui:gate and npm run verify (the VCRM) on the box, as the gate user, from public GitHub. The runner
+# writes the record by tree, exactly like `gates record`, only when the log's last attempt says all of it for
+# this commit: "gates rc=0 ... on <sha>", "ops rc=0 ... on <sha>" with 0 failed, verify's "✔ Test suite",
+# "✔ Production build", a full VCRM and "VERIFY PASSED at <sha prefix>", then "full rc=0 ... on <sha>
+# tree=<tree>" naming the tree this repo computes for the commit. Nothing runs here (no npm, no checkout),
+# so a candidate's code never runs on this Mac (GAU-258). The commit must be on origin/main when queued and
+# again when the record is written; deploy checks that a third time. Anything less (unreachable, v3 box, no
+# browser dir, a line that names another commit or tree) is ERROR with no record: then gate it here.
 gatebox_load() { # gatebox_load: set GATEBOX (addresses), GATEBOX_TRUST and GATEBOX_OPS from the environment or $WATCH_DIR/gatebox, as they are now
   GATEBOX="${GAUSS_GATEBOX:-$(head -1 "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
   GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-$(sed -n 2p "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
@@ -254,6 +271,55 @@ gatebox_ops_ok() { # gatebox_ops_ok <sha> <log>: 0 when the gatebox's ops tests 
   [[ "$last" == "ops rc=0 "*" on $1" && "$counts" == *", 0 failed" ]] || return 1
   echo "${counts#gauss-services: }"
 }
+gatebox_ops_failed() { # gatebox_ops_failed <sha> <log>: 0 when the gatebox's ops tests failed on that exact commit; prints what it said
+  local last counts
+  last=$(grep -E '^ops rc=' "$2" 2>/dev/null | tail -1)
+  counts=$(grep -Eo 'gauss-services: [0-9]+ passed, [0-9]+ failed' "$2" 2>/dev/null | tail -1)
+  [[ "$last" =~ ^ops\ rc=([0-9]+)\ in\ [0-9]+\ s\ on\ ([0-9a-f]{40})$ ]] && [ "${BASH_REMATCH[2]}" = "$1" ] || return 1
+  if [ "${BASH_REMATCH[1]}" != 0 ] || { [ -n "$counts" ] && [[ "$counts" != *", 0 failed" ]]; }; then
+    echo "$last${counts:+ (${counts#gauss-services: })}"; return 0
+  fi
+  return 1
+}
+gatebox_record() { # gatebox_record <sha> <tree> <log> <by>: write the deploy record from a gatebox full pass; prints its summary
+  local json
+  json=$(python3 -Ic '
+import json, re, sys
+sha, tree, path, by, at, host, runner = sys.argv[1:8]
+text = open(path, encoding="utf-8", errors="replace").read()
+lines = text.splitlines()
+def idx(pat):
+    hits = [i for i, l in enumerate(lines) if re.match(pat, l)]
+    return hits[-1] if hits else None
+g, o, f = idx(r"^gates rc="), idx(r"^ops rc="), idx(r"^full rc=")
+why = []
+if g is None or not re.fullmatch(r"gates rc=0 in \d+ s on " + sha, lines[g]): why.append("no gates pass on this commit")
+if o is None or not re.fullmatch(r"ops rc=0 in \d+ s on " + sha, lines[o]): why.append("no ops pass on this commit")
+if f is None or not re.fullmatch(r"full rc=0 in \d+ s on " + sha + " tree=" + tree, lines[f]): why.append("no full pass naming this commit and tree")
+if why or not (g < o < f): sys.exit("gatebox log does not vouch: " + ("; ".join(why) or "lines out of order"))
+ops = "\n".join(lines[g + 1:o]); v = "\n".join(lines[o + 1:f])
+def last(pat, t, conv=int):
+    m = re.findall(pat, t, re.M)
+    return conv(m[-1]) if m else None
+ok = lambda name: re.search(r"^✔ " + re.escape(name) + r"$", v, re.M) is not None
+vcrm, passed_at = last(r"VCRM: (\d+/\d+)", v, str), last(r"VERIFY PASSED at (\w+)", v, str)
+r = {"sha": sha, "tree": tree, "by": by, "at": at, "platform": "linux", "via": "gatebox", "host": host, "runner": runner, "log": path,
+     "test_ops": {"exit": 0, "pass": last(r"gauss-services: (\d+) passed", ops), "fail": last(r"gauss-services: \d+ passed, (\d+) failed", ops), "go_ok": len(re.findall(r"^ok\s", ops, re.M))},
+     "test": {"exit": 0 if ok("Test suite") else 1, "tests": last(r"^\S* ?tests (\d+)$", v), "pass": last(r"^\S* ?pass (\d+)$", v), "fail": last(r"^\S* ?fail (\d+)$", v), "via": "verify"},
+     "build": {"exit": 0 if ok("Production build") else 1, "via": "verify"},
+     "quality": {"exit": 0, "via": "gatebox gates"}, "ui": {"exit": 0, "via": "gatebox full"},
+     "verify": {"exit": 0, "vcrm": vcrm, "fmea": last(r"FMEA: (\d+/\d+)", v, str), "passed_at": passed_at},
+     "failing": {"tests": [], "requirements": [], "quality": []}}
+full_vcrm = bool(vcrm) and vcrm.split("/")[0] == vcrm.split("/")[1] and vcrm.split("/")[1] != "0"
+r["passed"] = r["test"]["exit"] == 0 and r["build"]["exit"] == 0 and r["test"]["fail"] == 0 and r["test_ops"]["fail"] == 0 \
+    and r["test_ops"]["pass"] is not None and full_vcrm and bool(passed_at) and len(passed_at) >= 7 and sha.startswith(passed_at)
+if not r["passed"]: sys.exit("gatebox log does not vouch: verify output incomplete (test suite, build, VCRM %s, VERIFY PASSED at %s)" % (vcrm, passed_at))
+print(json.dumps(r, ensure_ascii=False))
+' "$1" "$2" "$3" "$4" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${GATEBOX%% *}" "$(gates_runner_src 2>/dev/null || true)" 2>&1) || { echo "$json"; return 1; }
+  mkdir -p "$GATES_DIR"; printf '%s\n' "$json" >"$GATES_DIR/$2.json.$$" && mv -f "$GATES_DIR/$2.json.$$" "$GATES_DIR/$2.json" || return 1
+  gate_record "$2" >/dev/null || { echo "the record did not read back as passing"; return 1; }
+  gates_summary "$GATES_DIR/$2.json"
+}
 # Several addresses (19 Nov: Talos on a fixed LAN IP dropped off when it changed network, and every gate
 # fell back to this Mac: 85 min on battery, paused by Argo on an 8 W charger, against ~3 min on Talos).
 # The first line may list the same machine's addresses, space separated, e.g. its LAN IP, its .local
@@ -261,6 +327,17 @@ gatebox_ops_ok() { # gatebox_ops_ok <sha> <log>: 0 when the gatebox's ops tests 
 # address must show the host key pinned for the FIRST one (HostKeyAlias), so a name added later is
 # checked against the key already trusted, never accepted on its own first contact.
 GATEBOX_PROBE_S="${GAUSS_GATEBOX_PROBE_S:-3}"
+# A port (8 Dec 2026): an address may end in :<port>, e.g. talos.example.ts.net:2222. Tailscale SSH in "check"
+# mode took over port 22 on Talos's tailnet address and asked for a browser approval on every login, so
+# gauss-talos-link points the gatebox at Talos's own sshd on 2222 (Tailscale SSH intercepts only 22). The
+# host key is still checked under the FIRST address's name, without its port, so the pin does not change.
+gb_host() { echo "${1%%:*}"; }
+gb_port() { case $1 in *:*) echo "${1##*:}" ;; *) echo 22 ;; esac; }
+# Tailscale SSH "check" mode prints this and then waits for a person to approve a login link. The link is
+# Josh's own sign-in: it is never opened, fetched or approved here, and never written to a log.
+GATEBOX_TSCHECK_TEXT='Tailscale SSH requires an additional check'
+GATEBOX_TSCHECK_RETRY_S="${GAUSS_GATEBOX_TSCHECK_RETRY_S:-300}" # while it waits: ask again this often (the gatebox file is re-read each time)
+TALOS_LINK="${GAUSS_TALOS_LINK:-$HOME/.local/bin/gauss-talos-link}" # the link fixer on this Mac (optional; also run every 10 min by gauss-tpm-watch)
 # A gatebox that drops off is waited for, once per outage, before the full gates run here: probed every
 # GATEBOX_POLL_S for up to GATEBOX_WAIT_S. A machine coming back on the Wi-Fi saves a 30-90 min local
 # run; one that stays off costs this wait once, then requests gate here at once until it answers again.
@@ -268,7 +345,7 @@ GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-900}"
 GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-30}"
 gatebox_probe() { # gatebox_probe <host>: 0 when its ssh port accepts a TCP connection within GATEBOX_PROBE_S
   if [ -n "${GAUSS_GATEBOX_PROBE:-}" ]; then "$GAUSS_GATEBOX_PROBE" "$1"; return; fi # tests
-  perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => $ARGV[0], PeerPort => 22, Proto => "tcp", Timeout => $ARGV[1]) ? 0 : 1)' "$1" "$GATEBOX_PROBE_S" 2>/dev/null
+  perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => $ARGV[0], PeerPort => $ARGV[2], Proto => "tcp", Timeout => $ARGV[1]) ? 0 : 1)' "$(gb_host "$1")" "$GATEBOX_PROBE_S" "$(gb_port "$1")" 2>/dev/null
 }
 gatebox_pick() { # gatebox_pick: print the first configured address that answers; 1 when none does
   local h
@@ -1281,17 +1358,22 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
   # --final: the PR can merge now (Josh approved it, or its conflict was resolved), so gate it even if
   # it already passed and was held for a person with nothing of its own changed since (train_waits).
   gates_resolve "${1:?usage: $0 gates enqueue <checkout-dir>|<commit> [--pr N [--final]]}" || return 1
-  local sha=$G_SHA tree=$G_TREE f pr="" final=""
+  local sha=$G_SHA tree=$G_TREE f pr="" final="" frombox=""
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --pr) pr=${2:-}; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: $0 gates enqueue <checkout-dir>|<commit> --pr <number> [--final]" >&2; return 2; }; shift 2 ;;
       --final) final=1; shift ;;
+      --from-box) frombox=1; shift ;;
       "") shift ;;
-      *) echo "unknown option $1 (expected --pr N [--final])" >&2; return 2 ;;
+      *) echo "unknown option $1 (expected --pr N [--final], or --from-box)" >&2; return 2 ;;
     esac
   done
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
+  if [ -n "$frombox" ]; then # a deploy record from the gatebox: merged code only (checked again before the record is written)
+    [ -z "$pr" ] || { echo "--from-box is for deploy records of commits on origin/main, not for PRs (--pr)" >&2; return 2; }
+    gates_on_main "$G_REPO" "$sha" || { echo "Refused: ${sha:0:7} is not on origin/main; a gatebox deploy record is for merged code only." >&2; return 1; }
+  fi
   [ -z "$final" ] || rm -f "$GATES_DIR/held/$pr" # the wait is over: this run is the one before the merge
   if gate_record "$tree" >/dev/null; then
     if [ -z "$pr" ]; then
@@ -1321,10 +1403,14 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
       { grep -v -e '^pr=' -e '^final=' "$f"; echo "pr=$pr"; [ -z "$final" ] || echo "final=1"; } >"$f.tmp" && [ -f "$f" ] && mv -f "$f.tmp" "$f" \
         && echo "It is on the merge train for PR #$pr now." || rm -f "$f.tmp"
     fi
+    if [ -n "$frombox" ] && [ -z "$(req_get "$f" pr)" ] && [ "$(req_get "$f" frombox)" != 1 ]; then
+      req_set "$f" frombox 1 && echo "Its record will come from the gatebox's full gate now."
+    fi
   else
     f="$GATES_QUEUE/$(python3 -Ic 'import time; print("%.6f" % time.time())')-$tree.req"
     printf 'sha=%s\ntree=%s\nrepo=%s\nnode=%s\nby=%s\nqueued=%s\npr=%s\n' "$sha" "$tree" "$G_REPO" "$NODE" "$(deployer)" "$(date +%s)" "$pr" >"$f.tmp"
     [ -z "$final" ] || echo "final=1" >>"$f.tmp"
+    [ -z "$frombox" ] || echo "frombox=1" >>"$f.tmp"
     mv "$f.tmp" "$f"
     event gates_queued "${sha:0:7}" "gate run queued for ${sha:0:7}" sha="$sha" tree="$tree" by="$(deployer)"
     gates_supersede "$sha" "$f"
@@ -1480,31 +1566,64 @@ gatebox_ssh() { # gatebox_ssh <host> <limit s> <request words...>: one request t
   # BatchMode: never a prompt. The host key is pinned in its own file on first contact (the tailnet has
   # already authenticated the machine); a changed key is refused, and the run falls back to this Mac.
   # macOS has no timeout(1): perl sets the alarm and execs ssh, which SIGALRM then ends (exit 142).
-  local host=$1 lim=$2; shift 2
-  perl -e 'alarm shift; exec @ARGV' "$lim" ssh -i "$GATEBOX_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
-    -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="${GATEBOX%% *}" \
-    "gate@$host" "$*" </dev/null
+  local host=$1 lim=$2 alias=${GATEBOX%% *}; shift 2
+  perl -e 'alarm shift; exec @ARGV' "$lim" ssh -i "$GATEBOX_KEY" -p "$(gb_port "$host")" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+    -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="$(gb_host "$alias")" \
+    "gate@$(gb_host "$host")" "$*" </dev/null
 }
 gatebox_hosts_ok() { # gatebox_hosts_ok: every configured address is a plain host name or IP (before any reaches ssh), and the key is there
   local h
   for h in $GATEBOX; do
-    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "gatebox: not a host name: $h"; return 1; }
+    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(:[1-9][0-9]{0,4})?$ ]] && [ "$(gb_port "$h")" -le 65535 ] || { echo "gatebox: not a host name: $h"; return 1; }
   done
   [ -r "$GATEBOX_KEY" ] || { echo "gatebox: no key at $GATEBOX_KEY"; return 1; }
 }
 gatebox_fallback() { # gatebox_fallback <sha> <why>: say it, and text once per 6 h that gates run on this Mac
+  # A from-box request never falls back to this Mac: it ends ERROR with no record (gates_from_box).
+  [ -z "${GATES_FROM_BOX:-}" ] || { echo "$(date '+%F %T') gatebox could not run the full gate on ${1:0:7} ($2); from box: nothing runs here"; return 0; }
   echo "$(date '+%F %T') gatebox could not screen ${1:0:7} ($2); gating here"
   phone -key gatebox-fallback -every 6h "Gates on the Mac" "Talos could not check ${1:0:7} ($2), so the Mac runs it. Check: gauss-services.sh gates box"
 }
-gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here
-  local sha=$1 tree=$2 ops=${3:-} tok=${4:-} log att rc=0 last host n try=0 t0 now st stw delay ping
-  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops")
+gatebox_tscheck() { # gatebox_tscheck <sha> <tree> <host>: the box is up but Tailscale SSH wants a person's approval: WAITING, no Mac run
+  # 8 Dec 2026: the box answered, so this is not an outage; running the whole gates on the Mac instead only met
+  # the job guard and stalled the train for hours. The request stays queued; one WAITING line per commit and
+  # outage, and one text per 2 h under the key gauss-talos-link uses too (so the two never text twice).
+  local last out
+  echo "$(date '+%F %T') gatebox $3 needs a Tailscale SSH approval: ${1:0:7} stays queued (no Mac run)"
+  last=$(awk -v s="$1" '$2 == s' "$GATES_RESULTS" 2>/dev/null | tail -1 | cut -d' ' -f4)
+  [ "$last" = WAITING ] || gates_result "$1" "$2" WAITING "gatebox needs Tailscale SSH approval ($3): the request stays queued; gauss-talos-link --apply moves the gatebox to sshd on :2222 once Talos has it"
+  # The link fixer, if installed on this Mac, first: it moves the gatebox to Talos's own sshd (:2222) when that
+  # verifies, or texts Josh his own approval link under the same key, so the text below is then rate-limited away.
+  if [ -x "$TALOS_LINK" ]; then
+    out=$("$TALOS_LINK" --apply --quiet </dev/null 2>&1) || true
+    echo "$(date '+%F %T') gauss-talos-link: ${out##*$'\n'}"
+  fi
+  # No link here: the gate user's check link is never kept or sent (gauss-talos-link texts Josh his own).
+  local t="Talos needs a Tailscale SSH approval" m="Gates are waiting for Talos. To do: approve the link in the Tailscale app, or run the kit mode --sshd-alt-port at Talos."
+  alert_event talos-ts-check 2h "$t" "$m"
+  [ -x "$ARGO" ] && "$ARGO" notify -level warn -key talos-ts-check -every 2h "$t" "$m" >/dev/null 2>&1
+  return 0
+}
+gatebox_tscheck_seen() { # gatebox_tscheck_seen <file>: 0 when the file holds the Tailscale SSH check text; the link in it is removed either way
+  local f=$1 hit=1
+  [ -f "$f" ] || return 1
+  grep -qF "$GATEBOX_TSCHECK_TEXT" "$f" && hit=0
+  sed_i -E 's#https://login\.tailscale\.com/[^[:space:]]*#<Tailscale check link removed>#g' "$f"
+  return "$hit"
+}
+gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here; 3 Tailscale SSH wants an approval: keep it queued
+  local sha=$1 tree=$2 ops=${3:-} tok=${4:-} log att rc=0 last host n try=0 t0 now st stw delay ping err
+  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops" or "full")
+  GATEBOX_FULL_PASSED="" # set to the commit when the gatebox's full gate (UI, verify) passed it on its tree ("full")
   [ -n "$GATEBOX" ] || return 1
   n=$(gatebox_hosts_ok) || { echo "$n; gating here"; return 1; }
   host=$(gatebox_reach) || return 1
   mkdir -p "$GATES_DIR/logs"; log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"; att="$log.attempt"
   # Readiness first (v3 "ping"): a box that says not-ready (no Node, low disk) is not sent the commit.
-  ping=$(gatebox_ssh "$host" 30 ping 2>/dev/null) || true; ping=${ping%%$'\n'*}
+  err="$GATES_DIR/logs/gatebox-ping.err"
+  ping=$(gatebox_ssh "$host" 30 ping 2>"$err") || true; ping=${ping%%$'\n'*}
+  if gatebox_tscheck_seen "$err"; then rm -f "$err"; gatebox_tscheck "$sha" "$tree" "$host"; return 3; fi
+  rm -f "$err"
   if [[ "$ping" == not-ready* ]]; then
     event gates-gatebox gates "gatebox not ready" sha="$sha" host="$host" why="$ping"
     gatebox_fallback "$sha" "${ping%% node=*}"; return 1
@@ -1516,6 +1635,7 @@ gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gate
     # Every attempt is appended (a retry used to overwrite the first attempt's log); the last is parsed.
     printf '=== attempt %s %s %s\n' "$try" "$(date '+%F %T')" "$host" >>"$log"
     gatebox_ssh "$host" "$GATEBOX_TIMEOUT_S" "$GATEBOX_REPO" "$sha" ${ops:+"$ops"} ${tok:+"run=$tok"} >"$att" 2>&1 || rc=$?
+    if gatebox_tscheck_seen "$att"; then cat "$att" >>"$log"; gatebox_tscheck "$sha" "$tree" "$host"; return 3; fi # switched on mid-run
     cat "$att" >>"$log"
     case "$rc" in 255 | 142) ;; *) break ;; esac
     now=$(date +%s)
@@ -1544,9 +1664,32 @@ gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gate
     # A pass counts for merging only when the line names this commit (gauss-gate-run prints "... on <sha>").
     if [[ "$last" == *" on $sha" ]]; then
       echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last)"
-      if [ "$ops" = ops ]; then
+      if [ "$ops" = ops ] || [ "$ops" = full ]; then
         if n=$(gatebox_ops_ok "$sha" "$att"); then GATEBOX_OPS_PASSED=$sha; echo "$(date '+%F %T') gatebox ops tests passed ${sha:0:7} ($n)"
-        else n=$(grep -E '^ops (rc=|skipped)' "$att" | tail -1); echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"; fi
+        elif n=$(gatebox_ops_failed "$sha" "$att"); then
+          if [ "$GATES_OPS_MAC_FALLBACK" = 1 ] && [ "$ops" = ops ]; then
+            echo "$(date '+%F %T') gatebox ops tests: $n; GAUSS_OPS_MAC_FALLBACK=1: ops tests here"
+          else # VS-001: the PR's own failure; its code is not run again here
+            event gates-gatebox gates "ops tests failed on the gatebox" sha="$sha" host="$host"
+            local what; what=$(gates_log_findings brief "$att")
+            gates_result "$sha" "$tree" FAILED "test:ops on gatebox $host: $n${what:+; $what}; nothing ran here; log $log"
+            return 0
+          fi
+        else n=$(grep -E '^ops (rc=|skipped)' "$att" | tail -1)
+          if [ "$ops" = ops ]; then echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"
+          else echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}"; fi
+        fi
+      fi
+      if [ "$ops" = full ] && [ "$GATEBOX_OPS_PASSED" = "$sha" ]; then
+        n=$(grep -E '^full (rc=|skipped)' "$att" | tail -1)
+        if [ "$n" = "${n%% tree=*} tree=$tree" ] && [[ "$n" =~ ^full\ rc=0\ in\ [0-9]+\ s\ on\ $sha\ tree= ]]; then
+          GATEBOX_FULL_PASSED=$sha; echo "$(date '+%F %T') gatebox full gate passed ${sha:0:7} ($n)"
+        elif [[ "$n" =~ ^full\ rc=([0-9]+)\ in\ [0-9]+\ s\ on\ ([0-9a-f]{40})\  ]] && [ "${BASH_REMATCH[1]}" != 0 ] && [ "${BASH_REMATCH[2]}" = "$sha" ]; then
+          event gates-gatebox gates "full gate failed on the gatebox" sha="$sha" host="$host"
+          local what; what=$(gates_log_findings brief "$att")
+          gates_result "$sha" "$tree" FAILED "full gate on gatebox $host (test:ui:gate, verify): ${n%% tree=*}${what:+; $what}; nothing ran here; log $log"
+          return 0
+        else echo "$(date '+%F %T') gatebox full gate: ${n:-no full line (an older gauss-gate-run?)}"; fi
       fi
       return 2
     fi
@@ -1581,18 +1724,23 @@ gates_box() {
   [ -n "$GATEBOX" ] || { echo "gatebox: off (no address in $WATCH_DIR/gatebox)"; return 1; }
   out=$(gatebox_hosts_ok) || { echo "gatebox: $out"; return 1; }
   echo "gatebox ${GATEBOX}${GATEBOX_TRUST:+ (trust: $GATEBOX_TRUST${GATEBOX_OPS:+, $GATEBOX_OPS})}"
-  if ! host=$(gatebox_pick); then printf '1 reach   FAIL  no address answers on port 22 (%s)\n' "$GATEBOX"; return 1; fi
-  printf '1 reach   ok    %s port 22\n' "$host"
+  if ! host=$(gatebox_pick); then printf '1 reach   FAIL  no address answers on its ssh port (%s)\n' "$GATEBOX"; return 1; fi
+  printf '1 reach   ok    %s port %s\n' "$(gb_host "$host")" "$(gb_port "$host")"
   if [[ "$host" =~ ^(10|172|192)\. ]] && [[ ! "$host" =~ ^100\. ]]; then printf '2 tunnel  skip  %s is a LAN address\n' "$host"
   elif ! command -v "$TAILSCALE" >/dev/null 2>&1; then printf '2 tunnel  skip  no tailscale CLI\n'
   else
-    rc=0; out=$("$TAILSCALE" ping -c 1 --timeout 5s "$host" 2>&1 | grep '^pong') || rc=$?; out=${out%%$'\n'*}
+    rc=0; out=$("$TAILSCALE" ping -c 1 --timeout 5s "$(gb_host "$host")" 2>&1 | grep '^pong') || rc=$?; out=${out%%$'\n'*}
     if [ "$rc" != 0 ]; then printf '2 tunnel  FAIL  tailscale ping: no reply\n'; return 2; fi
     case "$out" in *"via DERP("*) printf '2 tunnel  ok    relay %s\n' "$(grep -o 'DERP([^)]*)' <<<"$out")" ;;
       *) printf '2 tunnel  ok    direct (%s)\n' "$(sed -E 's/.* via ([^ ]+) .*/\1/' <<<"$out")" ;; esac
   fi
   ping=$(gatebox_ssh "$host" 30 ping 2>/dev/null) || true; ping=${ping%%$'\n'*}
-  rc=0; out=$(gatebox_ssh "$host" 30 id 2>&1) || rc=$?; out=${out%%$'\n'*}
+  local err="${TMPDIR:-/tmp}/gatebox-id.$$.err"
+  rc=0; out=$(gatebox_ssh "$host" 30 id 2>"$err") || rc=$?; out=${out%%$'\n'*}
+  if gatebox_tscheck_seen "$err"; then
+    rm -f "$err"; printf '3 ssh     FAIL  Tailscale SSH on port %s asks for an approval (never opened here): approve it in the Tailscale app, or the kit --sshd-alt-port at Talos, then gauss-talos-link --apply\n' "$(gb_port "$host")"; return 3
+  fi
+  [ -n "$out" ] || out=$(awk 'NF { print; exit }' "$err" 2>/dev/null); rm -f "$err"
   if [ "$rc" != 64 ] || [[ "$out" != "repo not allowed: id"* ]]; then
     printf '3 ssh     FAIL  a shell request was not refused (exit %s: %s)\n' "$rc" "${out:-no answer}"
     if [ "$rc" != 255 ] && [ "$rc" != 142 ]; then
@@ -1781,6 +1929,15 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       gates_result "$sha" "$tree" SKIPPED "stale: main has moved past ${sha:0:7}"
       rm -f "$req"; tail -1 "$GATES_RESULTS"; continue
     fi
+    # A deploy record from the gatebox's full gate (--from-box): nothing runs here, so no claude-heavy wait.
+    if [ "$(req_get "$req" frombox)" = 1 ] && [ -z "$(req_get "$req" pr)" ]; then
+      echo "$(date '+%F %T') ${sha:0:7}: deploy record from the gatebox's full gate (nothing runs here) ..."
+      tok=$(printf '%s|%s' "${req##*/}" "$queued" | shasum | cut -c1-16)
+      gates_from_box "$req" "$sha" "$tree" "$tok" || true
+      line=$(tail -1 "$GATES_RESULTS"); echo "$line"
+      [ "$(cut -d' ' -f4 <<<"$line")" != PASSED ] || gates_after_pass "$sha"
+      continue
+    fi
     merge_only=0
     if gatebox_trusted && [ -n "$(req_get "$req" pr)" ]; then
       # Merge main in first, so the gatebox screens the head that would land (run-one checks it again).
@@ -1788,13 +1945,21 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       sha=$(req_get "$req" sha); tree=$(req_get "$req" tree); merge_only=1
     fi
     # A deferred request keeps the gatebox's pass of this exact commit: no second screen when it comes back.
-    # (Its ops pass is not remembered, so a deferred merge-only request runs the ops tests here: more, never less.)
+    # Its ops pass is read again from the gatebox log (only a pass on this commit counts); without one, a deferred
+    # merge-only request runs the ops tests here (an older or tool-less gatebox: more, never less).
     # One run token per request: a reconnect attaches to the gatebox's job, a new request may rerun it.
     tok=$(printf '%s|%s' "${req##*/}" "$queued" | shasum | cut -c1-16)
-    if [ "$(req_get "$req" screened)" = "$sha" ]; then screened=2
+    if [ "$(req_get "$req" screened)" = "$sha" ]; then screened=2; GATEBOX_OPS_PASSED=""
+      if [ "$merge_only" = 1 ] && gatebox_ops && gatebox_ops_ok "$sha" "$GATES_DIR/logs/gatebox-${sha:0:12}.log" >/dev/null; then GATEBOX_OPS_PASSED=$sha; fi
     else
       screened=0; gates_prescreen "$sha" "$tree" "$([ "$merge_only" = 1 ] && gatebox_ops && echo ops)" "$tok" || screened=$?
       if [ "$screened" = 0 ]; then rm -f "$req"; tail -1 "$GATES_RESULTS"; continue; fi
+      if [ "$screened" = 3 ]; then # Talos is up but Tailscale SSH wants an approval: wait, never gate on the Mac
+        [ "$once" = --once ] && return 0
+        # The link fixer moved the gatebox (e.g. to :2222): try it now; otherwise ask again later.
+        if [ -n "${GAUSS_GATEBOX:-}" ] || [ "$(head -1 "$WATCH_DIR/gatebox" 2>/dev/null)" = "$GATEBOX" ]; then sleep "$GATEBOX_TSCHECK_RETRY_S"; fi
+        continue
+      fi
       [ "$screened" = 2 ] && req_set "$req" screened "$sha"
     fi
     rc=0; pr=$(req_get "$req" pr); wait_min=$GATES_WAIT_MIN; counted=1
@@ -1968,6 +2133,36 @@ gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo
   fi
   gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build); here test:ops ${counts#gauss-services: }"
   [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true
+}
+
+gates_on_main() { # gates_on_main <git dir> <sha>: 0 when <sha> is on origin/main (fetched first; main is never rewritten, so
+  # a stale origin/main can only say no to a commit that is on main, never yes to one that is not)
+  GIT_TERMINAL_PROMPT=0 perl -e 'alarm shift; exec @ARGV' 30 git --git-dir="$1" fetch -q origin 2>/dev/null \
+    || echo "(git fetch failed; checking against the origin/main already here)" >&2
+  git --git-dir="$1" merge-base --is-ancestor "$2" refs/remotes/origin/main 2>/dev/null
+}
+
+gates_from_box() { # gates_from_box <request> <sha> <tree> <run token>: the deploy record from the gatebox's full gate; nothing runs here
+  local req=$1 sha=$2 tree=$3 tok=$4 repo by rc=0 out why att GATES_FROM_BOX=1
+  repo=$(req_get "$req" repo); by=$(req_get "$req" by)
+  if ! gates_on_main "$repo" "$sha" || [ "$(git --git-dir="$repo" rev-parse -q --verify "$sha^{tree}" 2>/dev/null)" != "$tree" ]; then
+    rm -f "$req"; gates_result "$sha" "$tree" ERROR "from box: ${sha:0:7} is not on origin/main (a gatebox deploy record is for merged code only); nothing ran"
+    return 1
+  fi
+  gates_prescreen "$sha" "$tree" full "$tok" || rc=$?
+  rm -f "$req"
+  [ "$rc" != 0 ] || return 1 # FAILED on the gatebox: result written
+  att="$GATES_DIR/logs/gatebox-${sha:0:12}.log.attempt"
+  if [ "$rc" = 2 ] && [ "${GATEBOX_FULL_PASSED:-}" = "$sha" ]; then
+    if out=$(gatebox_record "$sha" "$tree" "$att" "${by:-$(deployer)} via gatebox"); then
+      gates_result "$sha" "$tree" PASSED "${out#PASSED }; deploy record from gatebox ${GATEBOX%% *} (gates, test:ops, test:ui:gate, verify); nothing ran here"
+      return 0
+    fi
+    why=$out
+  elif [ "$rc" = 2 ]; then why=$(grep -E '^(full (rc=|skipped)|ops (rc=|skipped))' "$att" 2>/dev/null | tail -1); why=${why:-no full line (an older gauss-gate-run?)}
+  else why="the gatebox did not run it (off, unreachable or not ready)"; fi
+  gates_result "$sha" "$tree" ERROR "from box: no deploy record for ${sha:0:7}: ${why%% tree=*}; nothing ran here. To gate it on this Mac: gates enqueue ${sha:0:7}"
+  return 1
 }
 
 # The merge train (Josh 2026-11-03, "make fixes to merge train always"): overnight, main moved
@@ -3001,7 +3196,7 @@ case "${1:-}" in
     ;;
   gates)
     case "${2:-}" in
-      record) gates_record "${3:-}" ;;
+      record) if [ "${3:-}" = --from-box ]; then gates_enqueue "${4:?usage: $0 gates record --from-box <commit on origin/main>}" --from-box; else gates_record "${3:-}"; fi ;;
       enqueue) gates_enqueue "${@:3}" ;;
       run) gates_run "${3:-}" ;;
       run-one) gates_run_one "${3:?}" "${4:-}" "${5:-}" "${6:-}" ;;

@@ -1,4 +1,5 @@
 import { bedrock } from "../lib/local-db.js";
+import { envNumber } from "../lib/env-number.js";
 import { listDevices, updateDeviceStatus } from "./device-registry.js";
 import type { DeviceRecord, DeviceSwapAssignment } from "../types.js";
 
@@ -8,9 +9,9 @@ export interface SwapRequest {
   thermalThresholdC?: number;
 }
 
-const DEFAULT_THERMAL_THRESHOLD = Number(process.env.DEVICE_SWAP_THERMAL_THRESHOLD_C ?? 70);
-const DEFAULT_COMPUTE_LOAD = Number(process.env.DEVICE_SWAP_DEFAULT_COMPUTE_PERCENT ?? 70);
-const DEFAULT_POWER_BUDGET = Number(process.env.DEVICE_SWAP_DEFAULT_POWER_W ?? 120);
+const DEFAULT_THERMAL_THRESHOLD = envNumber(process.env.DEVICE_SWAP_THERMAL_THRESHOLD_C, 70, { min: 0, max: 150 });
+const DEFAULT_COMPUTE_LOAD = envNumber(process.env.DEVICE_SWAP_DEFAULT_COMPUTE_PERCENT, 70, { min: 0, max: 100 });
+const DEFAULT_POWER_BUDGET = envNumber(process.env.DEVICE_SWAP_DEFAULT_POWER_W, 120, { min: 0 });
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -134,7 +135,11 @@ export function rebalanceDeviceNetwork(request: SwapRequest = {}): { plan: Retur
   for (const assignment of plan.assignments) {
     const device = listDevices().find((deviceRecord) => deviceRecord.id === assignment.deviceId);
     if (!device) continue;
-    updateDeviceStatus(device.id, { status: assignment.score < 45 ? "needs_reauth" : device.status });
+    // Only a real demotion goes through updateDeviceStatus: it stamps lastSeen and logs telemetry, so
+    // calling it on every tick made offline devices look freshly seen (bug sweep 2026-12-09 #1).
+    if (assignment.score < 45 && device.status !== "needs_reauth") {
+      updateDeviceStatus(device.id, { status: "needs_reauth" }, "system");
+    }
     device.swap = {
       tier: assignment.tier,
       assignedLoadPercent: assignment.recommendedLoadPercent,

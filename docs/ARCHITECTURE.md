@@ -101,7 +101,7 @@ WebSockets: `/ws/feed/space-weather`, `/ws/feed/mms-reconnection` (`backend/lib/
 Pending, not on main yet: canonical-telemetry validation at the sink (GAU-244, PR #277).
 
 ### 3.4 Trust records and evidence (`backend/trust/`)
-Customer inference logs (CSV/JSON/JSONL) → `ingestLog` (`ingest.ts`, mappings in `mappings/`) →
+Customer inference logs (CSV/JSON/JSONL; Yamcs CSV exports through `ingest-yamcs.ts`) → `ingestLog` (`ingest.ts`, mappings in `mappings/`) →
 `buildTrustRecord` (`record.ts`) over an `EnvironmentHistory` (`environment.ts`; replay from
 `backend/replay/` or the live feed; `orbit.ts` L-shell, `saa.ts` SAA flag) → `buildEvidencePack`
 (`evidence.ts`, PDF via `evidence-pdf.ts`) → Ed25519 signing (`signing.ts`, keys unlocked by

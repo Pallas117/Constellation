@@ -41,7 +41,9 @@ export async function probeJaxaCatalog(): Promise<boolean> {
       lastSeen: latestStatus.lastSeen,
       latencySeconds: latestStatus.latencySeconds,
       healthy: false,
-      message: error instanceof Error ? error.message : "JAXA probe failed",
+      // Fixed text: the status is shown to clients and a raw fetch error can name hosts, paths or
+      // proxy details (bug sweep 2026-12-09 #10).
+      message: error instanceof Error && error.name === "TimeoutError" ? "JAXA probe timed out" : "JAXA probe failed",
     };
     return false;
   }

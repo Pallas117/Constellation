@@ -49,7 +49,9 @@ export function summariseLinks(devices: DeviceWithSample[], now: number, maxAgeM
   const groups = new Map<string, { label: string; samples: LinkSampleLike[] }>();
   for (const d of devices) {
     const s = d.last?.linkSample;
-    if (!s || now - Date.parse(d.last!.receivedAt) > maxAgeMs) continue;
+    // An unparseable receivedAt gives NaN, and NaN > maxAge is false: skip it rather than keep it forever.
+    const age = s ? now - Date.parse(d.last!.receivedAt) : NaN;
+    if (!s || !Number.isFinite(age) || age > maxAgeMs) continue;
     const key = s.network ? `n:${s.network}` : s.place ? `p:${s.place}` : "unknown";
     const label = s.place ?? (s.network ? `network ${s.network.slice(0, 6)}` : "unknown network");
     const g = groups.get(key) ?? { label, samples: [] };

@@ -1,0 +1,15 @@
+{
+  "schema": "gauss.yamcs-csv-mapping/0.1",
+  "id": "yamcs-synthetic-example",
+  "version": "0.1.0",
+  "format": "yamcs-csv",
+  "parameters": {
+    "/DEMO/ai/label": "output",
+    "/DEMO/ai/confidence": "confidence",
+    "/DEMO/ai/model": "modelId",
+    "/DEMO/adcs/lat_deg": "latDeg",
+    "/DEMO/adcs/lon_deg": "lonDeg",
+    "/DEMO/adcs/alt_km": "altKm"
+  },
+  "constants": { "spacecraftId": "DEMO-SAT-1" }
+}

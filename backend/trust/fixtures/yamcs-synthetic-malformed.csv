@@ -1,0 +1,10 @@
+Generation Time,/DEMO/ai/label,/DEMO/ai/confidence,/DEMO/ai/model
+2026-01-19T02:10:00.000Z,clear,0.94,cloudmask-v3.2
+,cloud,0.90,cloudmask-v3.2
+yesterday,cloud,0.90,cloudmask-v3.2
+
+2026-01-19T02:12:00,cloud,0.80,cloudmask-v3.2
+2026-01-19T02:13:00.000Z,"cloud
+edge",0.80,cloudmask-v3.2
+2026-01-19T02:14:00.000Z,cloud,0.80
+2026-01-19T02:15:00.000Z,clear,1.7,cloudmask-v3.2
