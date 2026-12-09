@@ -140,13 +140,52 @@ image's need for a socket shim; `claude` CLI on the agent user; hybrid NVIDIA dr
 `.auth.db`, any `.env*`, `data/mesh/`, SSH and signing keys (including the gate key), vault contents and the vault
 key, and anything `gauss-guard` marks SENSITIVE. Talos gets the public repo from GitHub and nothing else.
 
+## Staging server (`staging.sh`, 3 Dec 2026)
+
+A staging/dev copy of Gauss that stays up on Talos, for the team and for real-browser testing. It holds **no real
+secrets and no real user data**: a fresh auth database with one synthetic admin (`admin@staging.invalid`),
+secrets generated on Talos, and empty data. Never copy judith's `.env`, `.auth.db`, `data/` or keys to it: the
+`gate` user runs untrusted PR code on Talos and can reach every loopback port. It deploys only commits on `main`
+(it runs as pallas117, whose home holds the memory replica and the garden).
+
+| What | Where |
+|---|---|
+| `gauss-staging-backend.service` (systemd `--user`) | `127.0.0.1:3101`, `MemoryMax=1536M`, `Restart=on-failure`, `GAUSS_MEMORY_URL=off` |
+| `gauss-staging-frontend.service` | vite preview of the built site, `127.0.0.1:8180`, `MemoryMax=512M`, proxies `/api` and `/ws` to 3101 |
+| checkout / data / secrets | `~/staging/constellation`, `~/staging/data/`, `~/staging/staging.env` (0600: auth and device secrets, admin password) |
+| code | pushed from the Mac to `~/git/constellation.git` (no GitHub token on Talos) |
+
+The commands mirror the Mac LaunchAgents (`gauss-services.sh install_agents`): same-origin build, backend
+prebuilt with esbuild (tsx if that fails), `vite preview --strictPort`. The units need user lingering (on since
+before this; if it is ever off, `loginctl enable-linger pallas117` goes in `~/talos-kit/talos-sudo-once.sh`).
+
+```bash
+# From the Mac: push a main commit and update Talos (runs detached there, so a dropped link does not kill it)
+bash scripts/ops/talos/staging.sh deploy <sha> [--dry-run]
+# On Talos
+~/staging/update.sh <sha>                 # fetch, npm ci only if package-lock.json changed, build, migrate, restart, health
+bash ~/staging/bin/staging.sh status      # one line: sha, units, HTTP codes, memory
+journalctl --user -u gauss-staging-backend -n 50
+# Open it from the Mac (loopback only on Talos), then browse http://localhost:8180
+talos-ssh -N -L 8180:127.0.0.1:8180 -L 3101:127.0.0.1:3101
+```
+
+Health is: frontend `/` 200, backend `/health` 200 and `/api/mesh/devices` 401 without a session. The admin
+password is only in `~/staging/staging.env` on Talos (`grep STAGING_ADMIN ~/staging/staging.env` there). Sign-up
+stays invite-only; to give a teammate a staging account, add `SIGNUP_ALLOWED_EMAILS=<their address>` to that
+file and restart the backend unit.
+
+Option for Josh (not done): `tailscale serve` on Talos would let the tailnet open staging without a tunnel. That
+changes Tailscale settings and exposes it to every tailnet device, so it is his call.
+
 ## Tests
 
 ```bash
 bash scripts/ops/talos/talos-kit.test.sh
+bash scripts/ops/talos/staging.test.sh     # staging.sh: units, refusals, dry runs, no secret in output
 ```
 
-It is part of the `test:ops` package script.
+Both are part of the `test:ops` package script.
 
 ## UNVERIFIED
 
