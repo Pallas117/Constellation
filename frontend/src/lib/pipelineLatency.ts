@@ -28,7 +28,9 @@ export function describePipeline(snapshot: PipelineLatencySnapshot | null, snaps
   if (!snapshot) {
     return { label: "NO_TELEMETRY", tone: "unknown", dataAge: "---", tick: "---", slowest: "---" };
   }
-  const elapsed = Math.max(0, snapshotAgeMs);
+  // A NaN age (bad clock or timestamp) must fail closed: treat the snapshot as infinitely old,
+  // so every age check below trips instead of silently comparing false (bug sweep 2026-12-09).
+  const elapsed = Number.isFinite(snapshotAgeMs) ? Math.max(0, snapshotAgeMs) : Number.POSITIVE_INFINITY;
   const dataAgeMs = snapshot.dataAgeMs === null ? null : snapshot.dataAgeMs + elapsed;
   const tickAgeMs = snapshot.lastTickAgeMs === null ? null : snapshot.lastTickAgeMs + elapsed;
 

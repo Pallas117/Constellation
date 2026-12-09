@@ -312,7 +312,9 @@ export class BundleStore {
     return this.index.queued.filter((b) => b.dest === device).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
   }
 
-  get(device: string, id: string): Buffer | null {
+  get(device: string, id: string, now = this.clock()): Buffer | null {
+    // An expired bundle is never served, even before the next list() sweeps it (bug sweep #7).
+    this.sweep(now);
     const b = this.index.queued.find((x) => x.id === id && x.dest === device);
     if (!b) return null;
     if (!this.dir) return this.mem.get(id) ?? null;
@@ -325,6 +327,7 @@ export class BundleStore {
 
   /** The destination took it: delete the bundle, keep a tombstone until it would have expired. */
   ack(device: string, id: string, now = this.clock()): boolean {
+    this.sweep(now);
     const b = this.index.queued.find((x) => x.id === id && x.dest === device);
     if (!b) return false;
     this.remove(b);
