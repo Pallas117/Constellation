@@ -14,7 +14,10 @@ pass=0; failed=0
 
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
 stub pmset 'if [ "$1 $2" = "-g log" ]; then echo "2026-10-21 00:05:01 +0800 Shutdown Cause  	Shutdown Cause: ${CAUSE:--128}";
-elif [ "$1 $2" = "-g ac" ]; then [ -z "${ACW:-}" ] || printf " Wattage = %sW\n" "$ACW";
+elif [ "$1 $2" = "-g ac" ]; then
+  # ACWSEQ: a file of wattages, one per line; each read takes the first line and drops it while more remain
+  if [ -n "${ACWSEQ:-}" ] && [ -s "$ACWSEQ" ]; then ACW=$(head -n1 "$ACWSEQ"); [ "$(wc -l <"$ACWSEQ")" -le 1 ] || { tail -n +2 "$ACWSEQ" >"$ACWSEQ.t"; mv "$ACWSEQ.t" "$ACWSEQ"; }; fi
+  [ -z "${ACW:-}" ] || printf " Wattage = %sW\n" "$ACW";
 elif [ "$1 $2" = "-g batt" ]; then printf "Now drawing from '"'"'%s'"'"'\n -InternalBattery-0 (id=1)\t%s\n" "$SRC" "$BATT"; else printf " SleepDisabled\t\t%s\n" "${SD:-0}"; fi'
 stub memory_pressure 'echo "System-wide memory free percentage: ${FREE:-50}%"'
 stub sysctl 'case "$*" in
@@ -76,7 +79,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
     WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" \
-    SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
+    SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" ACWSEQ="${ACWSEQ:-}" GAUSS_DEPLOY_POWER_POLL_S="${GAUSS_DEPLOY_POWER_POLL_S:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
     SWLATEST="${SWLATEST:-}" RTSW="${RTSW:-}" ARGOSTATUS="${ARGOSTATUS:-}" LEVEL="${LEVEL:-1}" FREE="${FREE:-50}" SWAPUSED="${SWAPUSED:-1000}" OLD_ARGO="${OLD_ARGO:-}" ARGOVER="${ARGOVER:-}" bash "$SCRIPT" "$@"
@@ -567,6 +570,18 @@ out=$(ACW=8 BATT="13%; charging; present: true" run deploy "$Bc" 2>&1); rc=$?
 [ $rc = 1 ] && head_is "$D" && [[ "$out" == *"13% on a 8 W charger"* ]]; expect "deploy refused at 13% on an 8 W charger" $?
 out=$(BATT="40%; AC attached; not charging present: true" run deploy "$Bc" 2>&1); rc=$?
 [ $rc = 1 ] && head_is "$D" && [[ "$out" == *"charger isn't keeping up"* ]]; expect "deploy refused at 40% on a charger that isn't keeping up" $?
+# 10 Dec 2026 (Josh: "Should be able to autodetect that"): --wait-power waits for a good charger instead of refusing.
+printf '8\n45\n' >"$T/acwseq"
+out=$(ACWSEQ="$T/acwseq" GAUSS_DEPLOY_POWER_POLL_S=0 BATT="13%; charging; present: true" run deploy "$Bc" --no-fallback --wait-power 1 2>&1); rc=$?
+[ $rc = 0 ] && head_is "$Bc" && [[ "$out" == *"Waiting up to 1 min for power: battery 13% on a 8 W charger"* ]] && [[ "$out" == *"Power OK (45 W): deploying"* ]]
+expect "deploy --wait-power: an 8 W charger swapped for 45 W mid-wait deploys" $?
+ev 'any(e["event"]=="deploy-power-wait" for e in E) and any(e["event"]=="deploy-power-ok" and e.get("watts")=="45" for e in E)'
+expect "events: deploy --wait-power logs the wait and the go-ahead" $?
+main_at "$D"; run deploy "$D" --no-fallback >/dev/null 2>&1; head_is "$D" || expect "deploy back to D after the --wait-power test" 1
+main_at "$Bc"
+out=$(ACW=8 GAUSS_DEPLOY_POWER_POLL_S=0 BATT="13%; charging; present: true" run deploy "$Bc" --no-fallback --wait-power 0 2>&1); rc=$?
+[ $rc = 1 ] && head_is "$D" && [[ "$out" == *"Waiting up to 0 min for power"* ]] && [[ "$out" == *"Not deploying now: battery 13% on a 8 W charger. Plug into a 20 W+ charger"* ]] && [[ "$out" != *"Power OK"* ]]
+expect "deploy --wait-power: power that never comes back refuses after the limit" $?
 main_at "$D"
 
 # GAU-162: every deploy and rollback is recorded; only merged, gated trees go live without --emergency

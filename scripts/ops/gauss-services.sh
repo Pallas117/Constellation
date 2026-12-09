@@ -14,7 +14,7 @@
 #   scripts/ops/gauss-services.sh uninstall                unload + remove agents
 #   scripts/ops/gauss-services.sh dev <checkout-dir>        run a dev/R&D checkout beside live (:3101 API, :5174 site)
 #   scripts/ops/gauss-services.sh fallback prepare <dir> [sha]|on|off|status   cold-standby last-known-good build
-#   scripts/ops/gauss-services.sh deploy <commit> [fallback-dir] [--emergency <reason>] [--no-fallback]   switch live to <commit>; rolls back by itself if it doesn't come up
+#   scripts/ops/gauss-services.sh deploy <commit> [fallback-dir] [--emergency <reason>] [--no-fallback] [--wait-power [MIN]]   switch live to <commit>; rolls back by itself if it doesn't come up
 #   scripts/ops/gauss-services.sh gates record <checkout-dir>|list   run the five gates on a clean checkout; deploy needs a passing record
 #   scripts/ops/gauss-services.sh gates record --from-box <commit>   queue a deploy record from the gatebox's full gate (a commit on origin/main; nothing heavy runs here)
 #   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit> [--from-box]   hand a gate run to the queue; the session can then be archived
@@ -43,7 +43,9 @@
 # passing gate record (`gates record`), unless `--emergency <reason>`, which texts the phone.
 # Each deploy and rollback is a line in deploy-history.jsonl (by, from, to, tree, gates,
 # fallback, result) and an event; `check` says whether live is a recorded deploy.
-# It also refuses under memory pressure or over
+# It also refuses under memory pressure, on a low battery without a 20 W+ charger that keeps up
+# (`--wait-power [MIN]` re-checks every GAUSS_DEPLOY_POWER_POLL_S s, default 30, for up to MIN
+# minutes, default 60, and deploys once a good charger is plugged in), or over
 # local code changes in live (live's data files are kept), refreshes the fallback,
 # checks out the commit, runs npm ci only if package-lock.json changed, reinstalls and
 # waits for what a deploy can break (backend, site, site -> API, same-origin build).
@@ -142,6 +144,8 @@ DEPLOY_HISTORY="$WATCH_DIR/deploy-history.jsonl" # every deploy and rollback; ne
 DEPLOY_EMERGENCY="" # set by `deploy --emergency <reason>`
 CARRY_CHECKOUT_SCRIPT="" # private snapshot retained across activation and rollback
 DEPLOY_NO_FALLBACK="" # set by `deploy --no-fallback`: go ahead with no standby to refresh (FM-24)
+DEPLOY_WAIT_POWER="" # minutes, set by `deploy --wait-power [MIN]`: wait for a good charger instead of refusing
+DEPLOY_POWER_POLL="${GAUSS_DEPLOY_POWER_POLL_S:-30}" # seconds between power checks while waiting
 # Gate records (GAU-162), keyed by tree hash: what was tested is exactly what is deployed, even
 # after a merge commit or a rebase that leaves the tree unchanged (GAU-161 finding 4).
 GATES_DIR="$WATCH_DIR/gates"
@@ -2638,6 +2642,23 @@ deploy() { # deploy <commit> [fallback-dir]
   # The install and the build draw ~10 W: a battery under WORK_BATTERY without a charger that keeps
   # up can die mid-switch and leave live half-deployed (4 Nov 2026: a deploy ran at 13% on 8 W).
   local why_power; why_power=$(deploy_power_short) || true
+  if [ -n "$why_power" ] && [ -z "$DEPLOY_EMERGENCY" ] && [ -n "$DEPLOY_WAIT_POWER" ]; then
+    # 10 Dec 2026 (Josh: "Should be able to autodetect that"): wait for the charger instead of refusing.
+    local until=$(( $(date +%s) + DEPLOY_WAIT_POWER * 60 )) watts
+    echo "Waiting up to $DEPLOY_WAIT_POWER min for power: $why_power"
+    event deploy-power-wait "${sha:0:7}" "$why_power" minutes:="$DEPLOY_WAIT_POWER"
+    while [ -n "$why_power" ] && [ "$(date +%s)" -lt "$until" ]; do
+      sleep "$DEPLOY_POWER_POLL"
+      why_power=$(deploy_power_short) || true
+    done
+    if [ -z "$why_power" ]; then
+      watts=$(pmset -g ac 2>/dev/null | sed -n 's/^ *Wattage = \([0-9]*\)W.*/\1/p')
+      echo "Power OK (${watts:-?} W): deploying"
+      event deploy-power-ok "${sha:0:7}" "power OK after waiting" watts="${watts:-}"
+      read -r level _ < <(memory_stats) # the wait may have been long: memory again before the heavy part
+      [ "$level" -lt "$MEM_SHED_LEVEL" ] || { echo "Memory pressure is $(pressure_name "$level"): not deploying now. Retry when normal." >&2; return 1; }
+    fi
+  fi
   if [ -n "$why_power" ] && [ -z "$DEPLOY_EMERGENCY" ]; then
     echo "Not deploying now: $why_power. Plug into a 20 W+ charger (or --emergency <reason>)." >&2; return 1
   fi
@@ -3187,7 +3208,8 @@ case "${1:-}" in
       case "$1" in
         --emergency) DEPLOY_EMERGENCY=${2:-}; [ -n "$DEPLOY_EMERGENCY" ] || { echo "--emergency needs a reason" >&2; exit 2; }; shift ;;
         --no-fallback) DEPLOY_NO_FALLBACK=1 ;;
-        -*) echo "deploy: unknown option $1 (usage: deploy <sha> [fallback dir] [--emergency <reason>] [--no-fallback])" >&2; exit 2 ;;
+        --wait-power) DEPLOY_WAIT_POWER=60; [[ "${2:-}" =~ ^[0-9]{1,4}$ ]] && { DEPLOY_WAIT_POWER=$((10#$2)); shift; } ;;
+        -*) echo "deploy: unknown option $1 (usage: deploy <sha> [fallback dir] [--emergency <reason>] [--no-fallback] [--wait-power [MIN]])" >&2; exit 2 ;;
         *) args+=("$1") ;;
       esac
       shift
