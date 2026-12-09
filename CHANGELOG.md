@@ -98,6 +98,9 @@ Before tagging, move these entries under `## [0.1.0] - <date>`.
 
 ### Security
 
+- Operator passkeys (Touch ID, Face ID): one-touch sign-in with user verification enforced, origin and RP ID pinned,
+  replays refused; adding or removing a passkey once one exists needs a passkey touch in the last 5 minutes; passkey
+  routes rate-limited on the path better-auth serves (part 1 of the #211 split).
 - Access control: role-based auth (#9); RAG, CORS and device-ownership holes closed (#10); a production auth guard
   (#63); post-login redirect guarded (#27).
 - Device authentication fails closed without its secret (#39), uses one canonical proof timestamp (#40) and accepts
