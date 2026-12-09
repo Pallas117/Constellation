@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fetchNoaaReadout } from "../adapters/noaa-swpc.js";
-import type { L1Sample } from "../adapters/rtsw-series.js";
+import type { L1Sample, MagSample } from "../adapters/rtsw-series.js";
 import { vec } from "../physics/coordinates.js";
 import { withFreshness } from "../lib/freshness.js";
 import { decodeCanonicalPoint, encodeCanonicalPoint } from "../lib/proto.js";
@@ -258,4 +258,28 @@ test("ingest: a tick with no Kp from any source carries kp null end to end, neve
   assert.equal(withoutKp.alerts.geomagnetic?.label, "G?");
   assert.notEqual(withoutKp.alerts.stormTier, "severe", "an unknown Kp is not a geomagnetic response");
   assert.equal((await tierFor(6)).alerts.stormTier, "severe");
+});
+
+test("[REQ-PHY-005] ingest: a current readout beside mag minutes that ended 2 h ago is not judged on that old window (GAU-293)", async () => {
+  const worker = quietWorker();
+  const old = Date.now() - 2 * 3_600_000;
+  const north = vec(1, 1, 2);
+  // 40 minutes of Bz +2 nT from the wind spacecraft's own magnetometer, ending 2 h ago (it then dropped out).
+  (worker as unknown as { magSeries: MagSample[] }).magSeries = Array.from({ length: 40 }, (_, i) => ({
+    t: old - (39 - i) * 60_000,
+    spacecraft: "SOLAR1",
+    magneticFieldGse: north,
+    magneticFieldGsm: north,
+    bt: 3,
+  }));
+  worker.l1Series = [
+    { t: old, spacecraft: "SOLAR1", density: 6, speed: 450, velocityGse: vec(-450, 0, 0), velocityGsm: vec(-450, 0, 0), magneticFieldGse: north, magneticFieldGsm: north },
+  ];
+  await withFetch(() => undefined, async () => {
+    // The paired readout (another spacecraft's magnetometer) is current: Bz -15 nT.
+    worker.noaa = readout(60_000, -15);
+    const p = (await worker.tick()).canonicalPoint;
+    assert.notEqual(p.alerts.stormTier, "quiet", "a live -15 nT is never shown as quiet");
+    assert.doesNotMatch(p.alerts.reason ?? "", /mean Bz 2\.0/, "not judged on the 2 h old window");
+  });
 });

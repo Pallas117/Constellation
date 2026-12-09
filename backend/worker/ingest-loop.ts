@@ -549,7 +549,8 @@ export class IngestionWorker {
             if (!result) return;
             this.noaa = result;
             if (result.series?.length) this.l1Series = result.series;
-            if (result.magSeries?.length) this.magSeries = result.magSeries;
+            // Replaced on every fetch: an earlier fetch's or spacecraft's minutes must not linger (GAU-293).
+            this.magSeries = result.magSeries ?? [];
           }),
         );
       }

@@ -176,3 +176,12 @@ test("GAU-293: IMF window: 30-min mean Bz and Ey = V*Bs from the newest mag minu
   assert.ok(gappy && gappy.coverage < 0.8, "10 of 30 minutes is under the coverage floor");
   assert.equal(imfWindow([], series, T0, noConvert), null);
 });
+
+test("[REQ-PHY-005] GAU-293: an IMF window whose newest minute is older than the L1 freshness limit is null, never a stale quiet", () => {
+  const { wind } = rtsw(40, { speed: 440 });
+  const series = buildL1Series(wind, magRows(40, () => 2));
+  const mag = buildMagSeries(magRows(40, () => 2), "SOLAR1");
+  const newestMs = T0 + 39 * 60_000;
+  assert.ok(imfWindow(mag, series, newestMs, noConvert), "current: a window");
+  assert.equal(imfWindow(mag, series, newestMs + 2 * 3_600_000, noConvert), null, "mag minutes 2 h old: no window");
+});

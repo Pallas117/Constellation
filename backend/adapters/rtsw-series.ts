@@ -261,7 +261,7 @@ export interface ImfWindow {
  * The IMF window for the storm tier: mean GSM Bz and Bs over the `windowMs` ending at the newest
  * IMF minute at or before `nowMs`, and Ey = <V><Bs> with V from the plasma series (the speed varies
  * a few percent over 30 min, so the product of means is within that of the mean product).
- * Null without IMF minutes or any speed.
+ * Null without IMF minutes or any speed, or when the newest minute is older than the L1 freshness limit.
  */
 export function imfWindow(
   mag: MagSample[],
@@ -272,7 +272,8 @@ export function imfWindow(
 ): ImfWindow | null {
   const upTo = mag.filter((m) => m.t <= nowMs);
   const newest = upTo.at(-1);
-  if (!newest) return null;
+  // An old window must never judge the tier beside a current readout (REQ-DI-001): same bound as RTSW_MAX_AGE_MS.
+  if (!newest || nowMs - newest.t > freshnessMs("l1_solar_wind")) return null;
   const endMs = newest.t;
   const span = Math.round(windowMs / 60_000);
   const win = upTo.filter((m) => m.t > endMs - windowMs);
