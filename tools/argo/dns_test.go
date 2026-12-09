@@ -42,6 +42,7 @@ func TestDNSCompareTable(t *testing.T) {
 	proxied := DNSRecord{Name: "@", Type: "A", Proxied: boolp(true)}
 	ops := DNSRecord{Name: "ops", Type: "A", Value: "100.73.232.74"}
 	dkim := DNSRecord{Name: "google._domainkey", Type: "TXT", Present: true}
+	meshA := DNSRecord{Name: "mesh", Type: "A", Present: true} // DNS-only public address, value TBC
 
 	cases := []struct {
 		name   string
@@ -75,6 +76,10 @@ func TestDNSCompareTable(t *testing.T) {
 		{"ops proxied by mistake", ops, []string{"104.21.5.6"}, "differs", ""},
 		{"dkim present", dkim, []string{"v=DKIM1; k=rsa; p=MIIB"}, "ok", "TBC"},
 		{"dkim missing", dkim, nil, "missing", ""},
+		{"present A public ok", meshA, []string{"203.0.113.9"}, "ok", "TBC"},
+		{"present A tailnet leak", meshA, []string{"100.73.232.74"}, "differs", "tailnet"},
+		{"present A proxied by mistake", meshA, []string{"104.21.5.6"}, "differs", "DNS-only"},
+		{"present A missing", meshA, nil, "missing", ""},
 	}
 	for _, c := range cases {
 		r := compareRecord(c.rec, c.found)
@@ -392,6 +397,23 @@ func TestDNSExampleLoadsAndValidates(t *testing.T) {
 	}
 	if len(spec.Zones) != 2 || spec.Zones[0].Name != "lightbound.space" || spec.Zones[1].Name != "lightbound.uk" {
 		t.Fatalf("zones: %+v", spec.Zones)
+	}
+	// GAU-282 hub names: hub behind Cloudflare Tunnel + Access (proxied), mesh DNS-only (UDP).
+	want := map[string]string{"hub": "proxied", "mesh": "present"}
+	for _, r := range spec.Zones[0].Records {
+		switch want[r.Name] {
+		case "proxied":
+			if r.Type == "A" && r.Proxied != nil && *r.Proxied {
+				delete(want, r.Name)
+			}
+		case "present":
+			if r.Type == "A" && r.Present {
+				delete(want, r.Name)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("lightbound.space lacks the GAU-282 records: %v", want)
 	}
 	b, _ := os.ReadFile(filepath.Join("examples", "dns.json"))
 	for _, bad := range []string{"Bearer ", "cf_", "104.21.", "172.67."} { // no secrets, no pinned Cloudflare IPs
