@@ -81,9 +81,10 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   assert.deepEqual([first.news, first.ukri, first.uksa, first.programmes], ["updated", "updated", "updated", "not configured"]);
   assert.equal(f.calls.length, 9, "six for the public pages, three for members (news, UKRI, UKSA)");
   assert.equal((await readFeed(env, "launches")).data.length, 10);
-  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
+  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 1 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
   assert.equal(f.calls.length, 9, "no upstream calls while fresh");
-  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 5 minutes");
+  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 2 minutes");
+  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 15 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 30 * MIN })), { launches: "updated", weather: "updated", events: "fresh" });
   const later = await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 180 * MIN });
@@ -119,10 +120,41 @@ test("refresh: an upstream failure keeps the last good data and records the erro
   assert.equal(rec.data.length, 10, "old data kept");
   assert.equal(rec.fetchedAt, new Date(RECORDED_AT).toISOString());
   assert.equal(rec.error, "ll.thespacedevs.com HTTP 429");
-  // Solar wind down but scales up: still a good refresh.
-  const ok = await refreshFeeds(env, { fetchImpl: makeFetch({ wind: 500, mag: 500 }), now: RECORDED_AT + 61 * MIN });
+  // Solar wind down but scales up: still a good refresh (retried once the weather period has passed).
+  const ok = await refreshFeeds(env, { fetchImpl: makeFetch({ wind: 500, mag: 500 }), now: RECORDED_AT + 62 * MIN });
   assert.equal(ok.weather, "updated");
   assert.equal((await readFeed(env, "weather")).data.wind, null);
+});
+
+test("refresh: a failing feed is retried at its own cadence, not on every cron run (GAU-293)", async () => {
+  const env = { LIVE: memoryKV() };
+  await refreshFeeds(env, { fetchImpl: makeFetch(), now: RECORDED_AT });
+  const down = makeFetch({ scales: 503 });
+  assert.equal((await refreshFeeds(env, { fetchImpl: down, now: RECORDED_AT + 2 * MIN })).weather, "failed: services.swpc.noaa.gov HTTP 503");
+  assert.equal((await refreshFeeds(env, { fetchImpl: down, now: RECORDED_AT + 3 * MIN })).weather, "fresh", "no retry one minute after a failure");
+  assert.equal((await refreshFeeds(env, { fetchImpl: down, now: RECORDED_AT + 4 * MIN })).weather, "failed: services.swpc.noaa.gov HTTP 503", "retried after the refresh period");
+  assert.equal((await readFeed(env, "weather")).fetchedAt, new Date(RECORDED_AT).toISOString(), "last good data kept");
+});
+
+test("refresh: a day of one-minute cron runs stays under KV's free 1,000 writes, even with feeds down (GAU-293)", async () => {
+  for (const failing of [{}, { scales: 503 }, { launches: 429, launchesFallback: 503, scales: 503 }]) {
+    const kv = memoryKV();
+    let puts = 0;
+    const LIVE = { get: (...a) => kv.get(...a), put: (...a) => (puts++, kv.put(...a)) };
+    const f = makeFetch(failing);
+    for (let m = 0; m < 1440; m++) await refreshFeeds({ LIVE }, { fetchImpl: f, now: RECORDED_AT + m * MIN + 3_000 });
+    assert.ok(puts < 1000, `${puts} KV writes a day with ${JSON.stringify(failing)} failing`);
+    assert.ok(puts >= 700, `weather still refreshes about every 2 minutes (${puts})`);
+  }
+});
+
+test("refresh: the cron runs every minute and readFeed asks KV for its shortest edge cache (GAU-293)", async () => {
+  const wrangler = await readFile(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.jsonc"), "utf8");
+  assert.match(wrangler, /"crons": \["\* \* \* \* \*"\]/);
+  let opts;
+  await readFeed({ LIVE: { get: async (_k, o) => ((opts = o), null) } }, "weather");
+  assert.deepEqual(opts, { type: "json", cacheTtl: 30 });
+  assert.equal(FEEDS.weather.refreshMin, 2);
 });
 
 test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and never follows a redirect", async () => {
