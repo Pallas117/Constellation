@@ -81,10 +81,15 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
 .hero-stage{position:relative;min-height:max(560px,100svh);display:grid;align-items:end;overflow:hidden;isolation:isolate;--hole:50% 44%;--dive:50% 39.4%}
 /* --dive: the darkest point of the shadow in the film (measured on the poster: 13.5% of the frame height from any light), which the camera falls toward. */
 .hero .poster,.hero .film{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;transform-origin:var(--dive,var(--hole))}
-/* The film is decoration: taps go through it, and iOS (Low Power Mode blocks autoplay) shows no play button over it;
-   the poster frame shows instead. */
+/* The film is decoration: taps go through it. Safari draws a start-playback button on a <video> it won't autoplay
+   (Low Power Mode) and the pseudo-elements below no longer hide it (Josh, 10 Dec 2026), so WebKit (the only engine with
+   hanging-punctuation) never shows the <video>: it plays the same MP4 as an image in .still, which has no controls.
+   Until a frame paints, the image box shows the still, so there is no flash. */
 .hero .film{pointer-events:none}
+.hero .poster{background:#050505 url(media/blackhole-poster.jpg) 50% 50%/cover no-repeat}
+@supports (hanging-punctuation:first){.hero .film{display:none}}
 .hero .film::-webkit-media-controls-start-playback-button{display:none!important;-webkit-appearance:none}
+.hero .film::-webkit-media-controls-overlay-play-button{display:none!important}
 .hero .film::-webkit-media-controls{display:none!important}
 .hero-stage::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(5,5,5,.55) 0,rgba(5,5,5,0) 22%,rgba(5,5,5,0) 40%,rgba(5,5,5,.92) 88%),linear-gradient(90deg,rgba(5,5,5,.7) 0,rgba(5,5,5,.35) 45%,rgba(5,5,5,0) 70%)}
 .hero-copy{padding-block:120px 96px;width:100%;transform-origin:0 100%}
