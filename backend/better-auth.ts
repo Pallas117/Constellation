@@ -5,6 +5,7 @@ import { getMigrations } from "better-auth/db/migration";
 import Database from "better-sqlite3";
 import { authDbPath } from "./auth-db.js";
 import { AccountBackoff, backoffHooks } from "./auth-backoff.js";
+import { parseAllowedOrigins } from "./lib/allowed-origins.js";
 import {
     PASSKEY_MANAGE_PATHS,
     PASSKEY_SIGN_IN_OPTIONS_PATH,
@@ -32,10 +33,7 @@ const sqlite = new Database(authDbPath());
 
 // Same origin list CORS uses; without it better-auth rejects every sign-in
 // from the frontend with "Invalid origin".
-const trustedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:8080,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8080")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+const trustedOrigins = parseAllowedOrigins();
 
 // Single sign-on. Each provider is enabled only when both of its credentials
 // are set (server .env); the login page hides its button otherwise. Callback
