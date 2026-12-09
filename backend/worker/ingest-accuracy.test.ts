@@ -230,7 +230,7 @@ test("ingest: a tick with no Kp from any source carries kp null end to end, neve
     assert.equal(p.indices.kpKind, undefined);
     assert.equal(p.alerts.geomagnetic?.label, "G?");
     assert.equal(p.alerts.geomagnetic?.level, null);
-    assert.equal(p.alerts.stormTier, "quiet", "nothing measured, nothing escalated");
+    assert.equal(p.alerts.stormTier, "unknown", "nothing measured: unknown, not quiet (REQ-DI-001, GAU-293)");
     assert.equal(auroraMap, null, "no Kp-placed aurora grid without Kp");
     assert.ok(!observationsFromCanonical(p).some((o) => o.variable === "kp"), "no kp observation");
 
