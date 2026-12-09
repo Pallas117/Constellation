@@ -148,7 +148,7 @@ Update later: `sudo bash bootstrap.sh --ref <tag-or-sha>` re-pulls, rebuilds Arg
 - Node and Go checksums come from the same HTTPS site as the files: they catch corruption and a bad mirror, not a compromised publisher. Signature checks (nodejs.org release keys) are a named follow-up (TODO in `bootstrap.sh`): they need the keys pinned in this repo.
 - The service user owns the checkout, so a hub compromise could change code until the next `bootstrap.sh --ref`. The data no longer lives there (`AUTH_DB_PATH` etc. point to `/var/lib/gauss`); dropping `/opt/gauss/src` from the unit's `ReadWritePaths` is a follow-up once nothing else writes there.
 - Unattended upgrades use Ubuntu's default security origin and do not reboot automatically; kernel updates need a manual reboot now and then.
-- Tests: `bash scripts/ops/vps/vps-kit.test.sh` (dry runs and text checks only; part of the ops tests).
+- Tests: `bash scripts/ops/vps/vps-kit.test.sh` (dry runs, text checks, and a `migrate-data.sh` send/restore round trip in temp dirs with a stubbed `systemctl`; it uses real `age` when installed, else a pass-through stand-in; part of the ops tests).
 
 ## 9. Cutover from Judith (GAU-282)
 
@@ -168,7 +168,13 @@ Order and owners. Nothing here runs from an agent. Judith's data is never change
 | 9 | Argo on Judith points at the new hub. Judith's device record moved with the mesh store, so its token still works and no new enrolment is needed (`mesh:enroll` refuses an existing name). On Judith: `argo enroll https://gauss-hub.<tailnet>.ts.net judith < ~/.config/argo/token` (sets `gauss_url` in `~/.config/argo/config.json`; keeps the device key; do not reinstall the binary). Check with `argo status` | Josh | yes |
 | 10 | Judith stays stopped (`gauss-services.sh stop` keeps the memory service, Argo, the guard and the nightly job; only the backend and site agents are unloaded, and the guard ignores unloaded agents) | Josh | no |
 
-`send` refuses while anything answers on Judith's `:3001/health`. Optional after step 8: `scripts/ops/gauss-services.sh tailnet off`
+`send` refuses while anything answers on Judith's `:3001/health`. It reads the store paths (`AUTH_DB_PATH`, `COMMERCE_DB_PATH`,
+`GAUSS_BEDROCK_DIR`, `MESH_STORE_PATH`, `MESH_BUNDLE_PATH`) from the shell's environment only, never from `.env`, else the
+backend's defaults in the checkout; it prints the paths it used, so if Judith's `.env` sets any of them, export the same value
+in that shell first. Sign-in sessions are removed from the copy (auth-backup.sh), so everyone signs in again. `stop` uses
+`launchctl disable`, so the backend and site stay down after a reboot until `start`; while stopped, `deploy`, `install` and
+`fallback on|off` refuse. `restore` also starts `argo-relay` again if it was running (stopping the hub stops it).
+All three `migrate-data.sh` subcommands take `--dry-run`. Optional after step 8: `scripts/ops/gauss-services.sh tailnet off`
 on Judith stops Judith's own tailnet share.
 
 **Rollback** (any time): on Judith `scripts/ops/gauss-services.sh start` (its data was never touched), and `argo enroll` back to

@@ -81,11 +81,117 @@ has '^Requires=gauss-hub.service' "$A"; expect "vps relay unit starts after the 
 # --- no secrets, no weakened TLS anywhere in the kit ---
 ! grep -rIEn 'tskey-(auth|api|client)-[A-Za-z0-9]{6,}|BEGIN [A-Z ]*PRIVATE KEY' "$D" --exclude=vps-kit.test.sh >/dev/null; expect "vps kit contains no keys or tokens" $?
 ! grep -rIEn 'curl +(-[A-Za-z]*k|--insecure)|InsecureSkipVerify|NODE_TLS_REJECT_UNAUTHORIZED|--no-check-certificate' "$D" --exclude=vps-kit.test.sh >/dev/null; expect "vps kit never weakens TLS verification" $?
-! { grep -hEv '^ *#' "$B" "$C" | grep -v 'sudo bash' | grep -E 'curl[^|]*\| *(ba)?sh|sudo '; } >/dev/null; expect "vps scripts never pipe a download into a shell or call sudo themselves" $?
+! { grep -hEv '^ *#' "$B" "$C" "$D/migrate-data.sh" | grep -v 'sudo bash' | grep -E 'curl[^|]*\| *(ba)?sh|sudo '; } >/dev/null; expect "vps scripts never pipe a download into a shell or call sudo themselves" $?
+
+# --- migrate-data.sh (GAU-282 data move) ---
+M="$D/migrate-data.sh"
+REC=age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs7pzvq3
+MT=$(mktemp -d); trap 'kill "${HPID:-0}" 2>/dev/null; rm -rf "$MT"' EXIT
+mkdir -p "$MT/tmp" "$MT/to"
+out=$(TMPDIR="$MT/tmp" bash "$M" send "$REC" josh@gauss-hub --dry-run 2>&1); rc=$?
+[ $rc = 0 ] && [[ "$out" == *"age -r $REC"* && "$out" == *"scp -o StrictHostKeyChecking=yes"* && "$out" == *"josh@gauss-hub:/var/tmp/gauss-migrate/"* ]] && [ -z "$(ls -A "$MT/tmp")" ]
+expect "migrate send --dry-run: plans tar | age to the recipient and scp with StrictHostKeyChecking=yes, writes nothing" $?
+[[ "$out" == *"--exclude *.part"* && "$out" == *"auth-backup.sh backup"* && "$out" == *"would refuse if http://127.0.0.1:3001/health answers"* ]]
+expect "migrate send --dry-run: auth via auth-backup.sh, bedrock without *.part, refuses while /health answers" $?
+out=$(bash "$M" receive-key --dry-run 2>&1); [ $? = 0 ] && [[ "$out" == *"age-keygen -o /etc/gauss/migrate.key"* && "$out" == *"age-keygen -y"* ]]
+expect "migrate receive-key --dry-run exits 0 without root and changes nothing" $?
+out=$(bash "$M" restore /var/tmp/gauss-migrate/x.tar.age "$(printf 'a%.0s' {1..64})" --dry-run 2>&1); rc=$?
+[ $rc = 0 ] && [[ "$out" == *"systemctl stop gauss-hub"* && "$out" == *"before-migrate-"* && "$out" == *"systemctl start gauss-hub"* && "$out" == *'"vps"'* ]]
+expect "migrate restore --dry-run: verify, stop, move aside, keep device vps, start" $?
+bad=0
+bash "$M" send age1short josh@gauss-hub --dry-run >/dev/null 2>&1 && bad=1
+bash "$M" send "AGE1${REC#age1}" josh@gauss-hub --dry-run >/dev/null 2>&1 && bad=1
+bash "$M" send "${REC%?}b" josh@gauss-hub --dry-run >/dev/null 2>&1 && bad=1   # b is not bech32
+bash "$M" send "$REC" 'josh@host;rm -rf /' --dry-run >/dev/null 2>&1 && bad=1
+bash "$M" send "$REC" -oProxyCommand=x --dry-run >/dev/null 2>&1 && bad=1
+bash "$M" send "$REC" --dry-run >/dev/null 2>&1 && bad=1
+[ $bad = 0 ]; expect "migrate send refuses a bad recipient, an odd ssh target, an option as target and missing arguments" $?
+bad=0
+bash "$M" restore x.tar.age deadbeef --dry-run >/dev/null 2>&1 && bad=1
+bash "$M" restore x.tar "$(printf 'a%.0s' {1..64})" --dry-run >/dev/null 2>&1 && bad=1
+bash "$M" nope >/dev/null 2>&1; [ $? = 2 ] || bad=1
+[ $bad = 0 ]; expect "migrate restore refuses a short sha256 or a non-.age file; unknown subcommand is usage" $?
+if [ "$(id -u)" != 0 ]; then
+  env -u GAUSS_MIGRATE_ROOT bash "$M" receive-key >/dev/null 2>&1; a=$?
+  env -u GAUSS_MIGRATE_ROOT bash "$M" restore /nonexistent.age "$(printf 'a%.0s' {1..64})" >/dev/null 2>&1; b=$?
+  [ $a = 1 ] && [ $b = 1 ]; expect "migrate receive-key and restore refuse to run for real without root" $?
+fi
+# A throwaway local listener stands in for a running backend.
+mkdir -p "$MT/www"; echo ok >"$MT/www/health"
+PORT=$((20000 + RANDOM % 20000))
+python3 -m http.server --bind 127.0.0.1 --directory "$MT/www" "$PORT" >/dev/null 2>&1 & HPID=$!
+for _ in $(seq 1 50); do curl -fsS -m 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break; sleep 0.1; done
+AUTHDB="$MT/judith/auth.db"; mkdir -p "$MT/judith/mesh/bundles/judith" "$MT/judith/bedrock/archive" "$MT/judith/commerce"
+sqlite3 "$AUTHDB" "CREATE TABLE user(id TEXT, email TEXT, role TEXT); CREATE TABLE session(id TEXT, token TEXT); CREATE TABLE account(id TEXT);
+  CREATE TABLE verification(id TEXT); INSERT INTO user VALUES('u1','a@example.invalid','admin'),('u2','b@example.invalid','user');
+  INSERT INTO session VALUES('s1','SESSIONTOKENPLAINTEXT'); INSERT INTO account VALUES('a1');" 2>/dev/null
+sqlite3 "$MT/judith/commerce/commerce.db" "CREATE TABLE orgs(id TEXT); INSERT INTO orgs VALUES('o1'),('o2'),('o3');" 2>/dev/null
+echo '[{"name":"judith","owner":"u1","tokenHash":"h","enrolledAt":"2026-11-01T00:00:00Z"}]' >"$MT/judith/mesh/devices.json"
+echo 'ciphertext-bundle' >"$MT/judith/mesh/bundles/judith/b1.bundle"
+echo '{"bz_gsm_nT":-3.2}' >"$MT/judith/bedrock/telemetry.jsonl"; echo partial >"$MT/judith/bedrock/telemetry.jsonl.part"
+before=$(cd "$MT/judith" && find . -type f -exec shasum {} + | LC_ALL=C sort)
+JENV=(AUTH_DB_PATH="$AUTHDB" COMMERCE_DB_PATH="$MT/judith/commerce/commerce.db" MESH_STORE_PATH="$MT/judith/mesh/devices.json"
+  MESH_BUNDLE_PATH="$MT/judith/mesh/bundles" GAUSS_BEDROCK_DIR="$MT/judith/bedrock" TMPDIR="$MT/tmp")
+out=$(env "${JENV[@]}" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:$PORT/health" bash "$M" send "$REC" --to-dir "$MT/to" 2>&1); rc=$?
+[ $rc = 1 ] && [[ "$out" == *"still answers"* ]] && [ -z "$(ls -A "$MT/to")" ] && [ -z "$(ls -A "$MT/tmp")" ]
+expect "migrate send refuses while the backend answers /health, before reading anything" $?
+# Round trip. Real age when installed; otherwise a pass-through stand-in (then the crypto itself is UNVERIFIED here).
+SB="$MT/bin"; mkdir -p "$SB"
+if command -v age >/dev/null && command -v age-keygen >/dev/null; then REAL_AGE=1; else REAL_AGE=0
+  printf '#!/bin/bash\nif [ "$1" = -y ]; then echo %s; else while [ $# -gt 0 ]; do [ "$1" = -o ] && { echo AGE-SECRET-KEY-STUB >"$2"; shift; }; shift; done; fi\n' "$REC" >"$SB/age-keygen"
+  cat >"$SB/age" <<'STUB'
+#!/bin/bash
+o=""; d=0; in=""; while [ $# -gt 0 ]; do case $1 in -o) o=$2; shift ;; -d) d=1 ;; -i|-r) shift ;; *) in=$1 ;; esac; shift; done
+if [ $d = 1 ]; then tail -c +9 "$in" >"$o"; else { printf 'STUBAGE\n'; cat; } >"$o"; fi
+STUB
+fi
+printf '#!/bin/bash\necho "$*" >>"%s/systemctl.log"; [ "$1" = is-active ] && exit 0; exit 0\n' "$MT" >"$SB/systemctl"
+chmod +x "$SB"/*
+R="$MT/root"; mkdir -p "$R/etc/gauss" "$R/var/lib/gauss/mesh" "$R/var/lib/gauss/auth"
+REC_REAL=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R" bash "$M" receive-key 2>/dev/null); rc=$?
+[ $rc = 0 ] && [[ "$REC_REAL" =~ ^age1[a-z0-9]{58}$ ]] && [ "$(ls -l "$R/etc/gauss/migrate.key" | cut -c1-10)" = "-rw-------" ]
+expect "migrate receive-key creates a 0600 key and prints only the age1 recipient" $?
+{ for k in AUTH_DB_PATH=auth/auth.db COMMERCE_DB_PATH=commerce/commerce.db MESH_STORE_PATH=mesh/devices.json MESH_BUNDLE_PATH=mesh/bundles GAUSS_BEDROCK_DIR=bedrock; do
+  echo "${k%%=*}=$R/var/lib/gauss/${k#*=}"; done; echo "BETTER_AUTH_SECRET=NOTPRINTEDSECRET"; } >"$R/etc/gauss/hub.env"
+echo '[{"name":"vps","owner":"u9","tokenHash":"v","enrolledAt":"2026-12-01T00:00:00Z"},{"name":"old","owner":"u9","tokenHash":"o","enrolledAt":"2026-12-01T00:00:00Z"}]' >"$R/var/lib/gauss/mesh/devices.json"
+echo old-auth >"$R/var/lib/gauss/auth/auth.db"
+out=$(env "${JENV[@]}" PATH="$SB:$PATH" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:1/health" bash "$M" send "$REC_REAL" --to-dir "$MT/to" 2>&1); rc=$?
+f=$(ls "$MT/to"); sum=$(printf '%s\n' "$out" | sed -n 's/^sha256: //p')
+after=$(cd "$MT/judith" && find . -type f ! -name '*-wal' ! -name '*-shm' -exec shasum {} + | LC_ALL=C sort)
+[ $rc = 0 ] && [[ "$f" =~ ^gauss-migrate-[0-9]{8}T[0-9]{6}Z\.tar\.age$ ]] && [ "$(sha256sum "$MT/to/$f" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$MT/to/$f" | cut -d' ' -f1)" = "$sum" ] \
+  && [ -z "$(ls -A "$MT/tmp")" ] && [ "$before" = "$after" ]
+expect "migrate send: one .age file and its sha256; temp dir gone; Judith's stores unchanged" $?
+[[ "$out" == *"auth/auth.db table user rows 2"* && "$out" == *"commerce/commerce.db table orgs rows 3"* && "$out" == *"file mesh/devices.json bytes"* ]] \
+  && [[ "$out" != *a@example.invalid* && "$out" != *SESSIONTOKENPLAINTEXT* && "$out" != *telemetry.jsonl.part* ]]
+expect "migrate send manifest: names, sizes and row counts only, no contents, no *.part" $?
+if [ $REAL_AGE = 1 ]; then ! grep -qa 'example.invalid\|bz_gsm_nT' "$MT/to/$f"; expect "migrate send: the file that leaves is ciphertext (real age)" $?; fi
+cp "$R/var/lib/gauss/mesh/devices.json" "$MT/vps-before.json"
+out=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:$PORT/health" bash "$M" restore "$MT/to/$f" "$(printf 'b%.0s' {1..64})" 2>&1); rc=$?
+[ $rc = 1 ] && [[ "$out" == *"sha256 mismatch"* ]] && [ ! -e "$MT/systemctl.log" ] && cmp -s "$MT/vps-before.json" "$R/var/lib/gauss/mesh/devices.json" \
+  && [ -z "$(ls -d "$R"/var/lib/gauss/*.before-migrate-* "$R"/var/lib/gauss/*/*.before-migrate-* 2>/dev/null)" ]
+expect "migrate restore: a wrong sha256 leaves the hub untouched (not stopped, nothing moved)" $?
+out=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:$PORT/health" bash "$M" restore "$MT/to/$f" "$sum" 2>&1); rc=$?
+L="$R/var/lib/gauss"
+[ $rc = 0 ] && [ "$(sqlite3 "$L/auth/auth.db" 'SELECT count(*) FROM user;')" = 2 ] && [ "$(sqlite3 "$L/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] \
+  && [ "$(sqlite3 "$L/commerce/commerce.db" 'SELECT count(*) FROM orgs;')" = 3 ] && [ -f "$L/mesh/bundles/judith/b1.bundle" ] \
+  && [ -f "$L/bedrock/telemetry.jsonl" ] && [ ! -e "$L/bedrock/telemetry.jsonl.part" ]
+expect "migrate round trip: auth (sessions removed), commerce, mesh bundles and bedrock arrive" $?
+ls "$L"/auth/auth.db.before-migrate-* >/dev/null 2>&1 && ls "$L"/mesh/devices.json.before-migrate-* >/dev/null 2>&1 \
+  && [ "$(cat "$L"/auth/auth.db.before-migrate-*)" = old-auth ]
+expect "migrate restore moves what it replaces aside as .before-migrate-<UTC>, never deletes" $?
+node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(a.map(d=>d.name).join(",")==="judith,vps"?0:1)' "$L/mesh/devices.json" \
+  && [[ "$out" == *'kept this VPS'* ]]
+expect "migrate restore keeps the VPS's own device vps (only that entry) when the incoming store lacks it" $?
+[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(ls -A "$L" | grep '^\.migrate\.')" ] \
+  && [ -z "$(find "$L" -mindepth 1 -type f -perm +077 2>/dev/null || find "$L" -mindepth 1 -type f -perm /077)" ] && [ -z "$(find "$L" -mindepth 1 -type d -perm +077 2>/dev/null || find "$L" -mindepth 1 -type d -perm /077)" ]
+expect "migrate restore stops and starts the hub (and the relay it stopped), wipes scratch, files 0600 and dirs 0700" $?
+[[ "$out" != *NOTPRINTEDSECRET* && "$out" != *a@example.invalid* ]]; expect "migrate restore never prints hub.env secrets or store contents" $?
+[ $REAL_AGE = 1 ] || echo "    (age not installed here: round trip used a pass-through stand-in; real encryption UNVERIFIED)"
+{ kill "$HPID"; wait "$HPID"; } 2>/dev/null
 
 # --- static checks ---
-if command -v shellcheck >/dev/null; then shellcheck -S warning "$B" "$C" "$0"; expect "vps scripts are shellcheck-clean" $?
-else bash -n "$B" && bash -n "$C" && bash -n "$0"; expect "vps scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
+if command -v shellcheck >/dev/null; then shellcheck -S warning "$B" "$C" "$D/migrate-data.sh" "$0"; expect "vps scripts are shellcheck-clean" $?
+else bash -n "$B" && bash -n "$C" && bash -n "$D/migrate-data.sh" && bash -n "$0"; expect "vps scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
 
 [ -z "$JUNIT" ] || junit_write vps-kit "$JUNIT"
 echo "vps-kit: $pass passed, $failed failed"
