@@ -36,7 +36,15 @@ export function rawRequest({ port, path, host = "127.0.0.1", method = "GET", hea
 }
 
 /** How a rewritten path is spelled. Each one resolves to the same route once a server or router cleans it. */
-export type RawPathKind = "dot-dot" | "pct-dot-lower" | "pct-dot-upper" | "dot-dot-backslash" | "double-slash";
+export type RawPathKind =
+  | "dot-dot"
+  | "pct-dot-lower"
+  | "pct-dot-upper"
+  | "dot-dot-backslash"
+  | "double-slash"
+  | "pct-slash"
+  | "double-encoded"
+  | "pct-letter";
 
 export interface RawPathVariant {
   kind: RawPathKind;
@@ -45,8 +53,9 @@ export interface RawPathVariant {
 
 /**
  * The rewritten spellings of `route` under `base` (e.g. base "/api/auth", route "/get-session"):
- * `..`, `%2e%2e`, `%2E%2E` and `..%5c` after a decoy segment, and an empty segment (`//`). The decoy defaults to
- * "sign-in", a prefix some guards exempt, so a guard that matches the raw path is tempted to wave the request through.
+ * `..`, `%2e%2e`, `%2E%2E`, `..%5c`, `..%2f` and double-encoded `%252e%252e` after a decoy segment, an empty segment
+ * (`//`), and one letter of the route percent-encoded (`pass%6bey`, `get-%73ession`). The decoy defaults to "sign-in", a
+ * prefix some guards exempt, so a guard that matches the raw path is tempted to wave the request through.
  */
 export function rawPathVariants(base: string, route: string, decoy = "sign-in"): RawPathVariant[] {
   const rest = route.replace(/^\/+/, "");
@@ -56,5 +65,15 @@ export function rawPathVariants(base: string, route: string, decoy = "sign-in"):
     { kind: "pct-dot-upper", path: `${base}/${decoy}/%2E%2E/${rest}` },
     { kind: "dot-dot-backslash", path: `${base}/${decoy}/..%5c${rest}` },
     { kind: "double-slash", path: `${base}//${rest}` },
+    { kind: "pct-slash", path: `${base}/${decoy}/..%2f${rest}` },
+    { kind: "double-encoded", path: `${base}/${decoy}/%252e%252e/${rest}` },
+    { kind: "pct-letter", path: `${base}/${encodeOneLetter(rest)}` },
   ];
+}
+
+/** `rest` with one letter percent-encoded: the fifth character if it is a letter (pass%6bey), else the first letter. */
+function encodeOneLetter(rest: string): string {
+  const at = /[a-z]/i.test(rest.charAt(4)) ? 4 : rest.search(/[a-z]/i);
+  if (at < 0) return rest;
+  return `${rest.slice(0, at)}%${rest.charCodeAt(at).toString(16)}${rest.slice(at + 1)}`;
 }

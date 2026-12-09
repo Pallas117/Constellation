@@ -215,21 +215,35 @@ test("[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %
   }
   assert.deepEqual(served, [], "every rewritten path is refused or taken literally, never served as the route");
 
-  // The limiters: exhaust the canonical path from one address, then the rewritten paths from that address must not
-  // find a fresh budget (refused, or still 429). Sign-in: better-auth's rule, 5 a minute (an empty body is a 400 the
-  // limiter still counts, so no wrong password trips the account pause). Passkey verify: server.ts, 10 a minute.
-  for (const { route, max, message } of [
-    { route: "/sign-in/email", max: 5, message: /too many requests/i },
-    { route: "/passkey/verify-authentication", max: 10, message: /Too many passkey attempts/ },
+  // The limiters: for each rewritten path, a fresh address uses up the canonical path's budget, then sends that path.
+  // Sign-in: better-auth's rule, 5 a minute (an empty body is a 400 the limiter still counts, so no wrong password
+  // trips the account pause). Passkey verify: server.ts, 10 a minute. One address per path, because CyberTiger blocks
+  // an address after a suspicious signature and would answer every later path with its own 429 (#401 review, F1).
+  // CyberTiger's path-traversal signature (cybertiger/daemon.ts) answers the dot-segment spellings before any limiter;
+  // every other spelling must get past it and meet the route's own refusal: the passkey path guard (server.ts) for
+  // passkey routes, a 404 (not routed, so no budget to find) for better-auth's.
+  const signatureKinds = new Set(["dot-dot", "pct-dot-lower", "pct-dot-upper", "pct-slash"]);
+  const wrong: string[] = [];
+  for (const { route, max, message, guard } of [
+    { route: "/sign-in/email", max: 5, message: /too many requests/i, guard: null },
+    { route: "/passkey/verify-authentication", max: 10, message: /Too many passkey attempts/, guard: /Bad request path/ },
   ]) {
-    const ip = freshIp();
-    for (let i = 0; i < max; i++) assert.notEqual((await send(`/api/auth${route}`, "POST", ip)).status, 429, `${route} try ${i + 1}`);
-    const limited = await send(`/api/auth${route}`, "POST", ip);
-    assert.equal(limited.status, 429, `${route}: limited after ${max}`);
-    assert.match(limited.body, message, route);
     for (const variant of rawPathVariants("/api/auth", route)) {
+      const ip = freshIp();
+      for (let i = 0; i < max; i++) assert.notEqual((await send(`/api/auth${route}`, "POST", ip)).status, 429, `${route} try ${i + 1}`);
+      const limited = await send(`/api/auth${route}`, "POST", ip);
+      assert.equal(limited.status, 429, `${route}: limited after ${max}`);
+      assert.match(limited.body, message, route);
       const reply = await send(variant.path, "POST", ip);
-      assert.ok(reply.status === 429 || refusal(reply) !== null, `${variant.path}: no fresh budget (got ${reply.status} ${reply.body.slice(0, 120)})`);
+      const got = `${variant.kind} ${variant.path} -> ${reply.status} ${reply.body.slice(0, 120)}`;
+      assert.doesNotMatch(reply.body, /Nadia|CyberTiger/, `${got}: CyberTiger's address block answered, not the route`);
+      const [status, body] = signatureKinds.has(variant.kind)
+        ? [400, /Suspicious request signature/]
+        : guard
+          ? [400, guard]
+          : [404, /^$/];
+      if (reply.status !== status || !body.test(reply.body)) wrong.push(got);
     }
   }
+  assert.deepEqual(wrong, [], "each rewritten path from a spent address gets its expected refusal");
 });
