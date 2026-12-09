@@ -88,7 +88,7 @@ test("wrong-password sign-ins from an outside address count toward CyberTiger's 
     assert.match(paused.headers.get("retry-after") ?? "", /^[1-9]\d*$/, "Retry-After in whole seconds");
     const text = JSON.stringify(await paused.json());
     assert.match(text, /Too many failed sign-ins/);
-    assert.doesNotMatch(text, /CyberTiger|passkey/i);
+    assert.doesNotMatch(text, /CyberTiger|Nadia|passkey/i);
   }
 
   // The guesser's four sign-in 401s were counted: three more 401s leave it one short of the eight that block...
@@ -100,7 +100,7 @@ test("wrong-password sign-ins from an outside address count toward CyberTiger's 
   assert.equal((await signedOut(guesser)).status, 401);
   const blocked = await reachable(guesser);
   assert.equal(blocked.status, 429);
-  assert.match(JSON.stringify(await blocked.json()), /CyberTiger/);
+  assert.match(JSON.stringify(await blocked.json()), /Nadia/);
   assert.equal((await signIn(victim, "guess-5", guesser)).status, 429, "a blocked address can't keep guessing");
 
   // The bystander's four 429s were not counted as failures: it still has all eight before a block.
