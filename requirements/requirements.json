@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -839,7 +839,13 @@
         "ingest: malformed, duplicate and out-of-order rows are rejected with reasons, never dropped (GAU-66)",
         "ingest: the same bytes and mapping give the same result; a changed byte changes the hash (GAU-66)",
         "ingest: a mapping naming a missing column, or an invalid mapping, fails the whole file with the reason (GAU-66)",
-        "ingest: an ingested log becomes trust records that carry their provenance, through the replayed storm (GAU-66)"
+        "ingest: an ingested log becomes trust records that carry their provenance, through the replayed storm (GAU-66)",
+        "yamcs csv: parameters map to record fields through the mapping, with file hash and row provenance (GAU-14)",
+        "yamcs csv: the generation-time column is chosen by name over reception time; reception time only when allowed (GAU-14)",
+        "yamcs csv: an empty cell is missing (null), never 0 or an empty value (GAU-14)",
+        "yamcs csv: a row without a valid timestamp is rejected with its line number; every row is accounted for (GAU-14)",
+        "yamcs csv: unknown columns are ignored and listed in a warning; mapped parameters must be present once (GAU-14)",
+        "yamcs csv: a Yamcs export gives the same requests as the equivalent generic CSV (GAU-14)"
       ]
     },
     {
