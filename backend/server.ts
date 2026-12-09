@@ -289,7 +289,7 @@ function cyberTigerGuard(req: express.Request, res: express.Response, next: expr
 
   if (!decision.allowed) {
     res.status(decision.status ?? 429).json({
-      error: decision.message ?? "Blocked by CyberTiger",
+      error: decision.message ?? "Blocked by Nadia",
       requestId: decision.requestId,
     });
     return;
