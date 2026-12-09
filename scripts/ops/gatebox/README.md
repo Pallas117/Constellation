@@ -70,6 +70,7 @@ The gate runner (`gates run`) then sends each queued commit to the gatebox befor
 | `gates rc=124` (v3: the box's own time limit) | records FAILED (time limit on the gatebox); nothing runs here |
 | connection lost (255) or quiet (142) | v3: asks `status` and reattaches (see Durable jobs); v2: runs the gates here |
 | anything else: busy (75), commit not on GitHub (65), fetch failed (69), not ready, lost three times | runs the gates here, as before |
+| Tailscale SSH asks for an approval ("Tailscale SSH requires an additional check", 8 Dec 2026) | the box is up, so nothing runs here: one `WAITING gatebox needs Tailscale SSH approval` line, the request stays queued and is asked again every 5 min (`GAUSS_GATEBOX_TSCHECK_RETRY_S`), and one text per 2 h (key `talos-ts-check`). If `~/.local/bin/gauss-talos-link` is installed it runs first and may move the gatebox to the box's own sshd (below). |
 
 ## Merge-only trust (GAU-239, off by default)
 
@@ -111,5 +112,9 @@ What you additionally trust with it on: the ops tests (the merge train's own tes
 Installing the new `gauss-gate-run` on a box that already runs (Josh, at the box): `bash scripts/ops/gatebox/install-gate-run.sh --dry-run`, then without `--dry-run` (sudo for the install only; it keeps a `.bak-<date>` copy and lists the tools it finds).
 
 On first contact the host key is pinned in `gatebox.known_hosts` (the tailnet has already authenticated the machine). If the key changes, the connection is refused and the gates run here.
+
+### A second port (8 Dec 2026)
+
+An address may end in `:<port>`, e.g. `gatebox:2222`. Tailscale SSH in "check" mode intercepts port 22 on the tailnet address and asks for a browser approval on every login, so the box's own sshd also listens on 2222 (Talos: `sudo bash ~/talos-kit/talos-sudo-once.sh --sshd-alt-port`; keys only, `AllowUsers pallas117 gate`). The host key is still checked under the first address's name without its port, so the pin does not change. Only sshd enforces the gate user's forced command; Tailscale SSH does not read `authorized_keys`, which `gates box` step 3 would report. On the Mac, `gauss-talos-link --apply` (every 10 min) writes `host:2222` once that port shows the pinned key and accepts a login. The approval link is Josh's own sign-in: no script opens, fetches or approves it, and it is never written to a log.
 
 Oracle reclaims an Always Free VM whose CPU, network and memory all stay under 20% for 7 days. Gate traffic alone may not prevent that. Watch for reclamation notices; any keepalive is still to be decided (GAU-223, "Josh does afterwards").

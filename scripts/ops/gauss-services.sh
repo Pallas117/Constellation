@@ -327,6 +327,17 @@ print(json.dumps(r, ensure_ascii=False))
 # address must show the host key pinned for the FIRST one (HostKeyAlias), so a name added later is
 # checked against the key already trusted, never accepted on its own first contact.
 GATEBOX_PROBE_S="${GAUSS_GATEBOX_PROBE_S:-3}"
+# A port (8 Dec 2026): an address may end in :<port>, e.g. talos.example.ts.net:2222. Tailscale SSH in "check"
+# mode took over port 22 on Talos's tailnet address and asked for a browser approval on every login, so
+# gauss-talos-link points the gatebox at Talos's own sshd on 2222 (Tailscale SSH intercepts only 22). The
+# host key is still checked under the FIRST address's name, without its port, so the pin does not change.
+gb_host() { echo "${1%%:*}"; }
+gb_port() { case $1 in *:*) echo "${1##*:}" ;; *) echo 22 ;; esac; }
+# Tailscale SSH "check" mode prints this and then waits for a person to approve a login link. The link is
+# Josh's own sign-in: it is never opened, fetched or approved here, and never written to a log.
+GATEBOX_TSCHECK_TEXT='Tailscale SSH requires an additional check'
+GATEBOX_TSCHECK_RETRY_S="${GAUSS_GATEBOX_TSCHECK_RETRY_S:-300}" # while it waits: ask again this often (the gatebox file is re-read each time)
+TALOS_LINK="${GAUSS_TALOS_LINK:-$HOME/.local/bin/gauss-talos-link}" # the link fixer on this Mac (optional; also run every 10 min by gauss-tpm-watch)
 # A gatebox that drops off is waited for, once per outage, before the full gates run here: probed every
 # GATEBOX_POLL_S for up to GATEBOX_WAIT_S. A machine coming back on the Wi-Fi saves a 30-90 min local
 # run; one that stays off costs this wait once, then requests gate here at once until it answers again.
@@ -334,7 +345,7 @@ GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-900}"
 GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-30}"
 gatebox_probe() { # gatebox_probe <host>: 0 when its ssh port accepts a TCP connection within GATEBOX_PROBE_S
   if [ -n "${GAUSS_GATEBOX_PROBE:-}" ]; then "$GAUSS_GATEBOX_PROBE" "$1"; return; fi # tests
-  perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => $ARGV[0], PeerPort => 22, Proto => "tcp", Timeout => $ARGV[1]) ? 0 : 1)' "$1" "$GATEBOX_PROBE_S" 2>/dev/null
+  perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => $ARGV[0], PeerPort => $ARGV[2], Proto => "tcp", Timeout => $ARGV[1]) ? 0 : 1)' "$(gb_host "$1")" "$GATEBOX_PROBE_S" "$(gb_port "$1")" 2>/dev/null
 }
 gatebox_pick() { # gatebox_pick: print the first configured address that answers; 1 when none does
   local h
@@ -1555,15 +1566,15 @@ gatebox_ssh() { # gatebox_ssh <host> <limit s> <request words...>: one request t
   # BatchMode: never a prompt. The host key is pinned in its own file on first contact (the tailnet has
   # already authenticated the machine); a changed key is refused, and the run falls back to this Mac.
   # macOS has no timeout(1): perl sets the alarm and execs ssh, which SIGALRM then ends (exit 142).
-  local host=$1 lim=$2; shift 2
-  perl -e 'alarm shift; exec @ARGV' "$lim" ssh -i "$GATEBOX_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
-    -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="${GATEBOX%% *}" \
-    "gate@$host" "$*" </dev/null
+  local host=$1 lim=$2 alias=${GATEBOX%% *}; shift 2
+  perl -e 'alarm shift; exec @ARGV' "$lim" ssh -i "$GATEBOX_KEY" -p "$(gb_port "$host")" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+    -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$GATEBOX_HOSTS\"" -o HostKeyAlias="$(gb_host "$alias")" \
+    "gate@$(gb_host "$host")" "$*" </dev/null
 }
 gatebox_hosts_ok() { # gatebox_hosts_ok: every configured address is a plain host name or IP (before any reaches ssh), and the key is there
   local h
   for h in $GATEBOX; do
-    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "gatebox: not a host name: $h"; return 1; }
+    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*(:[1-9][0-9]{0,4})?$ ]] && [ "$(gb_port "$h")" -le 65535 ] || { echo "gatebox: not a host name: $h"; return 1; }
   done
   [ -r "$GATEBOX_KEY" ] || { echo "gatebox: no key at $GATEBOX_KEY"; return 1; }
 }
@@ -1573,8 +1584,35 @@ gatebox_fallback() { # gatebox_fallback <sha> <why>: say it, and text once per 6
   echo "$(date '+%F %T') gatebox could not screen ${1:0:7} ($2); gating here"
   phone -key gatebox-fallback -every 6h "Gates on the Mac" "Talos could not check ${1:0:7} ($2), so the Mac runs it. Check: gauss-services.sh gates box"
 }
-gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here
-  local sha=$1 tree=$2 ops=${3:-} tok=${4:-} log att rc=0 last host n try=0 t0 now st stw delay ping
+gatebox_tscheck() { # gatebox_tscheck <sha> <tree> <host>: the box is up but Tailscale SSH wants a person's approval: WAITING, no Mac run
+  # 8 Dec 2026: the box answered, so this is not an outage; running the whole gates on the Mac instead only met
+  # the job guard and stalled the train for hours. The request stays queued; one WAITING line per commit and
+  # outage, and one text per 2 h under the key gauss-talos-link uses too (so the two never text twice).
+  local last out
+  echo "$(date '+%F %T') gatebox $3 needs a Tailscale SSH approval: ${1:0:7} stays queued (no Mac run)"
+  last=$(awk -v s="$1" '$2 == s' "$GATES_RESULTS" 2>/dev/null | tail -1 | cut -d' ' -f4)
+  [ "$last" = WAITING ] || gates_result "$1" "$2" WAITING "gatebox needs Tailscale SSH approval ($3): the request stays queued; gauss-talos-link --apply moves the gatebox to sshd on :2222 once Talos has it"
+  # The link fixer, if installed on this Mac, first: it moves the gatebox to Talos's own sshd (:2222) when that
+  # verifies, or texts Josh his own approval link under the same key, so the text below is then rate-limited away.
+  if [ -x "$TALOS_LINK" ]; then
+    out=$("$TALOS_LINK" --apply --quiet </dev/null 2>&1) || true
+    echo "$(date '+%F %T') gauss-talos-link: ${out##*$'\n'}"
+  fi
+  # No link here: the gate user's check link is never kept or sent (gauss-talos-link texts Josh his own).
+  local t="Talos needs a Tailscale SSH approval" m="Gates are waiting for Talos. To do: approve the link in the Tailscale app, or run the kit mode --sshd-alt-port at Talos."
+  alert_event talos-ts-check 2h "$t" "$m"
+  [ -x "$ARGO" ] && "$ARGO" notify -level warn -key talos-ts-check -every 2h "$t" "$m" >/dev/null 2>&1
+  return 0
+}
+gatebox_tscheck_seen() { # gatebox_tscheck_seen <file>: 0 when the file holds the Tailscale SSH check text; the link in it is removed either way
+  local f=$1 hit=1
+  [ -f "$f" ] || return 1
+  grep -qF "$GATEBOX_TSCHECK_TEXT" "$f" && hit=0
+  sed_i -E 's#https://login\.tailscale\.com/[^[:space:]]*#<Tailscale check link removed>#g' "$f"
+  return "$hit"
+}
+gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here; 3 Tailscale SSH wants an approval: keep it queued
+  local sha=$1 tree=$2 ops=${3:-} tok=${4:-} log att rc=0 last host n try=0 t0 now st stw delay ping err
   GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops" or "full")
   GATEBOX_FULL_PASSED="" # set to the commit when the gatebox's full gate (UI, verify) passed it on its tree ("full")
   [ -n "$GATEBOX" ] || return 1
@@ -1582,7 +1620,10 @@ gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gate
   host=$(gatebox_reach) || return 1
   mkdir -p "$GATES_DIR/logs"; log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"; att="$log.attempt"
   # Readiness first (v3 "ping"): a box that says not-ready (no Node, low disk) is not sent the commit.
-  ping=$(gatebox_ssh "$host" 30 ping 2>/dev/null) || true; ping=${ping%%$'\n'*}
+  err="$GATES_DIR/logs/gatebox-ping.err"
+  ping=$(gatebox_ssh "$host" 30 ping 2>"$err") || true; ping=${ping%%$'\n'*}
+  if gatebox_tscheck_seen "$err"; then rm -f "$err"; gatebox_tscheck "$sha" "$tree" "$host"; return 3; fi
+  rm -f "$err"
   if [[ "$ping" == not-ready* ]]; then
     event gates-gatebox gates "gatebox not ready" sha="$sha" host="$host" why="$ping"
     gatebox_fallback "$sha" "${ping%% node=*}"; return 1
@@ -1594,6 +1635,7 @@ gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gate
     # Every attempt is appended (a retry used to overwrite the first attempt's log); the last is parsed.
     printf '=== attempt %s %s %s\n' "$try" "$(date '+%F %T')" "$host" >>"$log"
     gatebox_ssh "$host" "$GATEBOX_TIMEOUT_S" "$GATEBOX_REPO" "$sha" ${ops:+"$ops"} ${tok:+"run=$tok"} >"$att" 2>&1 || rc=$?
+    if gatebox_tscheck_seen "$att"; then cat "$att" >>"$log"; gatebox_tscheck "$sha" "$tree" "$host"; return 3; fi # switched on mid-run
     cat "$att" >>"$log"
     case "$rc" in 255 | 142) ;; *) break ;; esac
     now=$(date +%s)
@@ -1682,18 +1724,23 @@ gates_box() {
   [ -n "$GATEBOX" ] || { echo "gatebox: off (no address in $WATCH_DIR/gatebox)"; return 1; }
   out=$(gatebox_hosts_ok) || { echo "gatebox: $out"; return 1; }
   echo "gatebox ${GATEBOX}${GATEBOX_TRUST:+ (trust: $GATEBOX_TRUST${GATEBOX_OPS:+, $GATEBOX_OPS})}"
-  if ! host=$(gatebox_pick); then printf '1 reach   FAIL  no address answers on port 22 (%s)\n' "$GATEBOX"; return 1; fi
-  printf '1 reach   ok    %s port 22\n' "$host"
+  if ! host=$(gatebox_pick); then printf '1 reach   FAIL  no address answers on its ssh port (%s)\n' "$GATEBOX"; return 1; fi
+  printf '1 reach   ok    %s port %s\n' "$(gb_host "$host")" "$(gb_port "$host")"
   if [[ "$host" =~ ^(10|172|192)\. ]] && [[ ! "$host" =~ ^100\. ]]; then printf '2 tunnel  skip  %s is a LAN address\n' "$host"
   elif ! command -v "$TAILSCALE" >/dev/null 2>&1; then printf '2 tunnel  skip  no tailscale CLI\n'
   else
-    rc=0; out=$("$TAILSCALE" ping -c 1 --timeout 5s "$host" 2>&1 | grep '^pong') || rc=$?; out=${out%%$'\n'*}
+    rc=0; out=$("$TAILSCALE" ping -c 1 --timeout 5s "$(gb_host "$host")" 2>&1 | grep '^pong') || rc=$?; out=${out%%$'\n'*}
     if [ "$rc" != 0 ]; then printf '2 tunnel  FAIL  tailscale ping: no reply\n'; return 2; fi
     case "$out" in *"via DERP("*) printf '2 tunnel  ok    relay %s\n' "$(grep -o 'DERP([^)]*)' <<<"$out")" ;;
       *) printf '2 tunnel  ok    direct (%s)\n' "$(sed -E 's/.* via ([^ ]+) .*/\1/' <<<"$out")" ;; esac
   fi
   ping=$(gatebox_ssh "$host" 30 ping 2>/dev/null) || true; ping=${ping%%$'\n'*}
-  rc=0; out=$(gatebox_ssh "$host" 30 id 2>&1) || rc=$?; out=${out%%$'\n'*}
+  local err="${TMPDIR:-/tmp}/gatebox-id.$$.err"
+  rc=0; out=$(gatebox_ssh "$host" 30 id 2>"$err") || rc=$?; out=${out%%$'\n'*}
+  if gatebox_tscheck_seen "$err"; then
+    rm -f "$err"; printf '3 ssh     FAIL  Tailscale SSH on port %s asks for an approval (never opened here): approve it in the Tailscale app, or the kit --sshd-alt-port at Talos, then gauss-talos-link --apply\n' "$(gb_port "$host")"; return 3
+  fi
+  [ -n "$out" ] || out=$(awk 'NF { print; exit }' "$err" 2>/dev/null); rm -f "$err"
   if [ "$rc" != 64 ] || [[ "$out" != "repo not allowed: id"* ]]; then
     printf '3 ssh     FAIL  a shell request was not refused (exit %s: %s)\n' "$rc" "${out:-no answer}"
     if [ "$rc" != 255 ] && [ "$rc" != 142 ]; then
@@ -1907,6 +1954,12 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
     else
       screened=0; gates_prescreen "$sha" "$tree" "$([ "$merge_only" = 1 ] && gatebox_ops && echo ops)" "$tok" || screened=$?
       if [ "$screened" = 0 ]; then rm -f "$req"; tail -1 "$GATES_RESULTS"; continue; fi
+      if [ "$screened" = 3 ]; then # Talos is up but Tailscale SSH wants an approval: wait, never gate on the Mac
+        [ "$once" = --once ] && return 0
+        # The link fixer moved the gatebox (e.g. to :2222): try it now; otherwise ask again later.
+        if [ -n "${GAUSS_GATEBOX:-}" ] || [ "$(head -1 "$WATCH_DIR/gatebox" 2>/dev/null)" = "$GATEBOX" ]; then sleep "$GATEBOX_TSCHECK_RETRY_S"; fi
+        continue
+      fi
       [ "$screened" = 2 ] && req_set "$req" screened "$sha"
     fi
     rc=0; pr=$(req_get "$req" pr); wait_min=$GATES_WAIT_MIN; counted=1
