@@ -98,6 +98,45 @@ func (l Loop) runAuto(a Action) error {
 	return l.Fx.Run("networksetup", "-setairportpower", f[2], f[3])
 }
 
+// OFFLINE retries (9 Dec 2026, Josh: "make sure Argo is working when I leave the wifi"). In the
+// week to 9 Dec, 20 OFFLINE incidents; the awake ones lasted 9-79 min and mostly ended at a retry
+// after the 30-minute breaker (12:22, 12:52, then 13:23 joined a saved network in 36 s). With no
+// route at all a Wi-Fi step can't make things worse, so OFFLINE retries every offlineRetryEvery.
+// OFFLINE never texts on escalation, so this adds incident lines, not alerts.
+const (
+	offlineRetryEvery = 10 * time.Minute
+	// wifiCreditWindow: a Wi-Fi step whose own check failed is credited only if the link is back
+	// by the next tick or two; later recoveries are recorded as recovery time (learn from evidence).
+	wifiCreditWindow = 3 * time.Minute
+)
+
+// breakerFor is how long the circuit breaker stays open after maxAttempts for a class.
+func breakerFor(c Class) time.Duration {
+	if c == Offline {
+		return offlineRetryEvery
+	}
+	return breakerCooldwn
+}
+
+// retryWait is the back-off before the next attempt, capped for OFFLINE like its breaker.
+func retryWait(c Class, attempts int) time.Duration {
+	w := backoff(attempts)
+	if c == Offline && w > offlineRetryEvery {
+		return offlineRetryEvery
+	}
+	return w
+}
+
+// firstManual is the first step the person runs, or "" when every step is automatic.
+func firstManual(plan []Action) string {
+	for _, a := range plan {
+		if !a.Auto {
+			return a.ID
+		}
+	}
+	return ""
+}
+
 func hasAction(plan []Action, id string) bool {
 	for _, a := range plan {
 		if a.ID == id {
