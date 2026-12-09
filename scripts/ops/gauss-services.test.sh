@@ -743,6 +743,7 @@ rm -f "$(grep -l "sha=$N" "$GQ"/*.req)"
 # With "ops" asked (GBOPS): pass, fail, skip (a tool missing), anon (no commit named), other (another commit); unset = an older gauss-gate-run.
 stub tailscale 'echo "pong from talos (100.1.2.3) via ${TSVIA:-DERP(sin)} in 120ms"'
 stub ssh 'echo "ssh $*" >>"$ACTIONS"; a=${@: -1}; read -r _ s o _ <<<"$a"
+[ "$GBRC" = tscheck ] && { printf "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/tsk0link9\n" >&2; exit 142; } # check mode: the alarm ends the hang
 case "$a" in # v3 verbs; unset GBPING/GBSTATUS/GBID = a v2 runner, which refuses them
   ping) [ -n "$GBPING" ] || { echo "repo not allowed: ping"; exit 64; }; echo "$GBPING"; case "$GBPING" in ready*) exit 0 ;; *) exit 75 ;; esac ;;
   status*) [ -n "$GBSTATUS" ] || { echo "repo not allowed: status"; exit 64; }
@@ -857,6 +858,35 @@ out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_PROBE="$T/bin/gbdown" GAUSS_GATEBOX_WA
 [[ "$out" == *"gatebox (gatebox) has not answered since"* ]] && [[ "$out" != *"waiting up to"* ]] && [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$GB10 PASSED" ]
 expect "gates run: during the same outage the next request does not wait again" $?
 rm -f "$WD/gates/gatebox.down"
+# Tailscale SSH "check" mode (8 Dec 2026): Talos answered on port 22 but every login asked for a browser approval;
+# the gates fell back to the Mac, met its job guard, and the train stalled for hours. Now: WAITING, no Mac run, one text.
+GB11=$(newgb gb11); (cd "$LIVE" && run gates enqueue "$GB11" >/dev/null 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GBRC=tscheck run gates run --once 2>&1)
+grep -q "sha=$GB11" "$GQ"/*.req && [ "$(awk -v s="$GB11" '$2 == s' "$GR" | tail -1 | cut -d' ' -f4-9)" = "WAITING gatebox needs Tailscale SSH approval" ] \
+  && ! grep -q '^heavy ' "$T/actions" && [ "$(grep -c 'Talos needs a Tailscale SSH approval' "$T/log")" = 1 ] && [[ "$out" == *"stays queued (no Mac run)"* ]]
+expect "gates run: Tailscale SSH asking for an approval keeps the request queued as WAITING, with no Mac run and one text" $?
+out=$(GAUSS_GATEBOX=gatebox GBRC=tscheck run gates run --once 2>&1)
+[ "$(awk -v s="$GB11" '$2 == s && $4 == "WAITING"' "$GR" | wc -l | tr -d ' ')" = 1 ] && ! grep -q '^heavy ' "$T/actions" && grep -q "sha=$GB11" "$GQ"/*.req
+expect "gates run: asking again while it still waits writes no second WAITING line" $?
+! grep -rq tsk0link9 "$T/home" "$WD" "$T/log" && [[ "$out" != *tsk0link9* ]]
+expect "gates run: the Tailscale check link is written nowhere (logs, results, events, texts)" $?
+out=$(GAUSS_GATEBOX=gatebox GBRC=tscheck run gates box 2>&1); rc=$?
+[ "$rc" = 3 ] && [[ "$out" == *"3 ssh     FAIL  Tailscale SSH on port 22 asks for an approval"* ]] && [[ "$out" != *tsk0link9* ]] && ! grep -q 'not restricted' "$T/log"
+expect "gates box: names the Tailscale SSH approval at the ssh stage, without the link and without the urgent text" $?
+# The link fixer, when installed, runs first (it may move the gatebox to :2222, or texts the approval link itself).
+mkdir -p "$T/home/.local/bin"; printf '#!/bin/bash\necho "talos-link $*" >>"$ACTIONS"; echo "talos-link: no verified path"\n' >"$T/home/.local/bin/gauss-talos-link"
+chmod +x "$T/home/.local/bin/gauss-talos-link"; GB12=$(newgb gb12); (cd "$LIVE" && run gates enqueue "$GB12" >/dev/null 2>&1)
+GAUSS_GATEBOX=gatebox GBRC=tscheck run gates run --once >/dev/null 2>&1 # GB11 first in line: already WAITING
+grep -q '^talos-link --apply --quiet$' "$T/actions" && ! grep -q '^heavy ' "$T/actions"
+expect "gates run: on a Tailscale SSH approval the runner runs gauss-talos-link --apply --quiet first" $?
+rm -f "$T/home/.local/bin/gauss-talos-link" "$(grep -l "sha=$GB12" "$GQ"/*.req)"
+# gauss-talos-link then points the gatebox at Talos's own sshd on :2222: the same pin, under the first name.
+out=$(GAUSS_GATEBOX=gatebox:2222 GBRC=say1 run gates run --once 2>&1)
+grep -q "^ssh -i [^ ]* -p 2222 .*-o HostKeyAlias=gatebox gate@gatebox Pallas117/Constellation $GB11 run=[0-9a-f]*\$" "$T/actions" \
+  && [ "$(tail -1 "$GR" | cut -d' ' -f2,4-7)" = "$GB11 FAILED on gatebox gatebox:2222" ] && ! grep -q "sha=$GB11" "$GQ"/*.req 2>/dev/null
+expect "gates run: a gatebox address with :2222 uses ssh -p 2222 and the first name's pinned key" $?
+out=$(GAUSS_GATEBOX='gatebox:99999' GBRC=say1 run gates box 2>&1); [[ "$out" == *"not a host name: gatebox:99999"* ]]
+expect "gates box: a port outside 1-65535 is refused before ssh" $?
 g checkout -q --detach "$E"; echo h1 >"$LIVE/backend/server.ts"; g commit -qam h1; H1=$(g rev-parse HEAD)
 echo h2 >"$LIVE/backend/server.ts"; g commit -qam h2; H2=$(g rev-parse HEAD); g checkout -q --detach "$E"
 (cd "$LIVE" && run gates enqueue "$H1" >/dev/null 2>&1); out=$(cd "$LIVE" && run gates enqueue "$H2" 2>&1)
