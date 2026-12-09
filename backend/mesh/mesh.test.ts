@@ -35,8 +35,7 @@ import {
   type MeshReport,
 } from "./store.js";
 
-async function withApp(fn: (base: string, store: MeshStore) => Promise<void>) {
-  const store = new MeshStore(null);
+async function withApp(fn: (base: string, store: MeshStore) => Promise<void>, store = new MeshStore(null)) {
   const mesh = createMeshRouters(store);
   const app = express();
   app.use(express.json());
@@ -256,6 +255,8 @@ test("only MY/SG exit nodes are ever offered", () => {
     { name: "exit-sg-1", country: "SG" },
     { name: "exit-my-1", country: "MY" },
   ]);
+  // Spaces around parts are trimmed; names that are not tailnet machine names are dropped (sweep #8).
+  assert.deepEqual(exitNodesFromEnv(" exit-sg-1 : SG ,Exit SG:SG,x;rm -rf:MY,a:SG:extra,-bad:MY"), [{ name: "exit-sg-1", country: "SG" }]);
   const exitStep = onboardingSteps([]).find((s) => s.id === "exit-node")!;
   assert.equal(exitStep.pending, true);
 });
@@ -274,6 +275,110 @@ test("devices enrolled by another process (npm run mesh:enroll) are picked up an
   assert.equal(server.byToken(enrolled.token)?.name, "judith");
   server.record(server.byToken(enrolled.token)!, parseReport(okReport)!);
   assert.deepEqual(new MeshStore(file).list().map((d) => d.name), ["existing", "judith"]);
+
+  // A corrupt rewrite keeps the loaded fleet: tokens still resolve instead of throwing (sweep #3).
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, "{ half-written");
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    assert.equal(server.byToken(enrolled.token)?.name, "judith");
+    assert.equal(server.byToken("argo_wrong"), undefined);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("an unreadable devices file is never overwritten, and a fixed file's revocation takes effect (PR #399 B1)", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mesh-")), "devices.json");
+  const store = new MeshStore(file);
+  const a = store.enroll("device-a", "u");
+  const b = store.enroll("device-b", "u");
+  assert.ok("token" in a && "token" in b);
+
+  // An operator hand-edits the file to remove device-b and leaves a syntax error.
+  await new Promise((r) => setTimeout(r, 20)); // distinct mtime
+  const corrupt = JSON.stringify([a.device], null, 2).slice(0, -2) + ",,]";
+  fs.writeFileSync(file, corrupt);
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args.map(String).join(" "));
+  try {
+    const devA = store.byToken(a.token);
+    assert.equal(devA?.name, "device-a"); // the loaded fleet is kept
+    store.record(devA!, parseReport(okReport)!);
+    store.record(devA!, parseReport(okReport)!);
+    // (1) The corrupt file, the operator's edit and the evidence, is untouched on disk.
+    assert.equal(fs.readFileSync(file, "utf8"), corrupt);
+    // (2) The log says the file is unreadable and that the store is not writing it.
+    assert.ok(warnings.some((w) => /unreadable/.test(w)), `no 'unreadable' warning in ${JSON.stringify(warnings)}`);
+    assert.ok(warnings.some((w) => /not sav/i.test(w)), `no 'not saving' warning in ${JSON.stringify(warnings)}`);
+    assert.equal(warnings.filter((w) => /not sav/i.test(w)).length, 1, "the refusal is logged once");
+  } finally {
+    console.warn = warn;
+  }
+
+  // (3) The operator fixes the file to contain only device-a: device-b's token stops authenticating.
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, JSON.stringify([a.device], null, 2));
+  assert.equal(store.byToken(b.token), undefined);
+  assert.equal(store.byToken(a.token)?.name, "device-a");
+  // Writes resume once the file is readable again.
+  store.record(store.byToken(a.token)!, parseReport(okReport)!);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((d: { name: string }) => d.name), ["device-a"]);
+});
+
+test("while the devices file is unreadable, enroll and revoke refuse (store and HTTP 503), and work again once it is fixed (PR #399)", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mesh-")), "devices.json");
+  const store = new MeshStore(file);
+  const a = store.enroll("device-a", "u");
+  const b = store.enroll("device-b", "u");
+  assert.ok("token" in a && "token" in b);
+  const good = fs.readFileSync(file, "utf8");
+  const refusal = "devices file unreadable; fix it before enrolling or revoking";
+
+  await new Promise((r) => setTimeout(r, 20)); // distinct mtime
+  fs.writeFileSync(file, "{ half-written");
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    // Store: enroll issues no token, revoke changes nothing.
+    const refused = store.enroll("device-c", "u");
+    assert.deepEqual(refused, { error: refusal });
+    assert.deepEqual(store.revoke("device-b"), { error: refusal });
+    assert.equal(store.byToken(b.token)?.name, "device-b");
+    assert.deepEqual(store.list().map((d) => d.name), ["device-a", "device-b"]);
+    // HTTP: both answer 503 with the fixed message only (no path, no file content).
+    await withApp(async (base) => {
+      const enrollRes = await fetch(`${base}/devices`, json({ name: "device-d" }, { "x-test-role": "admin" }));
+      assert.equal(enrollRes.status, 503);
+      const enrollBody = (await enrollRes.json()) as Record<string, unknown>;
+      assert.deepEqual(enrollBody, { ok: false, error: refusal });
+      const revokeRes = await fetch(`${base}/devices/device-b`, { method: "DELETE", headers: { "x-test-role": "admin" } });
+      assert.equal(revokeRes.status, 503);
+      assert.deepEqual(await revokeRes.json(), { ok: false, error: refusal });
+      assert.equal(store.byToken(b.token)?.name, "device-b");
+    }, store);
+    assert.equal(fs.readFileSync(file, "utf8"), "{ half-written");
+  } finally {
+    console.warn = warn;
+  }
+
+  // Fixed file: both work again and are saved.
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, good);
+  await withApp(async (base) => {
+    assert.equal((await fetch(`${base}/devices`, json({ name: "device-c" }, { "x-test-role": "admin" }))).status, 201);
+    assert.equal((await fetch(`${base}/devices/device-b`, { method: "DELETE", headers: { "x-test-role": "admin" } })).status, 204);
+  }, store);
+  assert.equal(store.byToken(b.token), undefined);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((d: { name: string }) => d.name), ["device-a", "device-c"]);
 });
 
 type Onboarding = { canEnroll: boolean; canSeeTeam: boolean; steps: unknown[] };

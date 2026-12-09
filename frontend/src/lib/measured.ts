@@ -7,10 +7,17 @@ export const MEASUREMENT_MAX_AGE_MS = freshnessMs("l1_solar_wind");
 
 type FeedPoint = Pick<CanonicalSpaceWeatherPoint, "timestamp" | "indices" | "magneticField" | "solarWind" | "quality">;
 
-/** How old a point is, or null when its time is missing or unparseable. */
+/** Clock skew tolerated before a future-dated point is treated as invalid. */
+const MAX_FUTURE_SKEW_MS = 5 * 60_000;
+
+/**
+ * How old a point is, or null when its time is missing, unparseable, or more than a few minutes in
+ * the future: clamping a future time to age 0 would count a bad timestamp as current (GAU-81).
+ */
 function pointAgeMs(point: FeedPoint, nowMs: number): number | null {
   const t = Date.parse(point.timestamp);
-  return Number.isFinite(t) ? Math.max(0, nowMs - t) : null;
+  if (!Number.isFinite(t) || t - nowMs > MAX_FUTURE_SKEW_MS) return null;
+  return Math.max(0, nowMs - t);
 }
 
 /**

@@ -39,3 +39,8 @@ test('quality thresholds: loss, RTT and low-signal mode', () => {
   assert.equal(qualityOf(0, 100, 1), 'poor');
   assert.equal(qualityOf(0, 1600, 0), 'poor');
 });
+
+test('a sample with an unparseable receivedAt is skipped, not kept forever (bug sweep 2026-12-09)', () => {
+  const bad: DeviceWithSample = { name: 'x', last: { receivedAt: 'not a date', linkSample: { class: 'wifi', bearer: 'https', lossPct: 0, rttMs: 80, low: false, network: 'cccccccccccc' } } };
+  assert.deepEqual(summariseLinks([bad], NOW), []);
+});

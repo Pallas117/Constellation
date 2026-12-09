@@ -297,7 +297,7 @@ export class CyberTigerDaemon {
         requestId,
         ip,
         status: 429,
-        message: "Request blocked by CyberTiger",
+        message: "Request blocked by Nadia",
       };
     }
 

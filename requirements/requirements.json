@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.22.0",
+  "version": "1.21.2",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -1377,14 +1377,15 @@
     {
       "id": "REQ-OPS-013",
       "title": "Ops tests on the gatebox only by an exact pass",
-      "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, and shall otherwise run the ops tests on this Mac; it shall never write a deploy record from the gatebox, and the gatebox's forced command shall refuse any option but ops.",
+      "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, shall record a failed or timed-out gatebox ops line as FAILED with the gatebox log without running the PR's code on this Mac, and shall otherwise run the ops tests on this Mac; it shall never write a deploy record from the gatebox, and the gatebox's forced command shall refuse any option but ops.",
       "rationale": "After a gatebox pass the ops step on the 8 GB Mac still waited for memory (swap above 4 GB) and held merges (25 Nov 2026).",
       "parent": "GAU-239",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
         "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)",
-        "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
+        "gatebox ops: a missing tool, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
+        "gatebox ops: a failure there is FAILED with the gatebox log, and the PR's code never runs here (VS-001)",
         "gatebox ops: a request without --pr never asks for them; the full gates run here for the deploy record",
         "gatebox ops: needs merge trust; without it the gatebox is only asked to screen",
         "gatebox ops: run-one checks the gatebox log itself; without its pass line the request stays queued",
@@ -2187,6 +2188,29 @@
         "TestChargerReasonInGuardAndAlert",
         "TestChargerStatusAndReport",
         "Argo's guard block is allowlisted; unknown codes drop alone, bad values drop the block"
+      ]
+    },
+    {
+      "id": "REQ-SEC-028",
+      "title": "Admin-only funding tracker view",
+      "statement": "The operator app shall show the funding tracker only to admins, read-only, from a CSV export named by FUNDING_TRACKER_CSV that lies outside the repository and is at most 2 MB, answering configured false when the setting is empty, 401 without a session and 403 below admin, with no write route, with dates it cannot read unambiguously reported by row number, and with no cell text, column header or file path in any log line or error message.",
+      "rationale": "Josh's decision of 18 Nov 2026: the private pipeline (investors, applications, bids) stays on the device, and the repository is public, so only code and a synthetic fixture may be in it and the export must never be read from inside it.",
+      "parent": "GAU-120",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "funding view: admins only; no session 401, user, staff and operator 403, and there is no write route",
+        "funding view: the summary of the export, its age from the file's mtime, and no-store",
+        "funding view: without FUNDING_TRACKER_CSV the feature is off and answers configured false",
+        "funding view: a path inside the repository is refused, also through a symlink, and nothing is read",
+        "funding view: an oversized file is refused before it is parsed",
+        "funding view: a file that disappears between reads gives an honest error, not a crash",
+        "funding view: no cell text, header or path reaches a log line or an error message",
+        "funding tracker: unknown columns are counted and never echoed",
+        "funding tracker: dates are ISO, worded or Rolling; slashed dates are refused as ambiguous with their row numbers",
+        "funding tracker: problems carry row numbers and fixed reasons, never cell contents",
+        "funding tracker: links must be http(s) without credentials; they are returned as text",
+        "funding tracker: size, row and cell caps"
       ]
     },
     {
