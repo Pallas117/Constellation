@@ -702,10 +702,16 @@ export function parseReport(body: unknown, now = new Date()): MeshReport | null 
   };
 }
 
+/** enroll()/revoke() refuse with this while the devices file won't parse: the change could not be saved (PR #399). */
+export const DEVICES_FILE_UNREADABLE = "devices file unreadable; fix it before enrolling or revoking";
+
 /** Device tokens are stored only as SHA-256 hashes; the plain token is shown once at enrollment. */
 export class MeshStore {
   private devices = new Map<string, MeshDevice>();
   private loadedMtimeMs = -1;
+  /** Set while the devices file won't parse; persist() refuses to write so a bad hand edit is never overwritten (PR #399 B1). */
+  private fileUnreadable = false;
+  private refusalLogged = false;
 
   constructor(private readonly file: string | null) {
     this.reloadIfChanged();
@@ -720,8 +726,25 @@ export class MeshStore {
     if (!this.file || !fs.existsSync(this.file)) return;
     const mtime = fs.statSync(this.file).mtimeMs;
     if (mtime === this.loadedMtimeMs) return;
+    // Parse before touching the map: a half-written or corrupt file keeps the fleet we have
+    // (clearing first left every later call throwing, so byToken answered 500, not 401).
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(this.file, "utf8"));
+    } catch {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed)) {
+      // Remember this mtime so the warning is logged once; the next good write reloads.
+      this.loadedMtimeMs = mtime;
+      this.fileUnreadable = true;
+      console.warn("[mesh] devices file unreadable; keeping the devices already loaded");
+      return;
+    }
+    this.fileUnreadable = false;
+    this.refusalLogged = false;
     this.devices.clear();
-    for (const d of JSON.parse(fs.readFileSync(this.file, "utf8")) as MeshDevice[]) {
+    for (const d of parsed as MeshDevice[]) {
       this.devices.set(d.name, d);
     }
     this.loadedMtimeMs = mtime;
@@ -729,6 +752,8 @@ export class MeshStore {
 
   enroll(name: string, owner: string): { device: MeshDevice; token: string } | { error: string } {
     this.reloadIfChanged();
+    // An unsaved token would vanish once the file is fixed.
+    if (this.fileUnreadable) return { error: DEVICES_FILE_UNREADABLE };
     if (!NAME_RE.test(name)) return { error: "Device name must be lowercase letters, digits and dashes" };
     if (this.devices.has(name)) return { error: "Device already enrolled; revoke it first" };
     const token = `argo_${randomBytes(32).toString("base64url")}`;
@@ -738,8 +763,10 @@ export class MeshStore {
     return { device, token };
   }
 
-  revoke(name: string): boolean {
+  revoke(name: string): boolean | { error: string } {
     this.reloadIfChanged();
+    // An unsaved revocation would be undone by a fixed file that still lists the device.
+    if (this.fileUnreadable) return { error: DEVICES_FILE_UNREADABLE };
     const removed = this.devices.delete(name);
     if (removed) this.persist();
     return removed;
@@ -847,6 +874,12 @@ export class MeshStore {
 
   private persist(): void {
     if (!this.file) return;
+    if (this.fileUnreadable) {
+      // Writing now would replace the operator's (broken) edit with the stale fleet: undo a revocation, lose the evidence.
+      if (!this.refusalLogged) console.warn("[mesh] devices file unreadable; not saving device changes until it is fixed");
+      this.refusalLogged = true;
+      return;
+    }
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify([...this.devices.values()], null, 2), { mode: 0o600 });
