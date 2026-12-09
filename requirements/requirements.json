@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.21.1",
+  "version": "1.21.2",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -451,7 +451,8 @@
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
-        "rate limits after max requests within configured window"
+        "rate limits after max requests within configured window",
+        "[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %2E%2E, ..%5c, //) never serve an /api/auth route or dodge the passkey and auth limiters"
       ]
     },
     {
@@ -484,7 +485,8 @@
         "backoff: an admin unpause forgets the email's failures and pause",
         "a burst of sign-ins sent at once from many addresses gets five guesses in all, not five per address",
         "wrong-password sign-ins from an outside address count toward CyberTiger's IP block, and the account pause's 429s do not",
-        "a paused account: the owner on the machine itself still signs in, a client can't claim to be local, and only an admin can unpause"
+        "a paused account: the owner on the machine itself still signs in, a client can't claim to be local, and only an admin can unpause",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up"
       ]
     },
     {
@@ -541,7 +543,8 @@
         "path tricks never reach a route the policy did not admit for that role (REQ-SEC-023)",
         "security headers are on every kind of answer: ok, 400, 401, 403, 404, 413 and CyberTiger refusals (REQ-SEC-023)",
         "malformed input is a 400 with a fixed reason, never a 500 or an echo (REQ-SEC-023)",
-        "sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)"
+        "sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)",
+        "[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %2E%2E, ..%5c, //) never serve an /api/auth route or dodge the passkey and auth limiters"
       ]
     },
     {
@@ -567,7 +570,9 @@
         "the first passkey needs only a session; later passkey changes need a touch in the last 5 minutes",
         "the passkey limiter judges /api/auth paths as better-auth routes them, and flags rewritten ones",
         "passkey limiter: a raw path written to dodge it is refused, and the cleaned path is limited",
-        "passkey limiter answers 429 with Retry-After past the limit, per client, and resets each window"
+        "passkey limiter answers 429 with Retry-After past the limit, per client, and resets each window",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up",
+        "[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %2E%2E, ..%5c, //) never serve an /api/auth route or dodge the passkey and auth limiters"
       ]
     },
     {
@@ -594,7 +599,8 @@
       "verifiedBy": [
         "idle: a session quiet for more than 30 min is idle; activity keeps it alive",
         "an operator session idle for 30 min is ended on the server; the 401s that follow don't trip CyberTiger",
-        "an idle operator session is refused on /api/auth routes too; sign-in stays open"
+        "an idle operator session is refused on /api/auth routes too; sign-in stays open",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up"
       ]
     },
     {
@@ -1177,7 +1183,8 @@
         "invite-only sign-up leaves existing accounts able to sign in",
         "email sign-up: only invited addresses, ignoring case and surrounding whitespace",
         "email sign-up is closed by default, and the SSO domain does not open it",
-        "only the email sign-up endpoint counts as email sign-up"
+        "only the email sign-up endpoint counts as email sign-up",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up"
       ]
     },
     {
