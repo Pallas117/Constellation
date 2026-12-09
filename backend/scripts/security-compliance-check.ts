@@ -75,8 +75,8 @@ function runChecks(): ControlCheck[] {
     title: "Logging and security event traceability",
     status: hasAuditEvents ? "pass" : "fail",
     details: hasAuditEvents
-      ? "CyberTiger event generation patterns detected."
-      : "CyberTiger event generation patterns not detected.",
+      ? "Nadia event generation patterns detected."
+      : "Nadia event generation patterns not detected.",
   });
 
   const hasRateLimit = checkFileContains("backend/cybertiger/daemon.ts", /rateLimitWindowMs|applyRateLimit/);
@@ -131,7 +131,7 @@ function main(): void {
   let failed = 0;
   let warned = 0;
 
-  console.log("CyberTiger Security Compliance Check");
+  console.log("Nadia Security Compliance Check");
   console.log("====================================");
   for (const check of checks) {
     if (check.status === "fail") failed += 1;

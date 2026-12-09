@@ -51,7 +51,7 @@ It keeps the old copy as `/usr/local/bin/gauss-gate-run.bak-<date>` and prints t
 
 - **Browser:** Playwright uses `PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`. The runner requires that directory to exist and to be read-only for the gate user (root-owned), and it never installs browsers. Josh installs the directory with the root kit's `--gate-browser` section, which checks the files against pinned sha256 hashes.
 - **Order and skips:** a UI failure stops it before the VCRM. An ops failure, or a missing or writable browser dir, skips it.
-- **No deploy record:** a full pass is evidence only. `deploy` still needs a record written by `gates record`. Letting a v4 full pass count needs a separate reviewed change, which would check the runner pin, the exact sha and tree, and the parsed VCRM.
+- **Deploy record from the box (3 Dec 2026):** this runner still writes no record. On the Mac, `gauss-services.sh gates record --from-box <sha>` (or `gates enqueue <sha> --from-box`) queues a commit that is on origin/main; the gate runner sends it as a `full` request and writes the record by tree, as `gates record` does, only when the last attempt's log shows `gates rc=0`, `ops rc=0` with 0 failed, verify's `✔ Test suite` and `✔ Production build`, a full VCRM, `VERIFY PASSED at <sha prefix>` and `full rc=0 ... on <sha> tree=<tree>` with the tree the Mac computes. The record says `"via": "gatebox"` and names the runner's control commit. Nothing runs on the Mac. The commit is checked against origin/main at enqueue, again before the record is written, and again by `deploy`. A failure on the box is FAILED; a skipped or older full gate, another tree, a short VCRM or an unreachable box is ERROR with no record (then `gates enqueue <sha>` gates it on the Mac).
 - **Compatibility:** v4 answers v3 requests unchanged, and `gates box` accepts `ready v3` and `ready v4`.
 
 ## Wiring on the Mac
@@ -70,6 +70,7 @@ The gate runner (`gates run`) then sends each queued commit to the gatebox befor
 | `gates rc=124` (v3: the box's own time limit) | records FAILED (time limit on the gatebox); nothing runs here |
 | connection lost (255) or quiet (142) | v3: asks `status` and reattaches (see Durable jobs); v2: runs the gates here |
 | anything else: busy (75), commit not on GitHub (65), fetch failed (69), not ready, lost three times | runs the gates here, as before |
+| Tailscale SSH asks for an approval ("Tailscale SSH requires an additional check", 8 Dec 2026) | the box is up, so nothing runs here: one `WAITING gatebox needs Tailscale SSH approval` line, the request stays queued and is asked again every 5 min (`GAUSS_GATEBOX_TSCHECK_RETRY_S`), and one text per 2 h (key `talos-ts-check`). If `~/.local/bin/gauss-talos-link` is installed it runs first and may move the gatebox to the box's own sshd (below). |
 
 ## Merge-only trust (GAU-239, off by default)
 
@@ -102,7 +103,7 @@ After a gatebox pass the ops step above still waits on this Mac for memory. A th
 printf 'gatebox\nmerge\nops\n' > "$HOME/Library/Application Support/Gauss/gatebox"
 ```
 
-A merge-only request then sends `<repo> <sha> ops`. `gauss-gate-run` (this folder; cloud-init carries the same copy) runs `npm run test:ops` in a git checkout of the commit after its gates pass, if `bash git go plutil timeout npm` are all there, and prints `ops rc=N in S s on <sha>` (else `ops skipped: no <tools>`). Only `ops rc=0 ... on <exact sha>` with `0 failed` skips the ops step here; a missing tool, a failure, a line naming no or another commit, or an older `gauss-gate-run` (which ignores the word) runs the ops tests here as before. The runner checks the gatebox log again before it merges.
+A merge-only request then sends `<repo> <sha> ops`. `gauss-gate-run` (this folder; cloud-init carries the same copy) runs `npm run test:ops` in a git checkout of the commit after its gates pass, if `bash git go plutil timeout npm` are all there, and prints `ops rc=N in S s on <sha>` (else `ops skipped: no <tools>`). Only `ops rc=0 ... on <exact sha>` with `0 failed` skips the ops step here. A failure there (`ops rc=N ... on <exact sha>`, N > 0, or a count with failures) is FAILED with the gatebox log, and the PR's code is not run again on this Mac (VS-001, 3 Dec 2026); `GAUSS_OPS_MAC_FALLBACK=1` in the runner's environment is the emergency override, off by default. A missing tool, a line naming no or another commit, or an older `gauss-gate-run` (which ignores the word) runs the ops tests here as before, as does an unreachable gatebox. The runner checks the gatebox log again before it merges.
 
 **Today this falls back every time on a Linux gatebox:** the ops tests use macOS tools (`plutil`, BSD `stat`/`date`), so a Linux box prints `ops skipped: no plutil`. It saves the Mac's wait only once those tests are made portable (and `plutil` checked for), or on a macOS gatebox.
 
@@ -111,5 +112,9 @@ What you additionally trust with it on: the ops tests (the merge train's own tes
 Installing the new `gauss-gate-run` on a box that already runs (Josh, at the box): `bash scripts/ops/gatebox/install-gate-run.sh --dry-run`, then without `--dry-run` (sudo for the install only; it keeps a `.bak-<date>` copy and lists the tools it finds).
 
 On first contact the host key is pinned in `gatebox.known_hosts` (the tailnet has already authenticated the machine). If the key changes, the connection is refused and the gates run here.
+
+### A second port (8 Dec 2026)
+
+An address may end in `:<port>`, e.g. `gatebox:2222`. Tailscale SSH in "check" mode intercepts port 22 on the tailnet address and asks for a browser approval on every login, so the box's own sshd also listens on 2222 (Talos: `sudo bash ~/talos-kit/talos-sudo-once.sh --sshd-alt-port`; keys only, `AllowUsers pallas117 gate`). The host key is still checked under the first address's name without its port, so the pin does not change. Only sshd enforces the gate user's forced command; Tailscale SSH does not read `authorized_keys`, which `gates box` step 3 would report. On the Mac, `gauss-talos-link --apply` (every 10 min) writes `host:2222` once that port shows the pinned key and accepts a login. The approval link is Josh's own sign-in: no script opens, fetches or approves it, and it is never written to a log.
 
 Oracle reclaims an Always Free VM whose CPU, network and memory all stay under 20% for 7 days. Gate traffic alone may not prevent that. Watch for reclamation notices; any keepalive is still to be decided (GAU-223, "Josh does afterwards").
