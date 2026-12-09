@@ -134,7 +134,11 @@ export function rebalanceDeviceNetwork(request: SwapRequest = {}): { plan: Retur
   for (const assignment of plan.assignments) {
     const device = listDevices().find((deviceRecord) => deviceRecord.id === assignment.deviceId);
     if (!device) continue;
-    updateDeviceStatus(device.id, { status: assignment.score < 45 ? "needs_reauth" : device.status });
+    // Only a real demotion goes through updateDeviceStatus: it stamps lastSeen and logs telemetry, so
+    // calling it on every tick made offline devices look freshly seen (bug sweep 2026-12-09 #1).
+    if (assignment.score < 45 && device.status !== "needs_reauth") {
+      updateDeviceStatus(device.id, { status: "needs_reauth" }, "system");
+    }
     device.swap = {
       tier: assignment.tier,
       assignedLoadPercent: assignment.recommendedLoadPercent,

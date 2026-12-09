@@ -16,7 +16,7 @@ Create/edit the `.env` file on the Kali machine:
 ```bash
 PROXY_PORT=3001
 PROXY_HOST=0.0.0.0  # Allow external connections
-ALLOWED_ORIGINS=*    # Or your client machine's IP/port
+ALLOWED_ORIGINS=http://192.168.1.20:8080    # the exact URL the client opens; "*" is ignored (VC-007)
 LOCAL_INFER_URL=http://localhost:8000
 ```
 

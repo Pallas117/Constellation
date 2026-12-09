@@ -9,6 +9,37 @@ export const MAX_DEVICES_PER_USER = 20;
 export const MAX_SIGNAL_KEYS = 64;
 export const MAX_SIGNAL_KEY_LENGTH = 64;
 export const MAX_SIGNAL_VALUE_LENGTH = 512;
+/** Length caps on the other strings a device sets (VC-009). The browser's fingerprint is a SHA-256 hex digest (64). */
+export const MAX_FINGERPRINT_HASH_CHARS = 256;
+export const MAX_DEVICE_NAME_CHARS = 120;
+
+export type DeviceStatus = DeviceRecord["status"];
+export const DEVICE_STATUSES: readonly DeviceStatus[] = ["unverified", "trusted", "untrusted", "needs_reauth", "revoked"];
+
+/**
+ * Who asks for a status change: the device's owner, an admin, the proof check (POST /:id/proof,
+ * after verifyProof), or the server itself (telemetry and swap-planner health signals).
+ */
+export type StatusActor = "owner" | "admin" | "proof" | "system";
+
+/**
+ * The status transitions each actor may make (VC-008: no self-attested trust).
+ * - An admin may set any status, including lifting a revocation.
+ * - Nobody else leaves "revoked".
+ * - "trusted" comes only from a verified proof (or an admin).
+ * - An owner may only downgrade: unverified, untrusted or revoked.
+ * - A failed proof marks the device untrusted.
+ * - Health signals only move a trusted device to needs_reauth; they never lift any other status.
+ */
+export function statusChangeAllowed(from: DeviceStatus, to: DeviceStatus, actor: StatusActor): boolean {
+  if (from === to) return true;
+  if (actor === "admin") return true;
+  if (from === "revoked") return false;
+  if (to === "trusted") return actor === "proof";
+  if (actor === "owner") return to === "unverified" || to === "untrusted" || to === "revoked";
+  if (actor === "proof") return to === "untrusted";
+  return from === "trusted" && to === "needs_reauth";
+}
 
 /**
  * Keep at most MAX_SIGNAL_KEYS string/number entries, with keys and string
@@ -57,11 +88,11 @@ export function registerDevice(
   // same fingerprint instead of adding a new one each time.
   for (const existing of devices.values()) {
     if (existing.userId !== userId || existing.fingerprintHash !== fingerprintHash) continue;
-    if (name !== undefined) existing.name = name;
+    if (name !== undefined) existing.name = name.slice(0, MAX_DEVICE_NAME_CHARS);
     if (signals) existing.fingerprintSignals = signals;
     existing.lastSeen = now;
-    // Signing in again is the re-authentication; a device marked untrusted stays so.
-    if (existing.status === "needs_reauth") existing.status = "trusted";
+    // Re-registering never raises trust: the fingerprint is client-supplied, so it proves nothing.
+    // A needs_reauth device goes back to trusted only through a verified proof (VC-008).
     void bedrock.appendTelemetry({ type: "device-register", device: existing, timestamp: now });
     return existing;
   }
@@ -69,7 +100,7 @@ export function registerDevice(
   const device: DeviceRecord = {
     id,
     userId,
-    name,
+    name: name?.slice(0, MAX_DEVICE_NAME_CHARS),
     fingerprintHash,
     fingerprintSignals: signals,
     registeredAt: now,
@@ -106,7 +137,9 @@ export function updateDeviceTelemetry(id: string, telemetry: DeviceTelemetry): D
   if (!device) return null;
   device.telemetry = telemetry;
   device.lastSeen = new Date().toISOString();
-  if (telemetry.temperatureC > 80 || telemetry.batteryPercent < 10) {
+  // Only a trusted device drops to needs_reauth; a revoked or untrusted one keeps its status (VC-008).
+  const unhealthy = telemetry.temperatureC > 80 || telemetry.batteryPercent < 10;
+  if (unhealthy && statusChangeAllowed(device.status, "needs_reauth", "system")) {
     device.status = "needs_reauth";
   }
   devices.set(id, device);
@@ -114,14 +147,23 @@ export function updateDeviceTelemetry(id: string, telemetry: DeviceTelemetry): D
   return device;
 }
 
+/**
+ * Update a device's status and fingerprint. A status change the actor may not make
+ * (statusChangeAllowed) is ignored; routes check it first to answer 403. A new fingerprint
+ * resets a trusted or needs_reauth device to unverified: its proof was for the old one (VC-008).
+ */
 export function updateDeviceStatus(
   id: string,
   payload: Partial<Pick<DeviceRecord, "status" | "fingerprintHash" | "fingerprintSignals">>,
+  actor: StatusActor,
 ): DeviceRecord | null {
   const device = devices.get(id);
   if (!device) return null;
-  if (payload.status) device.status = payload.status;
-  if (payload.fingerprintHash) device.fingerprintHash = payload.fingerprintHash;
+  if (payload.fingerprintHash && payload.fingerprintHash !== device.fingerprintHash) {
+    device.fingerprintHash = payload.fingerprintHash;
+    if (device.status === "trusted" || device.status === "needs_reauth") device.status = "unverified";
+  }
+  if (payload.status && statusChangeAllowed(device.status, payload.status, actor)) device.status = payload.status;
   if (payload.fingerprintSignals) device.fingerprintSignals = sanitizeFingerprintSignals(payload.fingerprintSignals);
   device.lastSeen = new Date().toISOString();
   devices.set(id, device);
