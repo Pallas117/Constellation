@@ -53,6 +53,12 @@ export interface MhdInput {
   kp?: number | null;
   dst?: number;
   /**
+   * Measured Dst trend, nT/h, from two Kyoto hourly values at least 1 h apart (GAU-293); null when
+   * there is no measured pair. When absent (undefined) the slope comes from previousDst, and only
+   * for a measured Dst over at least an hour: a 5 s tick across an hourly step is not a trend.
+   */
+  dstSlopeNtPerHr?: number | null;
+  /**
    * The solar wind reaching Earth now (L1 values one travel time ago). Dst responds
    * to this, not to what is at L1 now; without it the L1 values are used.
    */
@@ -179,6 +185,28 @@ function stormTier(
   return { stormTier: "quiet", reason: "Nominal IMF orientation" };
 }
 
+/** Shortest interval over which a Dst change counts as a trend: Kyoto Dst is hourly. */
+export const DST_SLOPE_MIN_HOURS = 1;
+
+/**
+ * Dst trend in nT/h for the storm tier, from measured values only (GAU-293). The caller's Kyoto
+ * pair wins; otherwise the change since previousDst, if both describe at least an hour. A modelled
+ * Dst, or an hourly value stepping between two 5 s ticks (1 -> -6 nT read as -5000 nT/h), is no trend.
+ */
+function measuredDstSlope(
+  input: MhdInput,
+  dst: number,
+  dstMeasured: boolean,
+  previousDst: number | null,
+  dtHours: number | null,
+): number {
+  if (input.dstSlopeNtPerHr !== undefined) {
+    return typeof input.dstSlopeNtPerHr === "number" && Number.isFinite(input.dstSlopeNtPerHr) ? input.dstSlopeNtPerHr : 0;
+  }
+  if (!dstMeasured || previousDst == null || dtHours == null || dtHours < DST_SLOPE_MIN_HOURS) return 0;
+  return (dst - previousDst) / dtHours;
+}
+
 /**
  * The measured L1 state in GSM. No blending with the previous tick: the old 35%-per-tick
  * blend reported values between two measurements that were never measured, and lagged
@@ -234,7 +262,7 @@ export function computeCanonicalPoint(
   const earth = input.atEarth ?? { speed, bzGsm: state.magneticField.z, pdyn };
   const dst = input.dst ?? estimateDst(earth.speed, earth.bzGsm, earth.pdyn, previousDst, dtHours);
   const dstMeasured = input.dst != null;
-  const dstSlope = previousDst == null || !dtHours || dtHours <= 0 ? 0 : (dst - previousDst) / dtHours;
+  const dstSlope = measuredDstSlope(input, dst, dstMeasured, previousDst, dtHours);
 
   const sorted = [...couplingWindow].sort((a, b) => a - b);
   const p75 = sorted.length > 0 ? sorted[Math.floor(0.75 * (sorted.length - 1))] : newell;

@@ -127,3 +127,25 @@ test(
     }
   },
 );
+
+test("GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe", () => {
+  const tick = (timestamp: string, dst: number): MhdInput => ({
+    timestamp,
+    source: "fusion",
+    density: 5,
+    velocityGse: vec(-500, 0, 0),
+    magneticFieldGse: vec(1, 2, -12),
+    magneticFieldGsm: vec(1, 2, -12),
+    kp: 2,
+    dst,
+  });
+  const first = computeCanonicalPoint(tick("2026-12-09T09:00:00Z", 1), [], null).point;
+  const next = computeCanonicalPoint(tick("2026-12-09T09:00:05Z", -6), [first.coupling.newell], first.indices.dst, first.timestamp).point;
+  assert.notEqual(next.alerts.stormTier, "severe", "1 -> -6 nT in 5 s is a published hourly step, not -5000 nT/h");
+  // A measured Kyoto trend passed by the caller still counts.
+  const falling = computeCanonicalPoint({ ...tick("2026-12-09T09:00:05Z", -6), dstSlopeNtPerHr: -25 }, [], 1, "2026-12-09T09:00:00Z").point;
+  assert.equal(falling.alerts.stormTier, "severe");
+  // A modelled Dst never makes a trend, however far it moves.
+  const modelled = computeCanonicalPoint({ ...tick("2026-12-09T10:00:00Z", 0), dst: undefined }, [], 50, "2026-12-09T09:00:00Z").point;
+  assert.notEqual(modelled.alerts.stormTier, "severe");
+});

@@ -12,7 +12,7 @@ import { fetchSwpcProducts, type SwpcProducts } from "../adapters/swpc-products.
 import { checkFieldMagnitude, checkPlasmaTracking, compareScales, expireCheck, fieldSampleProblem } from "../lib/sense-checks.js";
 import { currentKpReading, geomagneticStorm, radiationStorm, radioBlackout } from "../physics/noaa-scales.js";
 import { getJaxaStatus, probeJaxaCatalog } from "../adapters/jaxa-erg.js";
-import { fetchKyotoDst, freshDst, getKyotoDstStatus, type DstReading } from "../adapters/kyoto-dst.js";
+import { fetchKyotoDst, freshDst, getKyotoDstStatus, measuredDstTrend, type DstReading } from "../adapters/kyoto-dst.js";
 import { fetchMmsCdawebSamples, getMmsCdawebStatus } from "../adapters/mms-cdaweb.js";
 import { fetchMmsBurstWindows, getMmsLaspStatus } from "../adapters/mms-lasp.js";
 import { fetchNoaaReadout, getNoaaStatus, type KpReading, type NOAAReadout } from "../adapters/noaa-swpc.js";
@@ -336,6 +336,8 @@ export class IngestionWorker {
         // Measured Kyoto Dst while it is under 2 h old; otherwise the nowcast's labelled model
         // estimate (O'Brien & McPherron) takes over. GAU-116.
         dst: freshDst(this.kyotoDst, Date.parse(timestamp)),
+        // Trend from two measured Kyoto hours only, never a 5 s step between ticks (GAU-293).
+        dstSlopeNtPerHr: measuredDstTrend(this.kyotoDst, Date.parse(timestamp)),
       };
     }
     // No current readout: carry the last point's measured values (already GSM), flagged by
@@ -357,6 +359,8 @@ export class IngestionWorker {
       // the last point's Kp of whatever age (GAU-232).
       kp: currentKpReading(this.kpReading, Date.parse(timestamp))?.value ?? null,
       dst: freshDst(this.kyotoDst, Date.parse(timestamp)),
+      // Trend from two measured Kyoto hours only, never a 5 s step between ticks (GAU-293).
+      dstSlopeNtPerHr: measuredDstTrend(this.kyotoDst, Date.parse(timestamp)),
     };
   }
 
