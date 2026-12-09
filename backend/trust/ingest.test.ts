@@ -67,13 +67,21 @@ test("ingest: JSONL with epoch-millisecond times and per-file constants (GAU-66)
     constants: { spacecraftId: "AVERA-1", modelId: "atlas-v2" },
   };
   const t = Date.parse("2026-01-19T02:10:00Z");
-  const text = [JSON.stringify({ t, pred: "cloud", p: 0.9 }), "{not json", JSON.stringify({ t: t + 60_000, pred: "clear", p: 0.8 })].join("\n");
+  const text = [
+    JSON.stringify({ t, pred: "cloud", p: 0.9 }),
+    JSON.stringify({ t: 1e100, pred: "invalid-time", p: 0.5 }),
+    "{not json",
+    JSON.stringify({ t: t + 60_000, pred: "clear", p: 0.8 }),
+  ].join("\n");
   const r = ingestLog(Buffer.from(text), jsonl);
   assert.deepEqual(r.accepted.map((a) => [a.request.time, a.request.output, a.request.spacecraftId]), [
     ["2026-01-19T02:10:00.000Z", "cloud", "AVERA-1"],
     ["2026-01-19T02:11:00.000Z", "clear", "AVERA-1"],
   ]);
-  assert.deepEqual(r.rejected, [{ row: 2, errors: ["row is not valid JSON"] }]);
+  assert.deepEqual(r.rejected, [
+    { row: 2, errors: ['time "1e+100" is outside the supported date range'] },
+    { row: 3, errors: ["row is not valid JSON"] },
+  ]);
 });
 
 test("ingest: CSV parsing follows RFC 4180 (quotes, escaped quotes, CRLF, empty fields) (GAU-66)", () => {

@@ -41,6 +41,9 @@ Built from the 17 Nov backend sweep (#292, #293, #294, plus #172 and #175).
 - Single file while iterating: `node --import tsx --import ./backend/test-setup.ts --test backend/<path>.test.ts`
 - Full: `npm test` (node:test, temp bedrock dir), types: `npm run lint`, gate: `npm run audit:adherence`.
 - Go tool: `cd tools/argo && go test ./...`.
+- A test that reaches better-auth's real handler (startBackend, server tests) must run
+  `getMigrations(auth.options).runMigrations()` on its temp AUTH_DB_PATH first, or better-auth 1.7 throws SCHEMA_MISMATCH (3 Dec, twice).
+- Test files run with Node's type stripping: no TS constructor parameter properties (`private readonly x`); write explicit fields (25-26 Nov, twice).
 - GitHub Actions are billing-locked: local results are the gate, and must be pasted into the PR.
 
 ## Interop direction (ADR 0001)

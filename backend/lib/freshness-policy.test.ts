@@ -4,7 +4,7 @@
  * its own number, so one Kp cannot read fresh on one surface and stale on another.
  */
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -89,6 +89,7 @@ function codeFiles(dir: string): string[] {
   return readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
     const rel = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return entry.name.startsWith(".") || SKIP_DIRS.has(entry.name) ? [] : codeFiles(rel);
+    if (/\.js$/.test(entry.name) && existsSync(path.join(ROOT, `${rel.slice(0, -3)}.ts`))) return [];
     return CODE.test(entry.name) && !TEST_FILE.test(entry.name) ? [rel] : [];
   });
 }

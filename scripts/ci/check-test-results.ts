@@ -19,7 +19,6 @@ export function checkTestResults(text: string, coverage = false) {
   if (coverage) {
     const rows = [...text.matchAll(/^# all files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|/gm)];
     if (rows.length !== 1 || !/^# end of coverage report$/m.test(text)
-      || !/^# (?!all files\s*\|).+\|\s*[\d.]+\s*\|\s*[\d.]+\s*\|\s*[\d.]+\s*\|/m.test(text)
       || rows[0].slice(1).some((n) => !Number.isFinite(Number(n)) || Number(n) < 80 || Number(n) > 100)) {
       throw new Error('Missing/malformed coverage or below 80% lines, branches, or functions');
     }

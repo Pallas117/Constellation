@@ -153,7 +153,9 @@ function timeFrom(value: unknown, m: LogMapping): { iso: string } | { error: str
   if (m.timeFormat === "unix-s" || m.timeFormat === "unix-ms") {
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
     if (!Number.isFinite(n)) return { error: `time "${String(value)}" is not a ${m.timeFormat} number` };
-    return { iso: new Date(m.timeFormat === "unix-s" ? n * 1000 : n).toISOString() };
+    const ms = m.timeFormat === "unix-s" ? n * 1000 : n;
+    if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return { error: `time "${String(value)}" is outside the supported date range` };
+    return { iso: new Date(ms).toISOString() };
   }
   if (typeof value !== "string" || value.trim() === "") return { error: "time is empty" };
   const v = value.trim();
