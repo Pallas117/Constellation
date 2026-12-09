@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.20.1",
+  "version": "1.21.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -542,6 +542,32 @@
         "security headers are on every kind of answer: ok, 400, 401, 403, 404, 413 and CyberTiger refusals (REQ-SEC-023)",
         "malformed input is a 400 with a fixed reason, never a 500 or an echo (REQ-SEC-023)",
         "sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)"
+      ]
+    },
+    {
+      "id": "REQ-SEC-003",
+      "title": "Operator passkey sign-in and passkey management",
+      "statement": "Passkey sign-in shall use WebAuthn with user verification required (the device's biometric or PIN; no biometric data leaves the device) and shall be refused without user verification, from an origin outside the configured relying party, with an unknown key, a replayed assertion or a signature counter that did not increase. Once an account has a passkey, adding, renaming or removing one shall need a passkey sign-in within the last 5 minutes on the calling session, enforced by the server. Passkey ceremonies shall be rate-limited per client on the path the auth handler serves.",
+      "rationale": "Quick, high-security operator login (Josh, 2026-11-02; GAU-235, part 1 of the #211 split). Passkeys bind sign-in to a device-held private key and a fresh server challenge. The fresh-touch rule keeps a stolen or unattended session from enrolling the attacker's device or deleting the owner's passkeys (review of #211, BLOCKING 1). Not post-quantum: passkeys use ECDSA P-256 or Ed25519. Password and SSO sign-in remain.",
+      "parent": "GAU-235",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "passkey registration asks for a discoverable, user-verifying credential and stores only public data",
+        "a passkey that did not verify the person is refused at registration",
+        "one-touch passkey sign-in opens a session stamped with the touch time and credential",
+        "a password sign-in that names the passkey fields still gets a plain session",
+        "passkey sign-in without user verification, from a foreign origin or with an unknown key opens no session",
+        "a passkey step-up replaces the browser's previous session and revokes it",
+        "the first passkey may be added from a password session",
+        "a password-only session can't add a second passkey or delete one",
+        "a fresh passkey session can add a second passkey and delete one",
+        "a fresh passkey session can't delete another account's passkey",
+        "a replayed passkey sign-in or a rewound signature counter opens no session",
+        "the first passkey needs only a session; later passkey changes need a touch in the last 5 minutes",
+        "the passkey limiter judges /api/auth paths as better-auth routes them, and flags rewritten ones",
+        "passkey limiter: a raw path written to dodge it is refused, and the cleaned path is limited",
+        "passkey limiter answers 429 with Retry-After past the limit, per client, and resets each window"
       ]
     },
     {

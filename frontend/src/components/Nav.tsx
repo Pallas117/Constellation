@@ -7,6 +7,8 @@
  */
 
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { Link } from 'react-router-dom';
+import { Fingerprint } from 'lucide-react';
 import { LayerToggles } from './ui/LayerToggles';
 import { ScreenshotButton } from './ui/ScreenshotButton';
 import { PerformanceMonitor } from './ui/PerformanceMonitor';
@@ -60,6 +62,14 @@ export function ConsoleHeader({
                 <StatusBadge tone={feed === 'live' ? 'signal' : 'caution'} pulse={feed === 'live'}>
                     {FEED_LABEL[feed]}
                 </StatusBadge>
+                <Link
+                    to="/account/security"
+                    title="Passkeys and sign-in"
+                    className="flex h-9 w-9 items-center justify-center rounded-md border border-charcoal transition-colors hover:border-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                    <span className="sr-only">Passkeys and sign-in</span>
+                </Link>
             </div>
         </header>
     );
