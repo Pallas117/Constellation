@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -468,7 +468,8 @@
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
-        "rate limits after max requests within configured window"
+        "rate limits after max requests within configured window",
+        "[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %2E%2E, ..%5c, //) never serve an /api/auth route or dodge the passkey and auth limiters"
       ]
     },
     {
@@ -501,7 +502,8 @@
         "backoff: an admin unpause forgets the email's failures and pause",
         "a burst of sign-ins sent at once from many addresses gets five guesses in all, not five per address",
         "wrong-password sign-ins from an outside address count toward CyberTiger's IP block, and the account pause's 429s do not",
-        "a paused account: the owner on the machine itself still signs in, a client can't claim to be local, and only an admin can unpause"
+        "a paused account: the owner on the machine itself still signs in, a client can't claim to be local, and only an admin can unpause",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up"
       ]
     },
     {
@@ -558,7 +560,8 @@
         "path tricks never reach a route the policy did not admit for that role (REQ-SEC-023)",
         "security headers are on every kind of answer: ok, 400, 401, 403, 404, 413 and CyberTiger refusals (REQ-SEC-023)",
         "malformed input is a 400 with a fixed reason, never a 500 or an echo (REQ-SEC-023)",
-        "sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)"
+        "sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC-023)",
+        "[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %2E%2E, ..%5c, //) never serve an /api/auth route or dodge the passkey and auth limiters"
       ]
     },
     {
@@ -584,7 +587,9 @@
         "the first passkey needs only a session; later passkey changes need a touch in the last 5 minutes",
         "the passkey limiter judges /api/auth paths as better-auth routes them, and flags rewritten ones",
         "passkey limiter: a raw path written to dodge it is refused, and the cleaned path is limited",
-        "passkey limiter answers 429 with Retry-After past the limit, per client, and resets each window"
+        "passkey limiter answers 429 with Retry-After past the limit, per client, and resets each window",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up",
+        "[REQ-SEC-023][REQ-SEC-003][REQ-SEC-019] raw rewritten paths (.., %2e%2e, %2E%2E, ..%5c, //) never serve an /api/auth route or dodge the passkey and auth limiters"
       ]
     },
     {
@@ -611,7 +616,8 @@
       "verifiedBy": [
         "idle: a session quiet for more than 30 min is idle; activity keeps it alive",
         "an operator session idle for 30 min is ended on the server; the 401s that follow don't trip CyberTiger",
-        "an idle operator session is refused on /api/auth routes too; sign-in stays open"
+        "an idle operator session is refused on /api/auth routes too; sign-in stays open",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up"
       ]
     },
     {
@@ -856,7 +862,13 @@
         "ingest: malformed, duplicate and out-of-order rows are rejected with reasons, never dropped (GAU-66)",
         "ingest: the same bytes and mapping give the same result; a changed byte changes the hash (GAU-66)",
         "ingest: a mapping naming a missing column, or an invalid mapping, fails the whole file with the reason (GAU-66)",
-        "ingest: an ingested log becomes trust records that carry their provenance, through the replayed storm (GAU-66)"
+        "ingest: an ingested log becomes trust records that carry their provenance, through the replayed storm (GAU-66)",
+        "yamcs csv: parameters map to record fields through the mapping, with file hash and row provenance (GAU-14)",
+        "yamcs csv: the generation-time column is chosen by name over reception time; reception time only when allowed (GAU-14)",
+        "yamcs csv: an empty cell is missing (null), never 0 or an empty value (GAU-14)",
+        "yamcs csv: a row without a valid timestamp is rejected with its line number; every row is accounted for (GAU-14)",
+        "yamcs csv: unknown columns are ignored and listed in a warning; mapped parameters must be present once (GAU-14)",
+        "yamcs csv: a Yamcs export gives the same requests as the equivalent generic CSV (GAU-14)"
       ]
     },
     {
@@ -1194,7 +1206,8 @@
         "invite-only sign-up leaves existing accounts able to sign in",
         "email sign-up: only invited addresses, ignoring case and surrounding whitespace",
         "email sign-up is closed by default, and the SSO domain does not open it",
-        "only the email sign-up endpoint counts as email sign-up"
+        "only the email sign-up endpoint counts as email sign-up",
+        "[REQ-SEC-025][REQ-SEC-027][REQ-SEC-024][REQ-SEC-003] every auth guard fires in one backend: invite-only sign-up, account pause, idle end, passkey step-up"
       ]
     },
     {
@@ -1388,14 +1401,15 @@
     {
       "id": "REQ-OPS-013",
       "title": "Ops tests on the gatebox only by an exact pass",
-      "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, and shall otherwise run the ops tests on this Mac; it shall never write a deploy record from the gatebox, and the gatebox's forced command shall refuse any option but ops.",
+      "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, shall record a failed or timed-out gatebox ops line as FAILED with the gatebox log without running the PR's code on this Mac, and shall otherwise run the ops tests on this Mac; the gatebox's forced command shall refuse an unknown option or another repo before anything runs. Deploy records from the gatebox are REQ-OPS-018.",
       "rationale": "After a gatebox pass the ops step on the 8 GB Mac still waited for memory (swap above 4 GB) and held merges (25 Nov 2026).",
       "parent": "GAU-239",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
         "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)",
-        "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
+        "gatebox ops: a missing tool, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
+        "gatebox ops: a failure there is FAILED with the gatebox log, and the PR's code never runs here (VS-001)",
         "gatebox ops: a request without --pr never asks for them; the full gates run here for the deploy record",
         "gatebox ops: needs merge trust; without it the gatebox is only asked to screen",
         "gatebox ops: run-one checks the gatebox log itself; without its pass line the request stays queued",
@@ -2444,6 +2458,27 @@
         "dispatch: a second identical ask is a cache hit from a 0600 file",
         "dispatch log has route, rule and prompt hash but no prompt text",
         "dispatch cache honours TTL and size cap; endpoints stay on loopback"
+      ]
+    },
+    {
+      "id": "REQ-OPS-018",
+      "title": "Deploy record from the gatebox's full gate, only with merge and ops trust",
+      "statement": "`gates record --from-box <commit>` (or `gates enqueue <commit> --from-box`) shall be refused at enqueue, with no request written, unless the gatebox file (or GAUSS_GATEBOX_TRUST and GAUSS_GATEBOX_OPS) carries both the merge and the ops trust lines, and the runner shall check that trust again before contacting the gatebox, ending ERROR with no record and no ssh when it is missing (decision of the merge-train conductor, 9 Dec 2026, #394 review B2: a deploy record is stronger than merge trust, so the gatebox's host line alone never grants it). With that trust, it shall accept only a commit on origin/main, at enqueue and again before the record is written, shall run nothing on this Mac, and shall write the deploy record by tree only when the gatebox's last attempt reports gates, test:ops with 0 failed, test:ui:gate, a full VCRM and a full pass that all name this exact commit and its tree; anything less (a failure, a skipped or older full gate, another tree, a short VCRM, an unreachable gatebox) shall end FAILED or ERROR with no record. A failed gatebox ops line on a merge-train request shall be FAILED without a retry on this Mac unless the emergency override GAUSS_OPS_MAC_FALLBACK=1 is set, and an unreachable gatebox shall still fall back to the gates on this Mac.",
+      "rationale": "Josh, 3 Dec 2026: deploy records from Talos's full gate so a candidate's code never runs on the 8 GB Mac (GAU-258). The #394 review (9 Dec 2026, B2) found the path wrote deploy records with the gatebox file holding only its host line, against the file's 'off by default' trust model.",
+      "parent": "GAU-258",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "from box: gates record --from-box queues a commit on origin/main",
+        "from box: a full pass on the gatebox writes the deploy record; nothing runs here",
+        "from box: gates passed succeeds for that commit's tree only",
+        "from box: a commit not on origin/main is refused at enqueue",
+        "from box: the runner checks origin/main again; a request for another commit gets no record and nothing runs",
+        "from box: a failure there, a skipped or older full gate, another tree, a short VCRM or an unreachable box: no record, nothing here",
+        "from box: a host-only or merge-only gatebox file is refused at enqueue; nothing is queued",
+        "from box: trust removed after enqueue: the runner ends ERROR with no record and no ssh to the gatebox",
+        "gatebox ops: GAUSS_OPS_MAC_FALLBACK=1 (emergency override) brings back the retry here",
+        "gatebox ops: an unreachable gatebox still falls back to the gates here, as before"
       ]
     }
   ]
