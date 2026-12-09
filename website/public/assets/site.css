@@ -83,7 +83,8 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
 .hero .poster,.hero .film{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;transform-origin:var(--dive,var(--hole))}
 /* The film is decoration: taps go through it. Safari draws a start-playback button on a <video> it won't autoplay
    (Low Power Mode) and the pseudo-elements below no longer hide it (Josh, 10 Dec 2026), so WebKit (the only engine with
-   hanging-punctuation) never shows the <video>: it plays the same MP4 as an image in .still, which has no controls.
+   hanging-punctuation) never shows the <video>: it shows the still. (An MP4 in the <picture> broke to a "?" in Low Power
+   Mode; only image types go there. An animated AVIF could bring motion back to Safari later.)
    Until a frame paints, the image box shows the still, so there is no flash. */
 .hero .film{pointer-events:none}
 .hero .poster{background:#050505 url(media/blackhole-poster.jpg) 50% 50%/cover no-repeat}

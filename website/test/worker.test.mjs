@@ -273,7 +273,7 @@ test("film route: the home page drops the film for Save-Data and low memory, in 
     const full = await get();
     assert.equal(full.headers.get("vary"), FILM_HINTS.vary, RELEASE);
     assert.equal(full.headers.get("accept-ch"), FILM_HINTS["accept-ch"], RELEASE);
-    assert.equal(((await full.text()).match(/blackhole-720p\.mp4/g) || []).length, 2, `${RELEASE}: picture and video sources`);
+    assert.equal(((await full.text()).match(/blackhole-720p\.mp4/g) || []).length, 1, `${RELEASE}: the video's source only (never in the <picture>)`);
     for (const headers of [{ "save-data": "on" }, { "device-memory": "2" }]) {
       const body = await (await get(headers)).text();
       assert.doesNotMatch(body, /blackhole-720p\.mp4/, `${RELEASE} ${JSON.stringify(headers)}`);

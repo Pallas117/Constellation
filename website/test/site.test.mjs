@@ -88,10 +88,11 @@ test("landing: the tagline is the headline, over the kit's black-hole film", () 
 
 // Josh, 10 Dec 2026: "you can see a play button in the middle of the black hole". Safari (Low Power Mode, autoplay off)
 // draws its start-playback button on a <video> that may not autoplay, and its media-controls pseudo-elements no longer
-// hide it (the rule below was live and the button still showed). So WebKit never shows the <video>: it plays the same
-// MP4 as an image (<picture><source type="video/mp4">), which has no controls to draw; Chromium and Firefox skip that
-// source (not an image type) and show the still, under their <video>. The site runs no scripts, so no play() call.
-test("landing film: never a play button; WebKit plays it as an image, everyone has the still underneath", () => {
+// hide it (the rule below was live and the button still showed). So WebKit never shows the <video>: it shows the still.
+// An MP4 inside <picture> was tried (10 Dec): in Low Power Mode Safari won't play it even as an image and draws a broken
+// image "?" (Josh: "got a ? icon in the middle"), because <picture> had already chosen it. Only image types belong in
+// the <picture>. The site runs no scripts, so no play() call.
+test("landing film: never a play button or broken image; WebKit shows the still, everyone has the still underneath", () => {
   const home = html["/"];
   const css = read("assets/site.css");
   const video = home.match(/<video[\s\S]*?<\/video>/)[0];
@@ -99,8 +100,10 @@ test("landing film: never a play button; WebKit plays it as an image, everyone h
   assert.doesNotMatch(video, /\scontrols\b/, "no controls: nothing to press");
   const picture = home.match(/<picture class="still">[\s\S]*?<\/picture>/)?.[0];
   assert.ok(picture, "the still is a <picture>");
-  assert.match(picture, /^<picture class="still"><source type="video\/mp4" srcset="\/assets\/media\/blackhole-720p\.mp4" media="\(prefers-reduced-motion: no-preference\)"><img class="poster" src="\/assets\/media\/blackhole-poster\.jpg" alt="" width="1280" height="720" fetchpriority="high"><\/picture>$/,
-    "same film file (one download), still for reduced motion, fixed 16:9 size so nothing shifts");
+  assert.doesNotMatch(picture, /video\/|\.mp4|\.webm|\.mov/, "no video file in the <picture>: Safari shows a broken image when it won't play it");
+  for (const m of picture.matchAll(/<source\b[^>]*>/g)) assert.match(m[0], /type="image\//, `only image sources in the still: ${m[0]}`);
+  assert.match(picture, /<img class="poster" src="\/assets\/media\/blackhole-poster\.jpg" alt="" width="1280" height="720" fetchpriority="high"><\/picture>$/,
+    "the still, fixed 16:9 size so nothing shifts");
   assert.ok(home.indexOf(picture) < home.indexOf(video), "the still sits under the video");
   // WebKit (Safari, and every iOS browser) is the only engine with hanging-punctuation: there the <video> is never shown.
   assert.match(css, /@supports \(hanging-punctuation:first\)\{\.hero \.film\{display:none\}\}/);
