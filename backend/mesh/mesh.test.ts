@@ -35,8 +35,7 @@ import {
   type MeshReport,
 } from "./store.js";
 
-async function withApp(fn: (base: string, store: MeshStore) => Promise<void>) {
-  const store = new MeshStore(null);
+async function withApp(fn: (base: string, store: MeshStore) => Promise<void>, store = new MeshStore(null)) {
   const mesh = createMeshRouters(store);
   const app = express();
   app.use(express.json());
@@ -330,6 +329,56 @@ test("an unreadable devices file is never overwritten, and a fixed file's revoca
   // Writes resume once the file is readable again.
   store.record(store.byToken(a.token)!, parseReport(okReport)!);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((d: { name: string }) => d.name), ["device-a"]);
+});
+
+test("while the devices file is unreadable, enroll and revoke refuse (store and HTTP 503), and work again once it is fixed (PR #399)", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mesh-")), "devices.json");
+  const store = new MeshStore(file);
+  const a = store.enroll("device-a", "u");
+  const b = store.enroll("device-b", "u");
+  assert.ok("token" in a && "token" in b);
+  const good = fs.readFileSync(file, "utf8");
+  const refusal = "devices file unreadable; fix it before enrolling or revoking";
+
+  await new Promise((r) => setTimeout(r, 20)); // distinct mtime
+  fs.writeFileSync(file, "{ half-written");
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    // Store: enroll issues no token, revoke changes nothing.
+    const refused = store.enroll("device-c", "u");
+    assert.deepEqual(refused, { error: refusal });
+    assert.deepEqual(store.revoke("device-b"), { error: refusal });
+    assert.equal(store.byToken(b.token)?.name, "device-b");
+    assert.deepEqual(store.list().map((d) => d.name), ["device-a", "device-b"]);
+    // HTTP: both answer 503 with the fixed message only (no path, no file content).
+    await withApp(async (base) => {
+      const enrollRes = await fetch(`${base}/devices`, json({ name: "device-d" }, { "x-test-role": "admin" }));
+      assert.equal(enrollRes.status, 503);
+      const enrollBody = (await enrollRes.json()) as Record<string, unknown>;
+      assert.deepEqual(enrollBody, { ok: false, error: refusal });
+      const revokeRes = await fetch(`${base}/devices/device-b`, { method: "DELETE", headers: { "x-test-role": "admin" } });
+      assert.equal(revokeRes.status, 503);
+      assert.deepEqual(await revokeRes.json(), { ok: false, error: refusal });
+      assert.equal(store.byToken(b.token)?.name, "device-b");
+    }, store);
+    assert.equal(fs.readFileSync(file, "utf8"), "{ half-written");
+  } finally {
+    console.warn = warn;
+  }
+
+  // Fixed file: both work again and are saved.
+  await new Promise((r) => setTimeout(r, 20));
+  fs.writeFileSync(file, good);
+  await withApp(async (base) => {
+    assert.equal((await fetch(`${base}/devices`, json({ name: "device-c" }, { "x-test-role": "admin" }))).status, 201);
+    assert.equal((await fetch(`${base}/devices/device-b`, { method: "DELETE", headers: { "x-test-role": "admin" } })).status, 204);
+  }, store);
+  assert.equal(store.byToken(b.token), undefined);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((d: { name: string }) => d.name), ["device-a", "device-c"]);
 });
 
 type Onboarding = { canEnroll: boolean; canSeeTeam: boolean; steps: unknown[] };

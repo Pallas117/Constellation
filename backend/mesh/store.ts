@@ -702,6 +702,9 @@ export function parseReport(body: unknown, now = new Date()): MeshReport | null 
   };
 }
 
+/** enroll()/revoke() refuse with this while the devices file won't parse: the change could not be saved (PR #399). */
+export const DEVICES_FILE_UNREADABLE = "devices file unreadable; fix it before enrolling or revoking";
+
 /** Device tokens are stored only as SHA-256 hashes; the plain token is shown once at enrollment. */
 export class MeshStore {
   private devices = new Map<string, MeshDevice>();
@@ -749,6 +752,8 @@ export class MeshStore {
 
   enroll(name: string, owner: string): { device: MeshDevice; token: string } | { error: string } {
     this.reloadIfChanged();
+    // An unsaved token would vanish once the file is fixed.
+    if (this.fileUnreadable) return { error: DEVICES_FILE_UNREADABLE };
     if (!NAME_RE.test(name)) return { error: "Device name must be lowercase letters, digits and dashes" };
     if (this.devices.has(name)) return { error: "Device already enrolled; revoke it first" };
     const token = `argo_${randomBytes(32).toString("base64url")}`;
@@ -758,8 +763,10 @@ export class MeshStore {
     return { device, token };
   }
 
-  revoke(name: string): boolean {
+  revoke(name: string): boolean | { error: string } {
     this.reloadIfChanged();
+    // An unsaved revocation would be undone by a fixed file that still lists the device.
+    if (this.fileUnreadable) return { error: DEVICES_FILE_UNREADABLE };
     const removed = this.devices.delete(name);
     if (removed) this.persist();
     return removed;

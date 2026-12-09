@@ -2,7 +2,7 @@ import express from "express";
 import path from "node:path";
 import { requireRole, roleSatisfies, type AuthenticatedRequest } from "../auth.js";
 import { BUNDLE_ID_RE, BundleStore, MAX_BUNDLE_BYTES, parseKeys } from "./bundles.js";
-import { MeshStore, parseReport, type MeshDevice } from "./store.js";
+import { DEVICES_FILE_UNREADABLE, MeshStore, parseReport, type MeshDevice } from "./store.js";
 
 const ALLOWED_EXIT_COUNTRIES = new Set(["MY", "SG"]);
 const EXIT_NODE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -198,7 +198,8 @@ export function createMeshRouters(
     const name = typeof req.body?.name === "string" ? req.body.name.trim().toLowerCase() : "";
     const result = store.enroll(name, req.auth!.userId);
     if ("error" in result) {
-      res.status(400).json({ ok: false, error: result.error });
+      // Unreadable devices file: a fixed message only, never the path or file content.
+      res.status(result.error === DEVICES_FILE_UNREADABLE ? 503 : 400).json({ ok: false, error: result.error });
       return;
     }
     res.status(201).json({ ok: true, name: result.device.name, token: result.token, note: "Shown once. Paste it into `argo enroll`." });
@@ -211,7 +212,10 @@ export function createMeshRouters(
       res.status(404).end();
       return;
     }
-    store.revoke(name);
+    if (typeof store.revoke(name) === "object") {
+      res.status(503).json({ ok: false, error: DEVICES_FILE_UNREADABLE });
+      return;
+    }
     bundles.purge(name);
     uploads.delete(name); // its upload-rate window goes too (GAU-208)
     res.status(204).end();
