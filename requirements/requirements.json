@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.21.0",
+  "version": "1.21.1",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -1371,14 +1371,15 @@
     {
       "id": "REQ-OPS-013",
       "title": "Ops tests on the gatebox only by an exact pass",
-      "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, and shall otherwise run the ops tests on this Mac; it shall never write a deploy record from the gatebox, and the gatebox's forced command shall refuse any option but ops.",
+      "statement": "With merge trust and the ops setting on (off by default), the gate runner shall ask the gatebox to run the ops tests only for merge-train requests, shall skip the ops tests on this Mac only when the gatebox's ops line passes and names the exact commit with no failed tests, shall record a failed or timed-out gatebox ops line as FAILED with the gatebox log without running the PR's code on this Mac, and shall otherwise run the ops tests on this Mac; it shall never write a deploy record from the gatebox, and the gatebox's forced command shall refuse any option but ops.",
       "rationale": "After a gatebox pass the ops step on the 8 GB Mac still waited for memory (swap above 4 GB) and held merges (25 Nov 2026).",
       "parent": "GAU-239",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
         "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)",
-        "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
+        "gatebox ops: a missing tool, no commit or another commit named, or an older gauss-gate-run: the ops tests run here",
+        "gatebox ops: a failure there is FAILED with the gatebox log, and the PR's code never runs here (VS-001)",
         "gatebox ops: a request without --pr never asks for them; the full gates run here for the deploy record",
         "gatebox ops: needs merge trust; without it the gatebox is only asked to screen",
         "gatebox ops: run-one checks the gatebox log itself; without its pass line the request stays queued",
