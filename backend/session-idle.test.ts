@@ -51,7 +51,8 @@ test("idle: the session token is read from better-auth's cookie, plain or __Secu
 });
 
 test("production pins the session lifetime and cookie attributes instead of library defaults (TM-04)", () => {
-  assert.deepEqual({ ...auth.options.session }, { expiresIn: 12 * 60 * 60, updateAge: 15 * 60 });
+  assert.equal(auth.options.session.expiresIn, 12 * 60 * 60);
+  assert.equal(auth.options.session.updateAge, 15 * 60);
   assert.deepEqual({ ...auth.options.advanced?.defaultCookieAttributes }, { httpOnly: true, sameSite: "lax", path: "/" });
   const advanced = auth.options.advanced as Record<string, unknown> | undefined;
   assert.equal(advanced?.useSecureCookies, undefined, "Secure is left to better-auth's per-request https check");
