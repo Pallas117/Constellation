@@ -73,7 +73,10 @@ export class SelfHealerAgent extends EventEmitter {
   start(): void {
     if (this.timer) return;
     console.log("[SelfHealer] Started — monitoring L1/L2/L3 redundancy layers");
-    this.timer = setInterval(() => this.runHealthCycle(), CHECK_INTERVAL_MS);
+    // The cycle's promise must be caught: a throw from a remediation callback would otherwise be an
+    // unhandled rejection, which ends the Node process (bug sweep 2026-12-09 #5).
+    this.timer = setInterval(() => void this.runHealthCycle().catch(console.error), CHECK_INTERVAL_MS);
+    this.timer.unref?.();
     // Run immediately
     this.runHealthCycle().catch(console.error);
   }
