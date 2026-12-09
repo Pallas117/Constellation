@@ -334,6 +334,9 @@ export function interpolateTimeSeries(
   timeSeries: RadiationTimeSeries,
   intervalMs: number = 60000 // 1 minute default
 ): RadiationTimeSeries {
+  if (!(intervalMs > 0) || !Number.isFinite(intervalMs)) {
+    throw new RangeError("interpolateTimeSeries: intervalMs must be a positive finite number");
+  }
   if (timeSeries.data.length < 2) {
     return timeSeries;
   }
@@ -365,12 +368,13 @@ export function interpolateTimeSeries(
           flux: lerp(before.point.flux, after.point.flux, t),
           altitude: lerp(before.point.altitude, after.point.altitude, t),
           L_shell: lerp(before.point.L_shell, after.point.L_shell, t),
-          latitude: before.point.latitude && after.point.latitude
+          // 0 is a real latitude/longitude (equator, prime meridian): test for null, not truthiness.
+          latitude: before.point.latitude != null && after.point.latitude != null
             ? lerp(before.point.latitude, after.point.latitude, t)
-            : before.point.latitude || after.point.latitude,
-          longitude: before.point.longitude && after.point.longitude
+            : before.point.latitude ?? after.point.latitude,
+          longitude: before.point.longitude != null && after.point.longitude != null
             ? lerp(before.point.longitude, after.point.longitude, t)
-            : before.point.longitude || after.point.longitude,
+            : before.point.longitude ?? after.point.longitude,
           orbitType: timeSeries.orbitType,
           particleType: timeSeries.particleType,
           energyRange: timeSeries.energyRange,
