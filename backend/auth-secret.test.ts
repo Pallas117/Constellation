@@ -31,7 +31,7 @@ test("VC-004: the error never contains the secret", () => {
 
 test("VC-004: loading the auth module in production without a secret exits non-zero", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const env = { ...process.env, NODE_ENV: "production" };
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" };
   delete env.BETTER_AUTH_SECRET;
   const run = spawnSync(process.execPath, ["--import", "tsx", "-e", "await import('./backend/better-auth.ts')"], {
     cwd: root,
