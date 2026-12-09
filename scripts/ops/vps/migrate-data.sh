@@ -265,8 +265,8 @@ restore() {
   age -d -i "$KEY" -o "$WORK/bundle.tar" "$file" || die "decrypt failed (wrong key, or not for this VPS)"
   # Only our own layout: no absolute names, no .., no links.
   local names; names=$(tar -tf "$WORK/bundle.tar")
-  if printf '%s\n' "$names" | grep -Eq '^/|(^|/)\.\.(/|$)'; then die "archive has an absolute or .. path; refusing"; fi
-  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evq '^(FORMAT|MANIFEST\.txt|auth|commerce|mesh|bedrock)(/|$)'; then
+  if printf '%s\n' "$names" | grep -Ec '^/|(^|/)\.\.(/|$)' >/dev/null; then die "archive has an absolute or .. path; refusing"; fi
+  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evc '^(FORMAT|MANIFEST\.txt|auth|commerce|mesh|bedrock)(/|$)' >/dev/null; then
     die "archive has unexpected entries; refusing"
   fi
   mkdir -p "$WORK/in"
