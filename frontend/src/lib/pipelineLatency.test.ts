@@ -56,3 +56,9 @@ test("durations format for a glanceable HUD", () => {
   assert.equal(formatDuration(61_000), "1m01s");
   assert.equal(formatDuration(3_660_000), "1h01m");
 });
+
+test("a NaN snapshot age fails closed, never FRESH (bug sweep 2026-12-09)", () => {
+  const view = describePipeline(base, Number.NaN);
+  assert.notEqual(view.label, "FRESH");
+  assert.equal(view.tone, "critical");
+});
