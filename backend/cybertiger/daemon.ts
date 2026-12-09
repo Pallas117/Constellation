@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import type { Request } from "express";
 import type { AuthRole } from "../auth.js";
 
@@ -11,6 +12,7 @@ export type CyberTigerEventType =
   | "request.blocked_ip"
   | "auth.failure"
   | "auth.failure_threshold"
+  | "auth.session_ended"
   | "http.error"
   | "ip.blocked"
   | "ip.unblocked";
@@ -66,6 +68,8 @@ export interface CyberTigerRecordResponseInput {
   role?: AuthRole;
   userId?: string;
   latencyMs?: number;
+  /** This server ended the caller's session (idle sign-out): a 401/403 for it is not an attack and is not counted. */
+  sessionEnded?: boolean;
 }
 
 export interface CyberTigerConfig {
@@ -123,6 +127,15 @@ export function isLoopback(ip: string): boolean {
   return ip === "::1" || ip.startsWith("127.") || ip.startsWith("::ffff:127.");
 }
 
+/** X-Forwarded-For entries in order, client first, the last proxy's peer last. */
+function forwardedChain(req: Request): string[] {
+  const header = req.headers["x-forwarded-for"];
+  return (Array.isArray(header) ? header.join(",") : header ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 function safePath(path: string): string {
   return path.length > 300 ? `${path.slice(0, 300)}...` : path;
 }
@@ -145,6 +158,45 @@ const SIGNATURE_PATTERNS: Array<{ name: string; pattern: RegExp; severity: Cyber
   { name: "xss-marker", pattern: /(<script|%3cscript|javascript:)/i, severity: "high" },
   { name: "cmd-injection", pattern: /(;|\|\||&&)\s*(cat|bash|sh|curl|wget)\b/i, severity: "critical" },
 ];
+
+/**
+ * Longest block, in seconds (30 days). Beyond about 8.64e12 s the expiry is not a valid date:
+ * `toISOString()` then throws inside blockIp and getStatus, and the status route stays a 500
+ * until the entry is removed.
+ */
+export const MAX_BLOCK_SECONDS = 30 * 24 * 60 * 60;
+const MAX_BLOCK_REASON_CHARS = 200;
+/** Longest textual IPv6 address with an embedded IPv4 part is 45 characters. */
+const MAX_IP_CHARS = 45;
+
+export type AdminBlockInput = { ok: true; ip: string; reason: string; seconds?: number } | { ok: false; error: string };
+
+/**
+ * The admin block request body: `{ ip, reason?, seconds? }`. `ip` must be an IPv4/IPv6 address
+ * (lowercased, as extractClientIp stores them, so the block matches); anything else is refused
+ * instead of thrown on (a non-string `ip` used to be a TypeError and a 500).
+ */
+export function parseAdminBlock(body: unknown): AdminBlockInput {
+  const input = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+  const ip = typeof input.ip === "string" ? input.ip.trim().toLowerCase() : "";
+  if (!ip) return { ok: false, error: "Missing ip" };
+  if (ip.length > MAX_IP_CHARS || isIP(ip) === 0) return { ok: false, error: "ip must be an IPv4 or IPv6 address" };
+  if (input.reason !== undefined && typeof input.reason !== "string") return { ok: false, error: "reason must be text" };
+  const reason = (input.reason ?? "").trim().slice(0, MAX_BLOCK_REASON_CHARS) || "manual-admin-action";
+  if (input.seconds === undefined || input.seconds === null) return { ok: true, ip, reason };
+  const seconds = Number(input.seconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return { ok: false, error: "seconds must be a positive number" };
+  return { ok: true, ip, reason, seconds: Math.min(Math.ceil(seconds), MAX_BLOCK_SECONDS) };
+}
+
+/** The admin unblock request body: `{ ip }`. Any short text is accepted, so odd entries can still be removed. */
+export function parseAdminUnblock(body: unknown): { ok: true; ip: string } | { ok: false; error: string } {
+  const input = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+  const ip = typeof input.ip === "string" ? input.ip.trim().toLowerCase() : "";
+  if (!ip) return { ok: false, error: "Missing ip" };
+  if (ip.length > MAX_IP_CHARS) return { ok: false, error: "ip is too long" };
+  return { ok: true, ip };
+}
 
 /** Expired rate/auth-failure windows are swept at most this often. */
 const WINDOW_SWEEP_INTERVAL_MS = 10_000;
@@ -177,36 +229,43 @@ export class CyberTigerDaemon {
   }
 
   /**
-   * The client's address. X-Forwarded-For is trusted only from the local
-   * reverse proxy (a loopback peer, e.g. `tailscale serve`), and then only its
-   * last entry — the one that proxy appended. Earlier entries, and the header
-   * from anyone else, are client-controlled and would let an attacker dodge
-   * blocks or get other addresses blocked.
+   * The client's address. X-Forwarded-For is trusted only from a loopback
+   * peer (a local reverse proxy), and then the client is its last
+   * non-loopback entry: each proxy appends the peer it saw, so local hops
+   * (vite with xfwd, the self-hosted TLS proxy in docs/INSTALL.md) come after
+   * the real client's address. The header from a non-loopback peer is
+   * client-controlled and ignored, so a remote client can't dodge blocks or
+   * get other addresses blocked. In the live install tailscale serve sends
+   * /api straight to :3001, so trailing loopback hops come from the
+   * self-hosted proxy and the dev/preview server.
    */
   extractClientIp(req: Request): string {
     const peer = normalizeIp(req.socket?.remoteAddress ?? req.ip ?? undefined);
-    const header = req.headers["x-forwarded-for"];
-    const forwarded = (Array.isArray(header) ? header.join(",") : header ?? "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
+    const forwarded = forwardedChain(req);
     if (isLoopback(peer) && forwarded.length > 0) {
+      for (let i = forwarded.length - 1; i >= 0; i -= 1) {
+        const hop = normalizeIp(forwarded[i]);
+        if (!isLoopback(hop)) return hop;
+      }
       return normalizeIp(forwarded[forwarded.length - 1]);
     }
     return peer;
   }
 
   /**
-   * A process on this machine connecting directly (no proxy headers). It is
-   * never auto-blocked: blocking it only takes Gauss down for its owner (one
-   * stale tab would cut off Argo and the local console), and anyone local
-   * already controls the machine. It is still rate-limited and still gets
-   * 401/403. Tailnet visitors arrive via the proxy with forwarding headers and
-   * are blocked under their own address as normal.
+   * A process on this machine: a loopback peer whose X-Forwarded-For chain,
+   * if any, is all loopback (e.g. a browser on this Mac through vite's xfwd
+   * proxy at :8080), with no tailscale-user-login. It is never auto-blocked:
+   * blocking it only takes Gauss down for its owner (one stale tab would cut
+   * off Argo and the local console), and anyone local already controls the
+   * machine. It is still rate-limited and still gets 401/403. Any
+   * non-loopback entry means a proxied remote client, blocked under its own
+   * address as normal; a non-loopback peer is never local, whatever it sends.
    */
   isDirectLocal(req: Request): boolean {
     const peer = normalizeIp(req.socket?.remoteAddress ?? req.ip ?? undefined);
-    return isLoopback(peer) && !req.headers["x-forwarded-for"] && !req.headers["tailscale-user-login"];
+    if (!isLoopback(peer) || req.headers["tailscale-user-login"]) return false;
+    return forwardedChain(req).every((hop) => isLoopback(normalizeIp(hop)));
   }
 
   inspectRequest(req: Request): CyberTigerInspectDecision {
@@ -299,6 +358,19 @@ export class CyberTigerDaemon {
     }
 
     const path = safePath(input.path);
+    if ((input.status === 401 || input.status === 403) && input.sessionEnded) {
+      this.addEvent({
+        type: "auth.session_ended",
+        severity: "low",
+        ip: input.ip,
+        method: input.method,
+        path,
+        requestId: input.requestId,
+        status: input.status,
+        message: "Request with a session this server signed out (idle); not counted as an auth failure",
+      });
+      return;
+    }
     if (input.status === 401 || input.status === 403) {
       this.counters.authFailures += 1;
       const breach = input.local ? false : this.registerAuthFailure(input.ip);
@@ -361,7 +433,8 @@ export class CyberTigerDaemon {
     seconds?: number,
     metadata?: { requestId?: string; method?: string; path?: string; actorUserId?: string; actorRole?: AuthRole },
   ): void {
-    const durationSec = seconds && seconds > 0 ? seconds : this.config.autoBlockSeconds;
+    const requested = seconds && seconds > 0 ? seconds : this.config.autoBlockSeconds;
+    const durationSec = Math.min(requested, MAX_BLOCK_SECONDS);
     const untilMs = Date.now() + durationSec * 1000;
     this.blocklist.set(ip, { untilMs, reason });
     this.addEvent({
