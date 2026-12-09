@@ -351,6 +351,21 @@
       ]
     },
     {
+      "id": "REQ-PHY-005",
+      "title": "Storm tier from sustained driving",
+      "statement": "The system shall set the geomagnetic storm tier from the 30-minute mean L1 IMF (GSM Bz and Ey = V*Bs, at least 80% of minutes present): watch at mean Bz <= -5 nT or Ey >= 2 mV/m, warning at mean Bz <= -10 nT or Ey >= 5 mV/m, severe for warning-level driving with Kp >= 5 or a measured Dst falling at least 20 nT/h. A tier shall drop only after its condition has been clear for 15 minutes, and the tier shall be unknown when no current L1 measurement exists. A third L1 monitor that disagrees on density with two that agree shall be reported but shall not lower confidence.",
+      "rationale": "GAU-293: on 9 Dec 2026 a single southward minute (Bz -2.5 nT, Kp 1.33) raised 'watch'. Storms follow sustained southward driving (Gonzalez & Tsurutani 1987; Gonzalez et al. 1994). Heuristic thresholds, not a NOAA product.",
+      "parent": "GAU-293",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "GAU-293: storm tier is judged on 30-min driving: the 9 Dec live values are quiet, sustained -6 nT is watch",
+        "GAU-293: storm tier rises at once, drops only after 15 min clear, and unknown clears the hold",
+        "GAU-293: IMF window: 30-min mean Bz and Ey = V*Bs from the newest mag minutes, with coverage",
+        "GAU-293: density majority: IMAP off from SOLAR1 and ACE is the outlier, not the operational monitor"
+      ]
+    },
+    {
       "id": "REQ-ML-001",
       "title": "Model promotion gate",
       "statement": "A forecasting model shall be served only after passing its held-out promotion gate, and promotion shall be an explicit step that refuses failed candidates.",
