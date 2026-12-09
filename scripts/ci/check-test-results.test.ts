@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -47,7 +47,8 @@ test("native failing Node tests fail on process outcome and report validation", 
 });
 
 test("Node enforces numeric coverage thresholds and emits a verifiable report", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "coverage-outcomes-"));
+  // realpath: on macOS os.tmpdir() is under /var (symlink to /private/var); Node reports and matches real paths.
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "coverage-outcomes-")));
   const source = path.join(dir, "source.cjs"), file = path.join(dir, "coverage.test.cjs");
   writeFileSync(source, 'module.exports = (x) => {\n if (x) {\n return 1;\n } else {\n return 2;\n }\n};\n');
   const env = { ...process.env };
