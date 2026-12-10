@@ -25,6 +25,7 @@ cat >"$T/bin/npm" <<'EOF'
 #!/bin/bash
 id=$(basename "$(dirname "$PWD")")
 echo "$(date +%s%N) $id start $*" >>"$STUBLOG"
+echo "tmpmode $(stat -c %a "$TMPDIR" 2>/dev/null) $(stat -c %a "$PWD" 2>/dev/null)" >>"$STUBLOG"
 mode=$(cat "$MODEFILE" 2>/dev/null || echo pass); rc=0
 if [ "$1" = test ]; then
   case "$mode" in
@@ -204,6 +205,11 @@ grep -q "^ops rc=1 " "$T/o16d" && grep -q "^full skipped: ops did not pass\$" "$
 expect "T16 an ops failure: full skipped" $?
 mode pass
 ! grep -vE '^\s*#' "$RUN" | grep -Ec 'playwright install|npx playwright' >/dev/null; expect "T16 the runner never installs browsers" $?
+
+# T17 (GAU-270 hardening): the job's TMPDIR is private (0700) even when the caller's umask is 002.
+H2=$(newc h); : >"$STUBLOG"; (umask 002; gr $R "$H2" >/dev/null 2>&1)
+modes=$(grep -m1 '^tmpmode ' "$STUBLOG")
+[ "${modes%% *}" = tmpmode ] && [ "$(echo "$modes" | awk '{print $2}')" = 700 ]; expect "T17 the job's TMPDIR is mode 0700 under umask 002 ($modes)" $?
 
 echo "gauss-gate-run: $pass passed, $fail failed"
 [ "$fail" = 0 ]

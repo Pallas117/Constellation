@@ -124,7 +124,9 @@ write_files:
           echo "fetch failed (try $try of 3); again in $(( (try == 1 ? 10 : 30) * NAP )) s"; sleep $(( (try == 1 ? 10 : 30) * NAP ))
         done
         git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "sha not on GitHub: $sha"; return 65; }
-        rm -rf "$d/work" "$d/tmp"; mkdir -p "$d/work" "$d/tmp" || return 70
+        # Private job dirs: the caller's umask can be 002 (group-writable), which made swc 1.16 refuse to load from
+        # TMPDIR and let any group member write into it. 0700 on tmp, and nothing else is created group/other-writable.
+        rm -rf "$d/work" "$d/tmp"; (umask 077; mkdir -p "$d/work" "$d/tmp") && chmod 700 "$d/tmp" || return 70
         export TMPDIR=$d/tmp # on disk: /tmp may be RAM (Talos has 7.4 GB)
         git -C "$mirror" archive "$sha" | tar -x -C "$d/work" || return 70
         cd "$d/work" || return 70
