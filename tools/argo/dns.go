@@ -56,7 +56,8 @@ type DNSZone struct {
 //   - Match "tags": compare `k=v;` lists tag by tag (DMARC, DKIM, MTA-STS,
 //     TLS-RPT); Require names tags that must be present with any value, so
 //     an existing rua is kept without putting its address in this file.
-//   - Present: any value will do (DKIM until the key is generated).
+//   - Present: any value will do (DKIM until the key is generated). On A/AAAA
+//     it means a DNS-only public address: a tailnet or Cloudflare edge answer differs.
 //   - Proxied: A/AAAA answers must all be Cloudflare's (orange cloud); the
 //     addresses themselves are not pinned.
 type DNSRecord struct {
@@ -672,8 +673,20 @@ func compareRecord(r DNSRecord, found []string) dnsResult {
 		}
 		if len(found) == 0 {
 			res.Status = "missing"
-		} else {
-			res.Status, res.Note = "ok", "present; exact value TBC"
+			break
+		}
+		res.Status, res.Note = "ok", "present; exact value TBC"
+		if r.Type == "A" || r.Type == "AAAA" { // a present address is a DNS-only public host (e.g. the mesh UDP point)
+			for _, f := range found {
+				ip := net.ParseIP(f)
+				switch {
+				case ip != nil && inNets(ip, tailnetNet):
+					res.Status, res.Note = "differs", "tailnet address exposed in public DNS"
+					return res
+				case ip != nil && inNets(ip, cloudflareNets):
+					res.Status, res.Note = "differs", "answers are Cloudflare's edge; this host must be DNS-only (grey cloud)"
+				}
+			}
 		}
 	case r.Proxied != nil && *r.Proxied:
 		res.Expected = "proxied (Cloudflare edge)"

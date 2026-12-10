@@ -4,8 +4,10 @@ import { vec, type Vector3 } from "../physics/coordinates.js";
 import {
   arrivingNow,
   buildL1Series,
+  buildMagSeries,
   checkDensity,
   dynamicPressureNpa,
+  imfWindow,
   meanDrivers,
   travelSeconds,
   type L1Sample,
@@ -124,4 +126,62 @@ test("RTSW series: the proton temperature is carried; fills and missing values r
   ];
   const mag = [0, 1, 2].map((i) => ({ time_tag: t(i), source: "SOLAR1", active: true, bt: 5, bx_gse: 3, by_gse: 0, bz_gse: -4, bx_gsm: 3, by_gsm: 0.5, bz_gsm: -3.97 }));
   assert.deepEqual(buildL1Series(wind, mag).map((s) => s.temperature), [95_000, null, null]);
+});
+
+/** Three monitors, one row each per minute, at fixed densities (GAU-293, 9 Dec live values). */
+function threeMonitors(minutes: number, d: { SOLAR1: number; ACE: number; IMAP: number }) {
+  const wind: Record<string, unknown>[] = [];
+  for (let i = minutes - 1; i >= 0; i -= 1) {
+    const t = T0 + i * 60_000;
+    for (const [source, density] of Object.entries(d)) {
+      wind.push({ time_tag: tag(t), source, active: source === "SOLAR1", proton_speed: 440, proton_density: density });
+    }
+  }
+  return wind;
+}
+
+test("GAU-293: density majority: IMAP off from SOLAR1 and ACE is the outlier, not the operational monitor", () => {
+  const check = checkDensity(threeMonitors(40, { SOLAR1: 1.35, ACE: 1.5, IMAP: 2.8 }), "SOLAR1", T0 + 39 * 60_000);
+  assert.ok(check);
+  assert.equal(check.reference, "IMAP", "the disagreement is still reported");
+  assert.equal(check.activeIsOutlier, false, "ACE agrees with SOLAR1, so SOLAR1 keeps its confidence");
+  const alone = checkDensity(threeMonitors(40, { SOLAR1: 1.0, ACE: 2.9, IMAP: 3.1 }), "SOLAR1", T0 + 39 * 60_000);
+  assert.equal(alone?.activeIsOutlier, true, "SOLAR1 against both others is the outlier");
+  const { wind } = rtsw(40, { solar1Density: 0.75, imapDensity: 3 });
+  assert.equal(checkDensity(wind, "SOLAR1", T0 + 39 * 60_000)?.activeIsOutlier, true, "one comparable monitor: no tie-breaker, stay cautious");
+});
+
+/** Mag rows for one spacecraft: GSM Bz per minute from `bz(i)`, minute 0 = T0. */
+function magRows(minutes: number, bz: (i: number) => number) {
+  const rows: Record<string, unknown>[] = [];
+  for (let i = minutes - 1; i >= 0; i -= 1) {
+    const z = bz(i);
+    rows.push({ time_tag: tag(T0 + i * 60_000), source: "SOLAR1", active: true, bt: Math.abs(z) + 1, bx_gse: 1, by_gse: 1, bz_gse: z, bx_gsm: 1, by_gsm: 1, bz_gsm: z });
+  }
+  return rows;
+}
+
+test("GAU-293: IMF window: 30-min mean Bz and Ey = V*Bs from the newest mag minutes, with coverage", () => {
+  const { wind } = rtsw(40, { speed: 440 });
+  const series = buildL1Series(wind, magRows(40, () => -2.5));
+  const mag = buildMagSeries(magRows(45, () => -2.5), "SOLAR1");
+  assert.equal(mag.length, 45, "the mag file runs ahead of the plasma file: all 45 minutes kept");
+  const w = imfWindow(mag, series, T0 + 44 * 60_000, noConvert);
+  assert.ok(w);
+  assert.equal(w.endAt, new Date(T0 + 44 * 60_000).toISOString(), "ends at the newest mag minute, not the last paired one");
+  assert.equal(w.coverage, 1);
+  assert.ok(Math.abs(w.meanBzGsm + 2.5) < 1e-9);
+  assert.ok(Math.abs(w.meanEyMvM - 440 * 2.5e-3) < 1e-9, "Ey = 1.1 mV/m");
+  const gappy = imfWindow(buildMagSeries(magRows(10, () => -8), "SOLAR1"), series, T0 + 9 * 60_000, noConvert);
+  assert.ok(gappy && gappy.coverage < 0.8, "10 of 30 minutes is under the coverage floor");
+  assert.equal(imfWindow([], series, T0, noConvert), null);
+});
+
+test("[REQ-PHY-005] GAU-293: an IMF window whose newest minute is older than the L1 freshness limit is null, never a stale quiet", () => {
+  const { wind } = rtsw(40, { speed: 440 });
+  const series = buildL1Series(wind, magRows(40, () => 2));
+  const mag = buildMagSeries(magRows(40, () => 2), "SOLAR1");
+  const newestMs = T0 + 39 * 60_000;
+  assert.ok(imfWindow(mag, series, newestMs, noConvert), "current: a window");
+  assert.equal(imfWindow(mag, series, newestMs + 2 * 3_600_000, noConvert), null, "mag minutes 2 h old: no window");
 });

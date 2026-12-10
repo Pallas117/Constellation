@@ -12,7 +12,7 @@
 //   npm run org -- leads                             ("Request a pilot" submissions)
 import Database from "better-sqlite3";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { authDbPath } from "../auth-db.js";
 import { isPlan, PLANS } from "../commerce/plans.js";
 import { CommerceStore } from "../commerce/store.js";
 import { summarise, trustUsageCsv } from "../commerce/usage-export.js";
@@ -21,8 +21,14 @@ const store = new CommerceStore(path.resolve(process.env.COMMERCE_DB_PATH ?? "da
 const [cmd, ...args] = process.argv.slice(2);
 
 function userIdFor(email: string): string {
-  const authDb = new Database(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.auth.db"), { readonly: true });
-  const row = authDb.prepare("SELECT id FROM user WHERE lower(email) = lower(?)").get(email) as { id: string } | undefined;
+  // Same file the server uses: AUTH_DB_PATH when set (e.g. /var/lib/gauss on the VPS, GAU-282), else .auth.db at the repo root.
+  const authDb = new Database(authDbPath(), { readonly: true, fileMustExist: true });
+  let row: { id: string } | undefined;
+  try {
+    row = authDb.prepare("SELECT id FROM user WHERE lower(email) = lower(?)").get(email) as { id: string } | undefined;
+  } finally {
+    authDb.close();
+  }
   if (!row) fail(`No user with email ${email}. They must sign in to Gauss once first.`);
   return row!.id;
 }

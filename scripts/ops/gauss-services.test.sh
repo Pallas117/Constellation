@@ -27,13 +27,17 @@ esac'
 stub ps 'case "$*" in *comm=*) echo "/opt/homebrew/bin/node" ;; *) echo "2097152 node" ;; esac'
 stub top 'printf "Processes: 600 total\nPID    MEM\n${TOPPID:-1177}  ${TOPMEM:-2048M}\n"'
 stub ioreg 'echo "\"AppleClamshellState\" = No"; [ -z "${FCC:-}" ] || echo "  \"BatteryData\" = {\"FullChargeCapacity\"=$FCC,\"NominalChargeCapacity\"=2424,\"DesignCapacity\"=4382}"'
-# bootout/bootstrap flip a label in $KICKS.state (over $LOADED) and are logged in $KICKS
+# bootout/bootstrap flip a label in $KICKS.state (over $LOADED) and are logged in $KICKS; disable makes a
+# later bootstrap fail with error 5 until enable, as launchctl does
 stub launchctl 'S="$KICKS.state"; case "$1" in
   print) l=${2##*/}; grep -qx "in $l" "$S" 2>/dev/null && exit 0; grep -qx "out $l" "$S" 2>/dev/null && exit 1
          for x in $LOADED; do [ "$2" = "gui/$(id -u)/$x" ] && exit 0; done; exit 1 ;;
   kickstart) echo "${3##*/}" >>"$KICKS"; exit 0 ;;
   bootout) l=${2##*/}; { grep -vx "in $l" "$S" 2>/dev/null; echo "out $l"; } >"$S.t"; mv "$S.t" "$S"; echo "bootout $l" >>"$KICKS"; exit 0 ;;
-  bootstrap) l=$(basename "$3" .plist); { grep -vx "out $l" "$S" 2>/dev/null; echo "in $l"; } >"$S.t"; mv "$S.t" "$S"; echo "bootstrap $l" >>"$KICKS"; exit 0 ;;
+  bootstrap) l=$(basename "$3" .plist); grep -qx "dis $l" "$S" 2>/dev/null && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
+             { grep -vx "out $l" "$S" 2>/dev/null; echo "in $l"; } >"$S.t"; mv "$S.t" "$S"; echo "bootstrap $l" >>"$KICKS"; exit 0 ;;
+  disable) l=${2##*/}; { grep -vx "dis $l" "$S" 2>/dev/null; echo "dis $l"; } >"$S.t"; mv "$S.t" "$S"; echo "disable $l" >>"$KICKS"; exit 0 ;;
+  enable) l=${2##*/}; { grep -vx "dis $l" "$S" 2>/dev/null || true; } >"$S.t"; mv "$S.t" "$S"; echo "enable $l" >>"$KICKS"; exit 0 ;;
 esac; exit 1'
 stub df 'printf "Filesystem 1G-blocks Used Available\n/dev/disk3s1s1 228 13 %s\n" "${DISKGB:-50}"'
 stub curl 'case "$*" in
@@ -75,7 +79,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -327,6 +331,42 @@ LOADED="$B" run fallback off >/dev/null
   && [ ! -f "$FB/active" ] && ! grep -q "^$B " "$WD/watch-kicks"
 expect "fallback off: live back, fresh restarts for it" $?
 rm -f "$T/kicks.state" "$WD/watch-kicks"
+
+# stop / start (GAU-282 cutover): only the backend and site go down, and stay down (reboot, guard, deploy)
+F=uk.lightbound.gauss-frontend; ALL="$B $F uk.lightbound.gauss-awake uk.lightbound.gauss-learning uk.lightbound.argo uk.lightbound.mesh-heal"
+plutil -create xml1 "$T/home/Library/LaunchAgents/$F.plist"
+touch "$T/home/.local/state/argo/state.json" "$T/home/.local/share/mesh-heal/state"
+nstop=$(python3 -Ic 'import json,sys; print(sum(json.loads(l)["event"]=="services_stop" for l in open(sys.argv[1])))' "$EV")
+out=$(HEALTH=000 LOADED="$ALL" run stop 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(kicked)" = "disable $B bootout $B disable $F bootout $F" ] && [ -f "$WD/services-stopped" ] && [[ "$out" == *"stay stopped after a reboot"* ]]
+expect "stop: disables and unloads only the backend and site; guard, nightly job, Argo and mesh-heal untouched" $?
+ev 'sum(e["event"]=="services_stop" for e in E)=='"$((nstop + 1))"' and E[-1]["label"]=="services" and E[-1]["reason"]=="stopped by hand"'
+expect "stop: logged as a services_stop event" $?
+out=$(LOADED="$ALL" run status); [[ "$out" == *"stopped  on purpose since"* ]]; expect "status says the services are stopped on purpose" $?
+for _ in 1 2; do HEALTH=000 LOADED="uk.lightbound.argo uk.lightbound.mesh-heal" run awake guard; done
+[ -z "$(kicked)" ] && [ -z "$(alerts)" ]; expect "after stop: the guard neither restarts nor fails over the unloaded services" $?
+rm -f "$WD/services-stopped"; for _ in 1 2; do HEALTH=000 LOADED="uk.lightbound.argo" run awake guard; done
+[ -z "$(kicked)" ]; expect "the guard skips unloaded services even without the stop record" $?
+HEALTH=000 LOADED="$ALL" run stop >/dev/null 2>&1
+for _ in 1 2; do HEALTH=000 run awake guard; done
+[ -z "$(kicked)" ]; expect "after stop: a service loaded by hand is still left to the person (stop record respected)" $?
+bad=0
+out=$(run deploy HEAD 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+out=$(run fallback on 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+out=$(run fallback off 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+out=$(run install "$LIVE" 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+[ $bad = 0 ] && ! grep -q bootstrap "$T/kicks"; expect "after stop: deploy, fallback on/off and install refuse until start" $?
+HEALTH=200 LOADED="$ALL uk.lightbound.gauss-fallback-backend" run stop >/dev/null 2>&1; rc=$?
+[ $rc = 1 ] && grep -qx "bootout uk.lightbound.gauss-fallback-backend" "$T/kicks"; expect "stop: also takes a serving fallback down, and fails if :3001 still answers" $?
+echo "$B $(date +%s)" >"$WD/watch-kicks"
+out=$(HEALTH=200 run start 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(kicked)" = "enable $B bootout $B bootstrap $B enable $F bootout $F bootstrap $F" ] && [ ! -f "$WD/services-stopped" ] \
+  && ! grep -q "^$B " "$WD/watch-kicks" && [[ "$out" == *"backend  /health  -> 200"* ]]
+expect "start: enables and loads the backend and site again, fresh restarts, health shown" $?
+ev 'E[-1]["event"]=="services_start" and E[-1]["reason"]=="started by hand"'; expect "start: logged as a services_start event" $?
+mv "$T/home/Library/LaunchAgents/$F.plist" "$T/F.plist"; out=$(run start 2>&1); rc=$?
+[ $rc = 1 ] && [[ "$out" == *"run '"*"install <checkout-dir>'"* ]] && [ -z "$(kicked)" ]; expect "start without installed agents refuses and loads nothing" $?
+rm -f "$T/F.plist" "$T/kicks.state" "$WD/watch-kicks" "$WD"/*.strikes
 
 # Dev layer: never the live or fallback checkout, never under memory pressure, never live's ports
 out=$(run dev "$LIVE" 2>&1); [[ "$out" == *"is the live checkout"* ]]; expect "dev refuses the live checkout" $?
@@ -753,8 +793,14 @@ case "$a" in # v3 verbs; unset GBPING/GBSTATUS/GBID = a v2 runner, which refuses
 esac
 if [ -n "$GBSEQ" ]; then n=$(cat "$HOME/gbseq.n" 2>/dev/null || echo 0); echo $((n + 1)) >"$HOME/gbseq.n"; w=($GBSEQ); [ "$n" -lt "${#w[@]}" ] || n=$((${#w[@]} - 1)); GBRC=${w[$n]}; fi
 case "$GBRC" in hang) sleep 5; exit 0 ;; say*) r=${GBRC#say}; [ -f "$HOME/gatebox-out" ] && cat "$HOME/gatebox-out"; echo "gates rc=$r in 90 s on $s"
-  if [ "$r" = 0 ] && [ "$o" = ops ]; then case "$GBOPS" in pass) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on $s" ;; fail) echo "gauss-services: 6 passed, 1 failed"; echo "ops rc=1 in 60 s on $s" ;;
-    skip) echo "ops skipped: no plutil" ;; anon) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s" ;; other) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on 0000000000000000000000000000000000000000" ;; esac; fi; exit "$r" ;; anon*) r=${GBRC#anon}; echo "gates rc=$r in 90 s"; exit "$r" ;; *) echo "ssh: connect to host gatebox port 22: Operation timed out" >&2; exit "${GBRC:-255}" ;; esac'
+  if [ "$r" = 0 ] && { [ "$o" = ops ] || [ "$o" = full ]; }; then case "$GBOPS" in pass) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on $s" ;; fail) echo "gauss-services: 6 passed, 1 failed"; echo "ops rc=1 in 60 s on $s" ;;
+    skip) echo "ops skipped: no plutil" ;; anon) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s" ;; other) echo "gauss-services: 7 passed, 0 failed"; echo "ops rc=0 in 60 s on 0000000000000000000000000000000000000000" ;; esac; fi
+  if [ "$r" = 0 ] && [ "$o" = full ] && [ "$GBOPS" = pass ]; then case "$GBFULL" in
+    pass|tree) printf "%s\n" "▶ Test suite" "ℹ tests 12" "ℹ pass 12" "ℹ fail 0" "✔ Test suite" "gauss-services: 7 passed, 0 failed" "✔ Ops tests (bash)" "✔ Production build" "▶ VCRM: 9/9 requirements verified" "▶ FMEA: 3/4 failure modes mitigated with passing evidence" "✅ VERIFY PASSED at ${s:0:7}"
+      [ "$GBFULL" = tree ] && echo "full rc=0 in 120 s on $s tree=0000000000000000000000000000000000000000" || echo "full rc=0 in 120 s on $s tree=$GBTREE" ;;
+    vcrm) printf "%s\n" "✔ Test suite" "✔ Production build" "▶ VCRM: 8/9 requirements verified" "✅ VERIFY PASSED at ${s:0:7}" "full rc=0 in 120 s on $s tree=$GBTREE" ;;
+    fail) printf "%s\n" "✖ UI tests (Playwright) (exit 1)"; echo "full rc=1 in 100 s on $s tree=$GBTREE" ;;
+    skip) echo "full skipped: no read-only browser dir at /opt/ms-playwright" ;; esac; fi; exit "$r" ;; anon*) r=${GBRC#anon}; echo "gates rc=$r in 90 s"; exit "$r" ;; *) echo "ssh: connect to host gatebox port 22: Operation timed out" >&2; exit "${GBRC:-255}" ;; esac'
 : >"$T/gatebox-key"
 g checkout -q --detach "$E"; echo gb1 >"$LIVE/backend/server.ts"; g commit -qam gb1; GB1=$(g rev-parse HEAD); g checkout -q --detach "$E"
 (cd "$LIVE" && run gates enqueue "$GB1" >/dev/null 2>&1)
@@ -1176,13 +1222,29 @@ grep -q "^ssh .*gate@gatebox Pallas117/Constellation $O1 ops run=[0-9a-f]*\$" "$
   && grep -q "^[^ ]* $O1 [^ ]* PASSED merge only, no deploy record: gatebox gatebox passed ${O1:0:7} (npm ci, test, quality:full, build, test:ops 7 passed, 0 failed); nothing ran here" "$GR" \
   && train_held 71 "$O1" && [ ! -f "$WD/gates/$(tree_of "$O1").json" ] && [ -z "$(ls "$GQ")" ]
 expect "gatebox ops: a gatebox pass is held with nothing run here (no deploy record)" $?
-ok=0; for case in skip fail anon other none; do
+ok=0; for case in skip anon other none; do
   Ox=$(tc "$M2" "ox-$case.txt" "ox-$case"); mo "$Ox" "gbo-$case" 72
   out=$(GBRC=say0 GBOPS=$([ "$case" = none ] || echo "$case") gbo run gates run 2>&1)
   grep -q "^heavy --wait [0-9]* --max-level 2 --name gates-ops .* --gatebox-passed $Ox\$" "$T/actions" && [[ "$out" == *"gatebox ops tests: "*"; ops tests here"* ]] \
     && grep -q "^[^ ]* $Ox [^ ]* PASSED merge only, no deploy record: .*; here test:ops 99 passed, 0 failed" "$GR" || { echo "  case $case"; ok=1; }
 done; [ $ok = 0 ]
-expect "gatebox ops: a missing tool, a failure, no commit or another commit named, or an older gauss-gate-run: the ops tests run here" $?
+expect "gatebox ops: a missing tool, no commit or another commit named, or an older gauss-gate-run: the ops tests run here" $?
+# VS-001 (3 Dec 2026): a gatebox ops failure is the PR's own failure: FAILED with the gatebox log, never run here as josh.
+Of=$(tc "$M2" ox-fail.txt ox-fail); mo "$Of" gbo-fail 72
+out=$(GBRC=say0 GBOPS=fail gbo run gates run 2>&1)
+grep -q "^[^ ]* $Of [^ ]* FAILED test:ops on gatebox gatebox: ops rc=1 in 60 s on $Of (6 passed, 1 failed).*; nothing ran here; log .*/gatebox-${Of:0:12}.log\$" "$GR" \
+  && ! grep -q '^heavy ' "$T/actions" && [ ! -f "$WD/gates/runs/$Of.ops.log" ] && ! grep -q "run-one" "$T/actions" && ! grep -q "gh merge 72" "$T/actions" \
+  && [ ! -f "$WD/gates/$(tree_of "$Of").json" ] && [ -z "$(ls "$GQ")" ] && [[ "$out" != *"; ops tests here"* ]]
+expect "gatebox ops: a failure there is FAILED with the gatebox log, and the PR's code never runs here (VS-001)" $?
+Ofb=$(tc "$M2" ox-fb.txt ox-fb); mo "$Ofb" gbo-fb 72
+out=$(GAUSS_OPS_MAC_FALLBACK=1 GBRC=say0 GBOPS=fail gbo run gates run 2>&1)
+grep -q "^heavy --wait [0-9]* --max-level 2 --name gates-ops .* --gatebox-passed $Ofb\$" "$T/actions" && [[ "$out" == *"GAUSS_OPS_MAC_FALLBACK=1: ops tests here"* ]] \
+  && grep -q "^[^ ]* $Ofb [^ ]* PASSED merge only, no deploy record: .*; here test:ops 99 passed, 0 failed" "$GR"
+expect "gatebox ops: GAUSS_OPS_MAC_FALLBACK=1 (emergency override) brings back the retry here" $?
+Odn=$(tc "$M2" ox-dn.txt ox-dn); mo "$Odn" gbo-down 72
+out=$(GBRC=255 GBOPS=fail gbo run gates run 2>&1)
+grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [[ "$out" == *"gatebox could not screen ${Odn:0:7} (exit 255"* ]] && grep -q "^[^ ]* $Odn [^ ]* PASSED" "$GR"
+expect "gatebox ops: an unreachable gatebox still falls back to the gates here, as before" $?
 O3=$(tc "$M2" o3.txt o3); (cd "$LIVE" && run gates enqueue "$O3" >/dev/null 2>&1)
 out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
 grep -q "^ssh .* $O3 run=[0-9a-f]*\$" "$T/actions" && grep -q "^heavy --wait [0-9]* --name gates " "$T/actions" && [ -f "$WD/gates/$(tree_of "$O3").json" ]
@@ -1199,6 +1261,58 @@ rm -f "$GQ"/*.req
 printf 'gatebox\nmerge\nops\n' >"$WD/gatebox"; out=$(run gates result status 2>&1); rm -f "$WD/gatebox"
 [[ "$out" == *"after the ops tests, there when it has the tools, else here (no deploy record)"* ]]
 expect "gates result status: the third line of the gatebox file turns on the ops tests there" $?
+# Deploy records from the gatebox (3 Dec 2026): `gates record --from-box <sha>` for a commit on origin/main; the
+# runner asks for "full" and writes the record by tree from the log; nothing runs here. It needs the gatebox
+# file's "merge" and "ops" trust lines (REQ-OPS-018), so gbf() sets both; the trust-off cases follow the loop.
+OLDMAIN=$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)
+fb() { (cd "$LIVE" && run gates "$@" 2>&1); }
+gbf() { GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TRUST=merge GAUSS_GATEBOX_OPS=ops GBRC=${GBRC:-say0} GBOPS=${GBOPS:-pass} "$@"; }
+F1=$(tc "$OLDMAIN" fb1.txt fb1); F2=$(tc "$OLDMAIN" fb2.txt fb2); g push -q origin "$F1:refs/heads/main" && g fetch -q origin
+out=$(gbf fb record --from-box "$F1"); grep -q "^frombox=1\$" "$GQ"/*.req && grep -q "^sha=$F1\$" "$GQ"/*.req; expect "from box: gates record --from-box queues a commit on origin/main" $?
+out=$(GBFULL=pass GBTREE=$(tree_of "$F1") gbf run gates run 2>&1)
+grep -q "^ssh .*gate@gatebox Pallas117/Constellation $F1 full run=[0-9a-f]*\$" "$T/actions" && ! grep -q '^heavy ' "$T/actions" && ! grep -q '^npm ' "$T/actions" \
+  && grep -q "^[^ ]* $F1 [^ ]* PASSED .*npm test 12/12, test:ops 7 passed, build ok, quality ok, VCRM 9/9.*deploy record from gatebox gatebox" "$GR" && [ -z "$(ls "$GQ")" ]
+expect "from box: a full pass on the gatebox writes the deploy record; nothing runs here" $?
+(cd "$LIVE" && run gates passed "$F1" >/dev/null 2>&1) && ! (cd "$LIVE" && run gates passed "$F2" >/dev/null 2>&1) \
+  && python3 -Ic 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["via"]=="gatebox" and r["tree"]==sys.argv[2] and r["sha"]==sys.argv[3] else 1)' "$WD/gates/$(tree_of "$F1").json" "$(tree_of "$F1")" "$F1"
+expect "from box: gates passed succeeds for that commit's tree only" $?
+n=$(wc -l <"$GR"); out=$(gbf fb record --from-box "$F2"); rc=$?
+[ $rc = 1 ] && [[ "$out" == *"not on origin/main"* ]] && [ -z "$(ls "$GQ")" ] && [ "$(wc -l <"$GR")" = "$n" ]
+expect "from box: a commit not on origin/main is refused at enqueue" $?
+(cd "$LIVE" && run gates enqueue "$F2" >/dev/null 2>&1); echo frombox=1 >>"$(ls "$GQ"/*.req)"
+out=$(GBFULL=pass GBTREE=$(tree_of "$F2") gbf run gates run 2>&1)
+grep -q "^[^ ]* $F2 [^ ]* ERROR from box: ${F2:0:7} is not on origin/main" "$GR" && ! grep -q '^ssh ' "$T/actions" && ! grep -q '^heavy ' "$T/actions" \
+  && [ ! -f "$WD/gates/$(tree_of "$F2").json" ] && ! (cd "$LIVE" && run gates passed "$F2" >/dev/null 2>&1)
+expect "from box: the runner checks origin/main again; a request for another commit gets no record and nothing runs" $?
+ok=0; for case in fail skip tree vcrm opsfail down; do
+  Fx=$(tc "$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)" "fb-$case.txt" "$case"); g push -q origin "$Fx:refs/heads/main" && g fetch -q origin
+  (cd "$LIVE" && gbf run gates enqueue "$Fx" --from-box >/dev/null 2>&1)
+  case $case in opsfail) out=$(GBOPS=fail GBFULL=pass GBTREE=$(tree_of "$Fx") gbf run gates run 2>&1) ;; down) out=$(GBRC=255 GBFULL=pass gbf run gates run 2>&1) ;;
+    *) out=$(GBFULL=$case GBTREE=$(tree_of "$Fx") gbf run gates run 2>&1) ;; esac
+  want=ERROR; { [ "$case" = fail ] || [ "$case" = opsfail ]; } && want=FAILED
+  [ "$(grep " $Fx " "$GR" | tail -1 | cut -d' ' -f4)" = "$want" ] && [ ! -f "$WD/gates/$(tree_of "$Fx").json" ] && ! grep -q '^heavy ' "$T/actions" \
+    && ! grep -q '^npm ' "$T/actions" && [ -z "$(ls "$GQ")" ] && ! grep -q -- "-key gatebox-fallback" "$T/log" || { echo "  case $case: $(grep " $Fx " "$GR" | tail -1 | cut -d' ' -f4-)"; ok=1; }
+done; [ $ok = 0 ]
+expect "from box: a failure there, a skipped or older full gate, another tree, a short VCRM or an unreachable box: no record, nothing here" $?
+# B2 (#394 review): a deploy record is the strongest trust in the gatebox file, so a host-only (screen only) or
+# merge-only file never gets one: refused at enqueue, and ERROR in the runner if trust went after it was queued.
+Ft=$(tc "$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)" fb-trust.txt trust); g push -q origin "$Ft:refs/heads/main" && g fetch -q origin
+n=$(wc -l <"$GR"); ok=0
+for tr in "" merge; do
+  out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TRUST=$tr GAUSS_GATEBOX_OPS= fb record --from-box "$Ft"); rc=$?
+  [ $rc = 1 ] && [[ "$out" == *"Refused: --from-box needs the gatebox file's merge and ops trust lines"* ]] && [ -z "$(ls "$GQ")" ] || { echo "  trust '$tr': rc=$rc $out"; rm -f "$GQ"/*.req; ok=1; }
+done; [ $ok = 0 ] && [ "$(wc -l <"$GR")" = "$n" ]
+expect "from box: a host-only or merge-only gatebox file is refused at enqueue; nothing is queued" $?
+ok=0
+for tr in "" merge; do
+  (cd "$LIVE" && gbf run gates enqueue "$Ft" --from-box >/dev/null 2>&1); [ -n "$(ls "$GQ")" ] || ok=1
+  out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TRUST=$tr GAUSS_GATEBOX_OPS= GBRC=say0 GBOPS=pass GBFULL=pass GBTREE=$(tree_of "$Ft") run gates run 2>&1)
+  [[ "$(grep " $Ft " "$GR" | tail -1)" == *" ERROR from box: gatebox not trusted for deploy records"* ]] && [ ! -f "$WD/gates/$(tree_of "$Ft").json" ] \
+    && ! grep -q '^ssh ' "$T/actions" && ! grep -q '^heavy ' "$T/actions" && ! grep -q '^npm ' "$T/actions" && [ -z "$(ls "$GQ")" ] \
+    || { echo "  trust '$tr': $(grep " $Ft " "$GR" | tail -1 | cut -d' ' -f4-)"; rm -f "$GQ"/*.req; ok=1; }
+done; [ $ok = 0 ]
+expect "from box: trust removed after enqueue: the runner ends ERROR with no record and no ssh to the gatebox" $?
+g push -q -f origin "$OLDMAIN:refs/heads/main" && g fetch -q origin
 # The forced command on the gatebox: one copy in the repo, the same in cloud-init; it refuses unknown options.
 GR_RUN="$(dirname "$SCRIPT")/gatebox/gauss-gate-run"
 python3 -Ic 'import sys; y=open(sys.argv[1]).read(); f=open(sys.argv[2]).read()

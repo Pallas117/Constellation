@@ -112,7 +112,7 @@ test("gpu logs: a mapping naming part of an artefact, or a device table without 
   assert.deepEqual(mappingProblems({ ...jetson, processorProfiles: { "Jetson AGX Orin": "" } }), ["processorProfiles must map device names to profile ids"]);
 });
 
-test("gpu logs: AGX Orin and H100 have no cited data, so the band is MISSING, never estimated (GAU-245)", () => {
+test("gpu logs: H100 has no cited data, so the band is MISSING, never estimated; AGX Orin now has a cited profile (GAU-245)", () => {
   const ids = new Set(PROFILES.map((p) => p.id));
   for (const m of MISSING_PROFILES) {
     assert.ok(!ids.has(m.id), `${m.id} is not also a cited profile`);
@@ -120,7 +120,9 @@ test("gpu logs: AGX Orin and H100 have no cited data, so the band is MISSING, ne
     assert.match(m.missing, /\d{4}-\d{2}-\d{2}/, `${m.id} says when it was searched`);
   }
   const quiet = { level: 0, why: "", observedAt: "2026-01-19T02:10:00.000Z", ageSeconds: 0 };
-  for (const id of ["nvidia-jetson-agx-orin", "nvidia-h100"]) {
+  assert.ok(ids.has("nvidia-jetson-agx-orin"), "AGX Orin is a cited profile (Slater et al., REDW 2023)");
+  assert.equal(upsetRiskField("nvidia-jetson-agx-orin", { saaTier: "core", saaWhy: "", s: quiet, g: quiet, lShell: 1.2 }, null).value?.band, "high");
+  for (const id of ["nvidia-h100"]) {
     const r = upsetRiskField(id, { saaTier: "core", saaWhy: "", s: quiet, g: quiet, lShell: 1.2 }, null);
     assert.equal(r.value, null);
     assert.equal(r.confidence, "none");

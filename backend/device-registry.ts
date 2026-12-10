@@ -8,9 +8,15 @@ import {
   updateDeviceQuality,
   updateDeviceStatus,
   updateDeviceTelemetry,
+  statusChangeAllowed,
+  DEVICE_STATUSES,
+  MAX_DEVICE_NAME_CHARS,
+  MAX_FINGERPRINT_HASH_CHARS,
+  type DeviceStatus,
 } from "./services/device-registry.js";
 import { deviceProofsEnabled, verifyProof } from "./services/device-auth.js";
 import { createSwapPlan, rebalanceDeviceNetwork } from "./services/device-swap-manager.js";
+import type { DeviceTelemetry } from "./types.js";
 
 const router = express.Router();
 
@@ -18,12 +24,65 @@ const router = express.Router();
 const MAX_SIGNAL_ENTRIES = 32;
 const MAX_SIGNAL_KEY_CHARS = 64;
 const MAX_SIGNAL_STRING_CHARS = 256;
-/** The browser sends a SHA-256 hex digest (64 characters); 256 leaves room for other hashes. */
-const MAX_FINGERPRINT_HASH_CHARS = 256;
-const MAX_DEVICE_NAME_CHARS = 120;
+/** Proof fields: sig is a 32-byte HMAC in hex (64), timestamp epoch ms (up to 16 digits), nonce a short client token. */
+const MAX_PROOF_SIG_CHARS = 128;
+const MAX_PROOF_TIMESTAMP_CHARS = 32;
+const MAX_PROOF_NONCE_CHARS = 128;
+/**
+ * Largest JSON body a device route accepts (VC-009). The biggest legitimate body is a register
+ * with 32 signals of up to 64 + 256 characters (about 11 KB); the app-wide parser allows 2 MB.
+ */
+export const MAX_DEVICE_BODY_BYTES = 16 * 1024;
 
-/** Statuses an owner may set by hand: downgrades only. "trusted" comes only from a verified proof. */
+/** Statuses an owner may set by hand: downgrades only. "trusted" comes only from a verified proof or an admin. */
 const OWNER_SETTABLE_STATUSES: ReadonlySet<unknown> = new Set(["unverified", "untrusted", "revoked"]);
+const ALL_STATUSES: ReadonlySet<unknown> = new Set(DEVICE_STATUSES);
+
+/**
+ * Refuse oversized bodies with 413 before any handler stores a field. The body is already parsed
+ * (express.json, 2 MB) by the time this router runs, so check the declared length and, for a
+ * chunked body, the parsed size.
+ */
+router.use((req, res, next) => {
+  const declared = Number(req.headers["content-length"] ?? 0);
+  const parsed = req.body && typeof req.body === "object" ? Buffer.byteLength(JSON.stringify(req.body)) : 0;
+  if (declared > MAX_DEVICE_BODY_BYTES || parsed > MAX_DEVICE_BODY_BYTES) {
+    res.status(413).json({ ok: false, error: `Request body over ${MAX_DEVICE_BODY_BYTES} bytes` });
+    return;
+  }
+  next();
+});
+
+/** A finite number within [min, max], else null (the mesh parseReport range-check style). */
+const inRange = (value: unknown, min: number, max: number): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : null;
+
+/**
+ * Device telemetry, range-checked at the boundary (VC-009). Out-of-range or non-numeric required
+ * fields make the whole report invalid; an out-of-range optional signalStrength is rejected too.
+ */
+export function parseDeviceTelemetry(body: unknown, now = new Date()): DeviceTelemetry | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  const temperatureC = inRange(b.temperatureC, -100, 200); // °C, die/battery temperature
+  const batteryPercent = inRange(b.batteryPercent, 0, 100); // %
+  const powerWatts = inRange(b.powerWatts, 0, 10_000); // W
+  const computeLoadPercent = inRange(b.computeLoadPercent, 0, 100); // %
+  const networkLatencyMs = inRange(b.networkLatencyMs, 0, 600_000); // ms, up to 10 min (satellite links)
+  if (temperatureC === null || batteryPercent === null || powerWatts === null || computeLoadPercent === null || networkLatencyMs === null) {
+    return null;
+  }
+  let signalStrength: number | undefined;
+  if (b.signalStrength !== undefined && b.signalStrength !== null) {
+    // Unitless on the wire: dBm (-200..0) or percent (0..100) both fit.
+    const value = inRange(b.signalStrength, -200, 200);
+    if (value === null) return null;
+    signalStrength = value;
+  }
+  return { temperatureC, batteryPercent, powerWatts, computeLoadPercent, networkLatencyMs, signalStrength, lastReportedAt: now.toISOString() };
+}
+
+const boundedText = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 
 type SignalsResult = { ok: true; value: Record<string, string | number> | undefined } | { ok: false };
 
@@ -123,8 +182,20 @@ router.post("/:id/heartbeat", (req: DeviceRequest, res) => {
 router.post("/:id/status", (req: DeviceRequest, res) => {
   if (!requireOwnedDevice(req, res)) return;
   const { status, fingerprintHash, fingerprintSignals } = req.body ?? {};
-  if (status !== undefined && !OWNER_SETTABLE_STATUSES.has(status)) {
-    res.status(400).json({ ok: false, error: "status must be one of: unverified, untrusted, revoked (trusted is set only by a verified proof)" });
+  const admin = isAdmin(req);
+  if (status !== undefined && !(admin ? ALL_STATUSES : OWNER_SETTABLE_STATUSES).has(status)) {
+    res.status(400).json({
+      ok: false,
+      error: admin
+        ? `status must be one of: ${DEVICE_STATUSES.join(", ")}`
+        : "status must be one of: unverified, untrusted, revoked (trusted is set only by a verified proof or an admin)",
+    });
+    return;
+  }
+  const current = getDevice(req.params.id);
+  // An owner can't lift an admin's revocation, even to a lower status (VC-008).
+  if (current && status !== undefined && !statusChangeAllowed(current.status, status as DeviceStatus, admin ? "admin" : "owner")) {
+    res.status(403).json({ ok: false, error: "Only an admin can change a revoked device's status" });
     return;
   }
   if (fingerprintHash !== undefined && (typeof fingerprintHash !== "string" || fingerprintHash.length === 0 || fingerprintHash.length > MAX_FINGERPRINT_HASH_CHARS)) {
@@ -136,7 +207,7 @@ router.post("/:id/status", (req: DeviceRequest, res) => {
     res.status(400).json({ ok: false, error: "Invalid fingerprintSignals" });
     return;
   }
-  const device = updateDeviceStatus(req.params.id, { status, fingerprintHash, fingerprintSignals: signals.value });
+  const device = updateDeviceStatus(req.params.id, { status, fingerprintHash, fingerprintSignals: signals.value }, admin ? "admin" : "owner");
   if (!device) {
     res.status(404).json({ ok: false, error: "Device not found" });
     return;
@@ -146,27 +217,14 @@ router.post("/:id/status", (req: DeviceRequest, res) => {
 
 router.post("/:id/telemetry", (req: DeviceRequest, res) => {
   if (!requireOwnedDevice(req, res)) return;
-  const { temperatureC, batteryPercent, powerWatts, computeLoadPercent, networkLatencyMs, signalStrength } = req.body ?? {};
-  if (
-    typeof temperatureC !== "number" ||
-    typeof batteryPercent !== "number" ||
-    typeof powerWatts !== "number" ||
-    typeof computeLoadPercent !== "number" ||
-    typeof networkLatencyMs !== "number"
-  ) {
-    res.status(400).json({ ok: false, error: "Telemetry payload requires temperatureC, batteryPercent, powerWatts, computeLoadPercent, and networkLatencyMs" });
+  const telemetry = parseDeviceTelemetry(req.body);
+  if (!telemetry) {
+    res.status(400).json({
+      ok: false,
+      error: "Telemetry payload requires temperatureC, batteryPercent, powerWatts, computeLoadPercent, and networkLatencyMs as numbers in range",
+    });
     return;
   }
-
-  const telemetry = {
-    temperatureC,
-    batteryPercent,
-    powerWatts,
-    computeLoadPercent,
-    networkLatencyMs,
-    signalStrength: typeof signalStrength === "number" ? signalStrength : undefined,
-    lastReportedAt: new Date().toISOString(),
-  };
 
   const device = updateDeviceTelemetry(req.params.id, telemetry);
   if (!device) {
@@ -209,10 +267,23 @@ router.post("/:id/proof", (req: DeviceRequest, res) => {
     res.status(400).json({ ok: false, error: "Missing proof fields" });
     return;
   }
+  if (
+    !boundedText(sig, MAX_PROOF_SIG_CHARS) ||
+    !boundedText(String(timestamp), MAX_PROOF_TIMESTAMP_CHARS) ||
+    (nonce !== undefined && nonce !== null && (typeof nonce !== "string" || nonce.length > MAX_PROOF_NONCE_CHARS))
+  ) {
+    res.status(400).json({ ok: false, error: "Invalid proof fields" });
+    return;
+  }
 
   const device = getDevice(req.params.id);
   if (!device) {
     res.status(404).json({ ok: false, error: "Device not found" });
+    return;
+  }
+  // A revoked device stays revoked: a proof can't lift an admin's revocation (VC-008).
+  if (device.status === "revoked") {
+    res.status(403).json({ ok: false, error: "Device is revoked; an admin must reinstate it" });
     return;
   }
 
@@ -225,12 +296,12 @@ router.post("/:id/proof", (req: DeviceRequest, res) => {
 
   const valid = verifyProof(device, sig, timestamp, typeof nonce === "string" ? nonce : "");
   if (!valid) {
-    updateDeviceStatus(req.params.id, { status: "untrusted" });
+    updateDeviceStatus(req.params.id, { status: "untrusted" }, "proof");
     res.status(401).json({ ok: false, error: "Proof verification failed" });
     return;
   }
 
-  updateDeviceStatus(req.params.id, { status: "trusted" });
+  updateDeviceStatus(req.params.id, { status: "trusted" }, "proof");
   res.json({ ok: true, device });
 });
 

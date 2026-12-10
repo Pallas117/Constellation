@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { vec } from "./coordinates.js";
-import { computeCanonicalPoint, DST_MODEL_METHOD, estimateDst, type MhdInput } from "./mhd-nowcast.js";
+import { computeCanonicalPoint, DST_MODEL_METHOD, estimateDst, holdStormTier, stormTier, type MhdInput } from "./mhd-nowcast.js";
 
 const input = (timestamp: string, bz: number): MhdInput => ({
   timestamp,
@@ -127,3 +127,55 @@ test(
     }
   },
 );
+
+test("GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe", () => {
+  const tick = (timestamp: string, dst: number): MhdInput => ({
+    timestamp,
+    source: "fusion",
+    density: 5,
+    velocityGse: vec(-500, 0, 0),
+    magneticFieldGse: vec(1, 2, -12),
+    magneticFieldGsm: vec(1, 2, -12),
+    kp: 2,
+    dst,
+  });
+  const first = computeCanonicalPoint(tick("2026-12-09T09:00:00Z", 1), [], null).point;
+  const next = computeCanonicalPoint(tick("2026-12-09T09:00:05Z", -6), [first.coupling.newell], first.indices.dst, first.timestamp).point;
+  assert.notEqual(next.alerts.stormTier, "severe", "1 -> -6 nT in 5 s is a published hourly step, not -5000 nT/h");
+  // A measured Kyoto trend passed by the caller still counts.
+  const falling = computeCanonicalPoint({ ...tick("2026-12-09T09:00:05Z", -6), dstSlopeNtPerHr: -25 }, [], 1, "2026-12-09T09:00:00Z").point;
+  assert.equal(falling.alerts.stormTier, "severe");
+  // A modelled Dst never makes a trend, however far it moves.
+  const modelled = computeCanonicalPoint({ ...tick("2026-12-09T10:00:00Z", 0), dst: undefined }, [], 50, "2026-12-09T09:00:00Z").point;
+  assert.notEqual(modelled.alerts.stormTier, "severe");
+});
+
+test("GAU-293: storm tier is judged on 30-min driving: the 9 Dec live values are quiet, sustained -6 nT is watch", () => {
+  const win = (meanBzGsm: number, meanEyMvM: number, coverage = 1) => ({ windowMinutes: 30, coverage, meanBzGsm, meanEyMvM });
+  // 9 Dec 09:21Z: Bz -2.5 nT, V 441 km/s (Ey 1.1 mV/m), Kp 1.33 was "watch" under the old single-sample rule.
+  assert.equal(stormTier({ bzNt: -2.5, eyMvM: 1.1 }, win(-2.5, 1.1), 1.33, 0).stormTier, "quiet");
+  assert.equal(stormTier({ bzNt: -6, eyMvM: 2.6 }, win(-6, 2.6), 2, 0).stormTier, "watch");
+  assert.equal(stormTier({ bzNt: -8, eyMvM: 3.5 }, win(-1, 0.6), 2, 0).stormTier, "quiet", "one southward minute in a quiet window");
+  assert.equal(stormTier({ bzNt: -11, eyMvM: 6 }, win(-11, 6), 3, 0).stormTier, "warning");
+  assert.equal(stormTier({ bzNt: -11, eyMvM: 6 }, win(-11, 6), 6, 0).stormTier, "severe", "warning driving with Kp >= 5");
+  assert.equal(stormTier({ bzNt: -11, eyMvM: 6 }, win(-11, 6), null, -25).stormTier, "severe", "or a measured Dst falling 20 nT/h");
+  assert.equal(stormTier({ bzNt: -6, eyMvM: 2.6 }, win(-1, 0.4, 0.5), 2, 0).stormTier, "watch", "under 80% coverage the sample is used");
+  assert.match(stormTier({ bzNt: -2.5, eyMvM: 1.1 }, win(-2.5, 1.1), 1.33, 0).reason, /30-min mean Bz -2\.5 nT/);
+});
+
+test("GAU-293: storm tier rises at once, drops only after 15 min clear, and unknown clears the hold", () => {
+  const t0 = Date.parse("2026-12-09T09:00:00Z");
+  const min = 60_000;
+  let r = holdStormTier(null, "warning", t0);
+  assert.equal(r.tier, "warning");
+  r = holdStormTier(r.hold, "quiet", t0 + 5 * min);
+  assert.deepEqual([r.tier, r.held], ["warning", true], "held 5 min after");
+  r = holdStormTier(r.hold, "watch", t0 + 14 * min);
+  assert.equal(r.tier, "warning", "still held at 14 min");
+  r = holdStormTier(r.hold, "watch", t0 + 15 * min);
+  assert.deepEqual([r.tier, r.held], ["watch", false], "drops at 15 min");
+  r = holdStormTier(r.hold, "severe", t0 + 16 * min);
+  assert.equal(r.tier, "severe", "a rise is immediate");
+  r = holdStormTier(r.hold, "unknown", t0 + 17 * min);
+  assert.deepEqual([r.tier, r.hold], ["unknown", null], "no current L1: unknown, nothing held");
+});

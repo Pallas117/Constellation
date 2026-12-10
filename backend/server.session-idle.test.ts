@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import http from "node:http";
 import test from "node:test";
 import { getMigrations } from "better-auth/db/migration";
 import { auth } from "./better-auth.js";
 import { startBackend, stopBackend } from "./server.ts";
+import { rawRequest } from "./test-helpers/raw-path.ts";
 
 // Threat model TM-04 / TM-12: operator and admin sessions end on the server after 30 min without a request. The
 // dashboard left open then gets 401s with `x-gauss-session: ended`, and CyberTiger must not count those against
@@ -106,16 +106,11 @@ test("an idle operator session is refused on /api/auth routes too; sign-in stays
   assert.equal(signIn.headers.get("x-gauss-session"), null, "sign-in is not blocked by the idle check");
 
   // Review of #377 (BLOCKING 1): better-auth serves the cleaned-up path, so a sign-in path that resolves elsewhere
-  // must not skip the check. Sent with http.request because fetch cleans the path before sending it.
-  const rawGet = (path: string) =>
-    new Promise<{ status: number; session: unknown }>((resolve, reject) => {
-      const req = http.request({ host, port, path, method: "GET", headers }, (res) => {
-        res.resume();
-        resolve({ status: res.statusCode ?? 0, session: res.headers["x-gauss-session"] });
-      });
-      req.on("error", reject);
-      req.end();
-    });
+  // must not skip the check. Sent with the raw-path helper because fetch cleans the path before sending it.
+  const rawGet = async (path: string) => {
+    const res = await rawRequest({ host, port, path, headers });
+    return { status: res.status, session: res.headers["x-gauss-session"] };
+  };
   for (const path of [
     "/api/auth/sign-in/../get-session",
     "/api/auth/sign-in/%2e%2e/update-user",

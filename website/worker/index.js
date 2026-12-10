@@ -15,6 +15,7 @@
 // and on the cron trigger, which refreshes the feeds into KV. Nothing here needs a secret.
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
+import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, readFeed, refreshFeeds } from "./feeds.js";
 import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
@@ -115,13 +116,15 @@ function fill(html, name, render) {
 
 /** Fetch a static page and fill its live sections. */
 function pageFiller(request, env) {
-  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=60" }) => {
+  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=30" }) => {
     const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" }));
     if (!asset.ok || !(asset.headers.get("content-type") ?? "").includes("text/html")) return asset;
     let html = await asset.text();
     for (const [name, render] of Object.entries(renders)) html = fill(html, name, render);
     html = forRelease(html, env);
-    return respond(request.method === "HEAD" ? null : html, status, "text/html; charset=utf-8", extra);
+    const film = html.includes(FILM); // the home page: the still instead of the film for Save-Data or low memory
+    if (film && !filmWanted(request.headers)) html = stillOnly(html);
+    return respond(request.method === "HEAD" ? null : html, status, "text/html; charset=utf-8", film ? { ...extra, ...FILM_HINTS } : extra);
   };
 }
 
@@ -167,7 +170,7 @@ async function api(request, url, env, ctx) {
         "content-disposition": 'inline; filename="constellation-launches.ics"',
       });
     case "/api/space-weather":
-      return json({ ...envelope("weather"), data: feeds.weather?.data ?? null });
+      return json({ ...envelope("weather"), data: feeds.weather?.data ?? null }, 200, "public, max-age=60");
     case "/api/health": {
       // Pages read only the feeds they show; health reads the rest this release uses too, and says which wait on a
       // setting. source is the commit deployed (wrangler deploy --var SOURCE_SHA:...), so a URL can be matched to its code.

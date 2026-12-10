@@ -80,6 +80,13 @@ describe("bucketMeans", () => {
     assert.equal(buckets[0].values.v, (0 + 115) / 2); // mean of 0..115 s
   });
 
+  it("drops points with an unparseable time instead of emptying the chart (bug sweep 2026-12-09)", () => {
+    const { buckets, bucketMs } = bucketMeans([{ timestamp: "garbage", v: 9 }, at(0, 2), at(5, 4)], (p) => ({ v: p.v }));
+    assert.equal(bucketMs, 60_000);
+    assert.equal(buckets.length, 1);
+    assert.equal(buckets[0].values.v, 3);
+  });
+
   it("skips non-finite values without dropping the bucket", () => {
     const { buckets } = bucketMeans([at(0, 2), at(5, NaN)], (p) => ({ v: p.v }));
     assert.equal(buckets.length, 1);
