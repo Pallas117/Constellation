@@ -51,6 +51,8 @@
 # switches to the fallback. Either way it texts the phone. The guard leaves the
 # services alone while a deploy runs.
 #
+# Backups (GAU-301 L4): a nightly agent (02:00) runs scripts/ops/backup-all.sh nightly: every store, encrypted
+# with age to public recipients, kept here and shipped to Talos; `check` and the guard flag one over 30 h old.
 # Agents: backend (:3001) and frontend (:8080) restart if they crash; a nightly
 # learning job (03:00, or on next wake) rebuilds the nowcast dataset from the
 # data collected so far and records a new model version; an awake guard keeps
@@ -84,7 +86,11 @@ AGENTS="$HOME/Library/LaunchAgents"
 LOGS="$HOME/Library/Logs/gauss"
 UID_DOMAIN="gui/$(id -u)"
 NODE="${NODE:-$(command -v node || true)}" # only install needs it; the guard must run without it
-LABELS=(uk.lightbound.gauss-backend uk.lightbound.gauss-frontend uk.lightbound.gauss-learning uk.lightbound.gauss-awake)
+LABELS=(uk.lightbound.gauss-backend uk.lightbound.gauss-frontend uk.lightbound.gauss-learning uk.lightbound.gauss-awake uk.lightbound.gauss-backup)
+# Nightly encrypted, off-host backups (GAU-301 L4): backup-all.sh beside this script. `check` fails and the guard texts
+# when the last run or ship is older than BACKUP_MAX_H hours or shipping failed twice in a row.
+BACKUP_ALL="${GAUSS_BACKUP_ALL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup-all.sh}"
+BACKUP_MAX_H="${GAUSS_BACKUP_MAX_H:-30}"
 SERVICES=(uk.lightbound.gauss-backend uk.lightbound.gauss-frontend)
 SUDOERS="${GAUSS_SUDOERS:-/etc/sudoers.d/gauss-awake}" # override only in tests
 AWAKE_OFF="$HOME/Library/Application Support/Gauss/awake-off"
@@ -401,12 +407,12 @@ AUTH_URL="${GAUSS_AUTH_URL:-$PUBLIC_URL}"
 
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
 
-plist() { # plist <label> <dir> <log> <keepalive|nightly|minutely> <arg>...; PLIST_DATA=<dir> overrides <dir>/data
+plist() { # plist <label> <dir> <log> <keepalive|nightly|minutely> <arg>...; PLIST_DATA=<dir> overrides <dir>/data; PLIST_HOUR the nightly hour (3)
   local label=$1 dir=$2 log=$3 mode=$4; shift 4
   local schedule="  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>"
   [ "$mode" = nightly ] && schedule="  <key>StartCalendarInterval</key>
-  <dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>"
+  <dict><key>Hour</key><integer>${PLIST_HOUR:-3}</integer><key>Minute</key><integer>0</integer></dict>"
   [ "$mode" = minutely ] && schedule="  <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>60</integer>"
   local args="" a
@@ -474,7 +480,7 @@ EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}"
 # copy to .1 and empty in place instead (a line written in between can be lost). backend.log had reached
 # 12 MB in a month, never rotated, on a Mac held for disk (4 Nov 2026).
 LOG_MAX_KB="${GAUSS_LOG_MAX_KB:-5120}"
-ROTATED_LOGS="backend frontend fallback-backend fallback-frontend learning awake gates-runner deploy balance"
+ROTATED_LOGS="backend frontend fallback-backend fallback-frontend learning awake gates-runner deploy balance backup"
 rotate_logs() {
   local n f
   for n in $ROTATED_LOGS; do
@@ -1061,6 +1067,9 @@ install_agents() { # install_agents <checkout-dir>: build the site, write and (r
     >"$AGENTS/uk.lightbound.gauss-frontend.plist"
   plist uk.lightbound.gauss-awake "$dir" "$LOGS/awake.log" minutely \
     /bin/bash "$dir/scripts/ops/gauss-services.sh" awake guard >"$AGENTS/uk.lightbound.gauss-awake.plist"
+  # 02:00, before learning at 03:00. Without a backup config it exits 0 and says so (docs/INSTALL.md §8).
+  PLIST_HOUR=2 plist uk.lightbound.gauss-backup "$dir" "$LOGS/backup.log" nightly \
+    /bin/bash "$dir/scripts/ops/backup-all.sh" nightly >"$AGENTS/uk.lightbound.gauss-backup.plist"
   for l in "${LABELS[@]}"; do
     plutil -lint -s "$AGENTS/$l.plist" || return 1
     reload "$l" "$AGENTS/$l.plist" || return 1
@@ -2758,6 +2767,7 @@ awake_guard() { # run every minute by the awake agent
   boot_check || true # first, before watch_peers refreshes the heartbeat it reads
   watch_peers
   fallback_watch || true
+  backup_watch || true
   local batt pct
   batt=$(pmset -g batt); pct=$(grep -Eo -m1 '[0-9]+%' <<<"$batt" | tr -d % || true)
   battery_alerts "$batt" "$pct"
@@ -2894,6 +2904,32 @@ health() {
   printf 'frontend /        -> %s\n' "$(code http://127.0.0.1:8080/)"
   [ "$PUBLIC_URL" != "http://127.0.0.1:8080" ] && printf 'tailnet  %s -> %s\n' "$PUBLIC_URL" "$(code "$PUBLIC_URL/")"
   return 0
+}
+
+backup_state() { # "ok|no <description>" for status, check and the guard (GAU-301 L4)
+  local out rc=0 kv run_h="" ship_h="" fails=0 target=no
+  out=$(bash "$BACKUP_ALL" age --max-h "$BACKUP_MAX_H" 2>&1) || rc=$?
+  for kv in $(sed -n 1p <<<"$out"); do
+    case $kv in run_h=*) run_h=${kv#*=} ;; ship_h=*) ship_h=${kv#*=} ;; ship_failures=*) fails=${kv#*=} ;; ship_target=*) target=${kv#*=} ;; esac
+  done
+  case $rc in
+    3) echo "ok off-host backups not set up yet (one-time steps: docs/INSTALL.md §8)" ;;
+    0) echo "ok encrypted backup ${run_h} h ago$([ "$target" = yes ] && echo ", shipped off-host ${ship_h} h ago" || echo "; no off-host target set")" ;;
+    1)
+      local why=()
+      [ "$run_h" != never ] && [ "$run_h" -le "$BACKUP_MAX_H" ] 2>/dev/null || why+=("last backup ${run_h} h ago")
+      [ "$target" = no ] || { [ "$ship_h" != never ] && [ "$ship_h" -le "$BACKUP_MAX_H" ] 2>/dev/null; } || why+=("last off-host copy ${ship_h} h ago")
+      [ "${fails:-0}" -lt 2 ] 2>/dev/null || why+=("shipping failed ${fails} times in a row")
+      local list; list=$(printf '%s; ' "${why[@]:-check backup-all.sh age}"); list=${list%; }
+      echo "no backup overdue: $list (limit ${BACKUP_MAX_H} h; log ~/Library/Logs/gauss/backup.log)" ;;
+    *) echo "no backup refuses to run: $(sed -n 1p <<<"$out" | sed 's/^backup-all: FAILED: //')" ;;
+  esac
+}
+
+backup_watch() { # awake guard: text when backups are overdue, failing to ship, or refused
+  local b; b=$(backup_state)
+  [ "${b%% *}" = no ] || return 0
+  phone -key backup -every 6h "Gauss: backup needs you" "${b#no }. Then: scripts/ops/backup-all.sh nightly"
 }
 
 # item ok|no <text>: one checklist line; a "no" sets the caller's $fail.
@@ -3122,6 +3158,7 @@ except Exception:
   fi
   local fb; fb=$(fallback_state); item "${fb%% *}" "${fb#* }"
   local dep; dep=$(deploy_state); item "${dep%% *}" "${dep#* }"
+  local bk; bk=$(backup_state); item "${bk%% *}" "${bk#* }"
   [ $fail = 0 ] && echo "Ready to demo." || echo "Not ready: fix the ✗ items above."
   return $fail
 }
@@ -3173,6 +3210,7 @@ case "${1:-}" in
     printf 'awake    %s\n' "$(awake_state | cut -d' ' -f2-)"
     printf 'fallback %s\n' "$(fallback_state | cut -d' ' -f2-)"
     printf 'deploy   %s\n' "$(deploy_state | cut -d' ' -f2-)"
+    printf 'backup   %s\n' "$(backup_state | cut -d' ' -f2-)"
     ;;
   restart)
     # Live runs prebuilt JS (#194): after a checkout, restarting alone would run the old .js. Rebuild first.
