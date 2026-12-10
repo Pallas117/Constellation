@@ -51,13 +51,17 @@ EOF
 fi
 # ssh stub: logs its options, then runs the receiver as the forced command (the last argument becomes
 # SSH_ORIGINAL_COMMAND, exactly what sshd hands a command= key). SSHFAIL=1 fails like an unreachable host.
+# The watch key (judith's check on another host's folder) runs the receiver's --watch mode over $T/hosts.
 cat >"$T/bin/ssh" <<EOF
 #!/bin/bash
 echo "ssh \$*" >>"$T/ssh.log"
 [ -z "\${SSHFAIL:-}" ] || { echo "ssh: connect to host talos port 22: Connection refused" >&2; exit 255; }
 for last; do :; done
+case "\$*" in *"$T/conf/watch_key"*) SSH_ORIGINAL_COMMAND="\$last" exec bash "$R" --watch "$T/hosts" ;; esac
 SSH_ORIGINAL_COMMAND="\$last" exec bash "$R" "$T/remote" "\${RKEEP:-14}"
 EOF
+# argo stub: records what notify-failed would send
+printf '#!/bin/bash\necho "argo $*" >>"%s/argo.log"\n' "$T" >"$T/bin/argo"; chmod +x "$T/bin/argo"
 chmod +x "$T/bin/ssh"
 
 # --- throwaway stores, each holding the canary ---
@@ -85,7 +89,7 @@ B="$T/backups"
 run() { # run <args>: backup-all.sh against the throwaway stores; output in $T/out
   env -i PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$T/home" TMPDIR="$T/tmp" \
     GAUSS_BACKUP_CONF="$T/conf/backup.conf" GAUSS_BACKUP_DIR="$B" GAUSS_BACKUP_STAMP="${STAMP:-}" SSHFAIL="${SSHFAIL:-}" RKEEP="${RKEEP:-14}" \
-    AUTH_DB_PATH="$L/.auth.db" COMMERCE_DB_PATH="$L/data/commerce/commerce.db" MESH_STORE_PATH="$L/data/mesh/devices.json" \
+    GAUSS_BACKUP_WATCH_EVERY="${WATCH_EVERY:-}" AUTH_DB_PATH="${AUTHDB:-$L/.auth.db}" COMMERCE_DB_PATH="$L/data/commerce/commerce.db" MESH_STORE_PATH="$L/data/mesh/devices.json" \
     MESH_BUNDLE_PATH="$L/data/mesh/bundles" GAUSS_BEDROCK_DIR="$L/data/bedrock" \
     bash "$S" "$@" >"$T/out" 2>&1
 }
@@ -118,7 +122,7 @@ a1=$(archives | sed -n 1p); m1="$B/${a1%.tar.age}.manifest"
 [ "$(f_mode "$B")" = 700 ] && [ "$(f_mode "$B/$a1")" = 600 ] && [ "$(f_mode "$m1")" = 600 ]; expect "backup: the backup dir is 0700 and its files 0600" $?
 [ "$(head -c 21 "$B/$a1")" = age-encryption.org/v1 ] && grep -q "^archive $a1 bytes [0-9]* sha256 $(sha "$B/$a1")\$" "$m1"; expect "backup: the archive is age ciphertext and its sha256 is in the manifest" $?
 ok=0; for f in auth/auth.db commerce/commerce.db mesh/devices.json mesh/bundles/b1 bedrock/telemetry.jsonl bedrock/archive/a.gz; do grep -qE "^file [0-9]+ [0-9a-f]{64} $f\$" "$m1" || ok=1; done
-[ "$ok" = 0 ] && ! grep -q 'b.gz.part' "$m1" && grep -q '^rows 3 commerce/commerce.db org$' "$m1" && grep -q '^rows 0 auth/auth.db session$' "$m1"
+[ "$ok" = 0 ] && ! grep -q 'b.gz.part' "$m1" && grep -q '^rows commerce/commerce.db table org rows 3$' "$m1" && grep -q '^rows auth/auth.db table session rows 0$' "$m1"
 expect "backup: the manifest lists names, sizes, sha256 and row counts, skips *.part, and the sign-in copy has no sessions" $?
 ! grep -rqa "$CANARY" "$B" && ! grep -qa "tok-live-session" "$m1" && [ -z "$(ls -A "$T/tmp")" ]
 expect "backup: no plaintext outside the temp dir, which is removed" $?
@@ -172,6 +176,55 @@ got=$(archives | tr '\n' ' ')
   && [ ! -e "$B/gauss-20261210T020000Z-incr.manifest" ] && [ ! -e "$B/gauss-20261210T010000Z-full.manifest" ]
 expect "backup: keeps the newest N archives and the chain back to the full archive they build on" $?
 
+# --- eviction on the target is noticed (B1; FM-32) ---
+run ship; rc=$?; run age; [ "$rc" = 0 ] && grep -q ' evicted=0' "$T/out"; expect "ship: checks that every archive it shipped is still on the target" $?
+rm -f "$T/remote/gauss-20261210T050000Z-incr.tar.age"
+run ship; r1=$?; g=1; grep -q 'gone from backup@talos.example: gauss-20261210T050000Z-incr.tar.age' "$T/out" && g=0
+run age --max-h 30; r2=$?
+[ "$r1" = 1 ] && [ "$g" = 0 ] && [ "$r2" = 1 ] && grep -q ' evicted=1' "$T/out"
+expect "[REQ-OPS-022] ship: an archive gone from the target fails the ship and the age check" $?
+cp "$B/gauss-20261210T050000Z-incr.tar.age" "$T/remote/"; run ship; rc=$?; run age --max-h 30
+[ "$rc" = 0 ] && [ $? = 0 ] && grep -q ' evicted=0' "$T/out"; expect "ship: the eviction alarm clears once the target holds every archive again" $?
+{ echo "recipient=$RECIP"; } >"$T/conf/backup.conf"
+run age --max-h 30; [ $? = 1 ] && grep -q 'ship_target=no' "$T/out"; expect "age: a config without ship_target fails the check (no copy leaves the host)" $?
+
+# --- B2: another backup host's freshness, through the receiver's --watch key ---
+mkdir -p "$T/hosts/hub"; : >"$T/conf/watch_key"
+conf "watch=hub" "watch_key=$T/conf/watch_key"
+cp "$T/a1.bak" "$T/hosts/hub/gauss-20261209T023000Z-full.tar.age"
+echo "$(( $(date +%s) - 31 * 3600 )) gauss-20261209T023000Z-full.tar.age" >"$T/hosts/hub/.received"
+WATCH_EVERY=0 run age --max-h 30; [ $? = 1 ] && grep -q 'watch=hub:31' "$T/out" && grep -q 'newest hub' "$T/ssh.log"
+expect "[REQ-OPS-022] age: a watched host whose newest off-host archive is over 30 h old fails" $?
+fresh="gauss-$(date -u -r $(( $(date +%s) - 600 )) +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d @$(( $(date +%s) - 600 )) +%Y%m%dT%H%M%SZ)-incr.tar.age"
+SSH_ORIGINAL_COMMAND="put $fresh" bash "$R" "$T/hosts/hub" 14 <"$T/a1.bak" >/dev/null
+run age --max-h 30; [ $? = 1 ] && grep -q 'watch=hub:31' "$T/out"; c=$?
+WATCH_EVERY=0 run age --max-h 30; [ $? = 0 ] && [ "$c" = 0 ] && grep -q 'watch=hub:0' "$T/out" && grep -q 'run_h=0 ship_h=0' "$T/out"
+expect "[REQ-OPS-022] age: fresh archives on this host and the watched host pass (asked at most hourly)" $?
+SSH_ORIGINAL_COMMAND="put $fresh" bash "$R" --watch "$T/hosts" >"$T/out" 2>&1 </dev/null; [ $? = 1 ] && [ "$(ls "$T/hosts/hub" | grep -c tar.age)" = 2 ]
+expect "receiver: the watch key can only ask for a host's newest archive" $?
+conf
+
+# --- failures alert at once; live stopped; leftovers ---
+: >"$T/argo.log"
+AUTHDB="$T/none.db" run nightly; r1=$?; run notify-failed
+[ "$r1" = 1 ] && grep -q -- '-key backup-fail -every 6h' "$T/argo.log" && grep -q 'no sign-in database' "$T/argo.log"
+expect "[REQ-OPS-022] notify-failed: a failed nightly run is sent at once with argo notify -key backup-fail" $?
+mkdir -p "$T/tmp/gauss-backup.STALE"; echo "$CANARY" >"$T/tmp/gauss-backup.STALE/auth.db"
+STAMP=20261210T064000Z run nightly --final; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$B/.state/final")" = gauss-20261210T064000Z-full.tar.age ] && [ -f "$T/remote/gauss-20261210T064000Z-full.tar.age" ] && [ ! -e "$B/.state/last-error" ]
+expect "backup: with live stopped, nightly --final takes one full archive and ships it" $?
+n=$(archives | wc -l); STAMP=20261210T065000Z run nightly --final; rc=$?
+[ "$rc" = 0 ] && grep -q 'live is on the hub' "$T/out" && [ "$(archives | wc -l)" = "$n" ]
+expect "backup: after the final archive, nightly --final does nothing" $?
+rm -f "$B/.state/final"
+[ ! -e "$T/tmp/gauss-backup.STALE" ]; expect "backup: a plaintext temp dir left by a killed run is wiped by the next run" $?
+mv "$T/conf/backup.conf" "$T/conf/backup.conf.off"; run nightly; rc=$?; mv "$T/conf/backup.conf.off" "$T/conf/backup.conf"
+[ "$rc" = 0 ] && grep -q 'not set up' "$T/out"; expect "backup: nightly with no config says so and succeeds" $?
+fa=$(archives | grep -- "-full" | tail -n 1); AGE=age; [ "$REAL_AGE" = 1 ] || AGE="$T/bin/age"; "$AGE" -d -i "$T/keys/id.txt" -o "$T/in.tar" "$B/$fa" 2>/dev/null
+tar -xOf "$T/in.tar" ./MANIFEST.txt >"$T/inner" 2>/dev/null; rm -f "$T/in.tar"
+grep -q '^base self$' "$T/inner" && grep -v '^archive ' "$B/${fa%.tar.age}.manifest" | cmp -s - "$T/inner"
+expect "backup: the manifest travels inside the archive, so an off-host copy restores without this host" $?
+
 # --- receiver: forced command only ---
 recv() { SSH_ORIGINAL_COMMAND="$1" bash "$R" "$T/remote" "${2:-14}" <"${3:-/dev/null}" >"$T/out" 2>&1; }
 before=$(ls -A "$T/remote" | tr '\n' ' ')
@@ -223,6 +276,36 @@ got=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
 expect "receiver: writes atomically and prunes by arrival: the newest N received plus their chain, each removal logged" $?
 recv "list"; [ $? = 0 ] && grep -q 'T095000Z-incr.tar.age' "$T/out"; expect "receiver: list and sha256 are read-only answers" $?
 
+# --- restore a full + incremental chain with real age (X5) ---
+if [ "$REAL_AGE" = 1 ]; then
+  B="$T/chain"; conf; rm -rf "$T/restore"; mkdir -p "$T/restore"
+  STAMP=20261210T100000Z run run
+  echo '{"t":10}' >>"$L/data/bedrock/telemetry.jsonl"; touch -t 202612101000 "$L/data/bedrock/telemetry.jsonl"; echo new >"$L/data/bedrock/new.jsonl"
+  STAMP=20261210T110000Z run run
+  echo '{"t":11}' >>"$L/data/bedrock/telemetry.jsonl"; touch -t 202612101100 "$L/data/bedrock/telemetry.jsonl"
+  STAMP=20261210T120000Z run run
+  ok=0
+  for a in $(archives); do age -d -i "$T/keys/id.txt" -o "$T/x.tar" "$B/$a" && tar -C "$T/restore" -xf "$T/x.tar" || ok=1; done; rm -f "$T/x.tar"
+  live=$(cd "$L/data/bedrock" && find . -type f ! -name '*.part' -exec shasum -a 256 {} + | LC_ALL=C sort)
+  got=$(cd "$T/restore/bedrock" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort)
+  [ "$ok" = 0 ] && [ "$(archives | tr '\n' ' ')" = "gauss-20261210T100000Z-full.tar.age gauss-20261210T110000Z-incr.tar.age gauss-20261210T120000Z-incr.tar.age " ] && [ "$live" = "$got" ] \
+    && [ "$(sqlite3 "$T/restore/auth/auth.db" 'SELECT count(*) FROM user;')" = 2 ] && [ "$(sqlite3 "$T/restore/auth/auth.db" "SELECT email FROM user WHERE id='u1';")" = "$CANARY@example.test" ] \
+    && [ "$(sqlite3 "$T/restore/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] \
+    && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d[0]["name"]=="judith" else 1)' "$T/restore/mesh/devices.json"
+  expect "[REQ-OPS-021] restore: a full + incremental chain decrypts with real age and rebuilds the stores as they were" $?
+  cp "$B/gauss-20261210T120000Z-incr.tar.age" "$T/bad.age"; sz=$(wc -c <"$T/bad.age"); printf 'Z' | dd of="$T/bad.age" bs=1 seek=$((sz - 40)) conv=notrunc 2>/dev/null
+  age-keygen -o "$T/keys/other.txt" 2>/dev/null
+  ! age -d -i "$T/keys/id.txt" -o "$T/x.tar" "$T/bad.age" 2>/dev/null && ! age -d -i "$T/keys/other.txt" -o "$T/x2.tar" "$B/gauss-20261210T120000Z-incr.tar.age" 2>/dev/null
+  expect "[REQ-OPS-021] restore: real age refuses a corrupted archive and the wrong identity" $?
+  rm -f "$T/x.tar" "$T/x2.tar"; B="$T/backups"
+elif [ -n "${GAUSS_REQUIRE_AGE:-}" ]; then
+  expect "[REQ-OPS-021] restore: a full + incremental chain decrypts with real age and rebuilds the stores as they were" 1
+  expect "[REQ-OPS-021] restore: real age refuses a corrupted archive and the wrong identity" 1
+  echo "      age is not installed but GAUSS_REQUIRE_AGE is set: install age (brew install age / apt install age)"
+else
+  echo "  - SKIPPED (UNVERIFIED): the real-age chain restore needs age and age-keygen; install age to run it (GAUSS_REQUIRE_AGE=1 makes this a failure)"
+fi
+
 # --- scheduling and alert wiring (as text: nothing is installed) ---
 U="$D/vps/systemd"
 grep -q '^OnCalendar=.*02:30' "$U/gauss-backup.timer" && grep -q '^Persistent=true' "$U/gauss-backup.timer" \
@@ -235,10 +318,14 @@ grep -q 'uk.lightbound.gauss-backup' "$G" && grep -q 'backup-all.sh" nightly' "$
 expect "schedule: install writes a nightly backup agent on the Mac and the guard watches it" $?
 
 # --- static ---
+out=$(cd "$T/tmp" && env -i PATH=/usr/bin:/bin bash -c '. "$1"; for f in sha256 f_size wipe abs valid_recipient valid_target sqlite_counts stage_stores; do declare -F "$f" >/dev/null || echo "missing $f"; done' _ "$D/lib/store-copy.sh" 2>&1)
+[ -z "$out" ] && [ -z "$(ls -A "$T/tmp")" ] && grep -q 'lib/store-copy.sh' "$S" && grep -q 'lib/store-copy.sh' "$D/vps/migrate-data.sh" \
+  && ! grep -qE '^(wipe|valid_recipient|sqlite_counts)\(\)' "$S" "$D/vps/migrate-data.sh"
+expect "static: lib/store-copy.sh defines the shared helpers, runs nothing when sourced, and both scripts use it" $?
 ! grep -nE 'StrictHostKeyChecking=(no|accept-new)|AGE-SECRET-KEY-1[A-Z0-9]{20,}' "$S" "$R" "$U/gauss-backup.service" >/dev/null
 expect "static: no relaxed host-key checking and no private key in the backup scripts" $?
-if command -v shellcheck >/dev/null; then shellcheck -S warning "$S" "$R" "$0"; expect "static: backup scripts are shellcheck-clean" $?
-else bash -n "$S" && bash -n "$R" && bash -n "$0"; expect "static: backup scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
+if command -v shellcheck >/dev/null; then shellcheck -S warning -x "$S" "$R" "$D/lib/store-copy.sh" "$0"; expect "static: backup scripts are shellcheck-clean" $?
+else bash -n "$S" && bash -n "$R" && bash -n "$D/lib/store-copy.sh" && bash -n "$0"; expect "static: backup scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
 
 [ -z "$JUNIT" ] || junit_write backup-all "$JUNIT"
 echo "backup-all: $pass passed, $failed failed$([ "$REAL_AGE" = 1 ] || echo " (age stand-in: encryption UNVERIFIED)")"
