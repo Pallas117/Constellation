@@ -401,7 +401,7 @@
         "users without a stored role are viewers, not admins",
         "a user cannot satisfy an operator gate",
         "email sign-up cannot choose its own role: a new account is a plain user",
-      "the admin-for-everyone dev bypass fails closed: honoured only when NODE_ENV is development or test (FM-25)"
+        "the admin-for-everyone dev bypass fails closed: honoured only when NODE_ENV is development or test (FM-25)"
       ],
       "gap": "A developer machine run with NODE_ENV=development and AUTH_REQUIRED=false is still open as admin to anyone who can reach it (scripts/tailscale/dev-mobile.sh refuses that on the tailnet; a plain npm run dev:proxy does not). Closed for live 2026-11-24: the bypass now needs an explicit development or test NODE_ENV, pinned by a test."
     },
@@ -459,23 +459,51 @@
     },
     {
       "id": "FM-29",
-      "item": "Sign-in database (.auth.db)",
+      "item": "Sign-in database (.auth.db) and the other stores (commerce, mesh, bedrock)",
       "failureMode": "Lost or corrupted",
       "effect": "All accounts, password hashes, sessions and roles gone: nobody can sign in until it is restored or rebuilt; roles reset to user",
-      "detection": "Sign-in fails on a missing or unreadable file; scripts/ops/auth-backup.sh fails (and its caller alerts) when the live file can't be copied or a copy fails integrity_check or lacks the sign-in tables; its restore test warns when the newest copy is over 36 h old",
-      "mitigation": "scripts/ops/auth-backup.sh: nightly consistent copy (SQLite online backup) checked before it counts, newest 14 kept, private (0700/0600), counts-only manifest; session and one-time-token rows are deleted from each copy and the copy vacuumed, and restore does the same, so a copy is no sign-in and a restore revives no signed-out or revoked session; verify is the restore test on a temporary copy; restore refuses a bad copy and keeps the old file aside. docs/AUTH_RECOVERY.md is the break-glass runbook; auth:set-role restores an operator or admin",
+      "detection": "Sign-in fails on a missing or unreadable file; scripts/ops/auth-backup.sh fails (and its caller alerts) when the live file can't be copied or a copy fails integrity_check or lacks the sign-in tables; its restore test warns when the newest copy is over 36 h old; backup-all.sh age (gauss-services.sh check line and the awake guard's text) flags a nightly backup or off-host copy over 30 h old or two failed ships in a row; verify checks each archive's sha256 against its manifest",
+      "mitigation": "scripts/ops/auth-backup.sh: nightly consistent copy (SQLite online backup) checked before it counts, newest 14 kept, private (0700/0600), counts-only manifest; session and one-time-token rows are deleted from each copy and the copy vacuumed, and restore does the same, so a copy is no sign-in and a restore revives no signed-out or revoked session; verify is the restore test on a temporary copy; restore refuses a bad copy and keeps the old file aside. docs/AUTH_RECOVERY.md is the break-glass runbook; auth:set-role restores an operator or admin. scripts/ops/backup-all.sh (GAU-301 L4) runs nightly (LaunchAgent uk.lightbound.gauss-backup on Judith, gauss-backup.timer on the hub): every store copied consistently in a 0700 temp dir, one age archive to public recipients (refused while a private key is in its config), manifest of names, sizes, sha256 and row counts, incremental bedrock with periodic full archives, newest 14 kept with their chain; verify --identity is the full restore drill",
       "severity": 4,
       "likelihood": 3,
-      "residualLikelihood": 2,
+      "residualLikelihood": 1,
       "verifiedBy": [
         "auth backup: a checked, private copy with a counts-only manifest",
         "auth backup: a copy holds no session or one-time token and keeps accounts and credentials",
         "auth backup: restore test on a temporary copy warns when admins have fewer than two passkeys",
         "auth backup: a corrupt or wrong file never counts and a missing database fails",
         "auth backup: restore keeps the old database aside and refuses a bad file",
-        "auth backup: restore ends every session so an old session token is refused, and keeps accounts and credentials"
+        "auth backup: restore ends every session so an old session token is refused, and keeps accounts and credentials",
+        "backup: run makes one full encrypted archive and its manifest",
+        "backup: no plaintext outside the temp dir, which is removed",
+        "backup: bedrock is incremental: the next run carries only changed files, the databases every time",
+        "verify: the restore drill decrypts, checks every file, integrity and counts, then cleans up",
+        "backup check: a backup older than 30 h fails the check",
+        "backup guard: texts when the last backup is over 30 h old"
       ],
-      "gap": "The nightly run is scheduled outside the repo (the local watcher calls backup then verify); copies stay on the same disk, so losing the machine loses them: an encrypted off-device copy is a person's decision. Accounts made after the last copy are lost on restore."
+      "gap": "Data written after the last nightly copy is lost on restore (up to about 24 h). The restore drill needs the offline identity, so it runs only when a person brings the key (not nightly); until Josh does the one-time setup (docs/INSTALL.md §8) check reports backups as not set up and nothing runs. Real age encryption is exercised in the tests only where age is installed (a stand-in otherwise)."
+    },
+    {
+      "id": "FM-30",
+      "item": "Backup host (Judith, later the hub VPS) and its local backups",
+      "failureMode": "Host lost, stolen, disk dead or ransomed",
+      "effect": "Live stores and every local backup copy go together: without an off-host copy all accounts, commerce records, mesh devices and telemetry are gone",
+      "detection": "backup-all.sh ship fails (counted); verify --remote compares the off-host copy's sha256 with the manifest; check and the awake guard flag a ship over 30 h old or two failed ships in a row",
+      "mitigation": "backup-all.sh ship copies each new archive (ciphertext only) over ssh with StrictHostKeyChecking=yes to Talos, where a forced-command key runs backup-receive.sh: only 'put <valid name>' of age ciphertext into one directory, atomic, never overwriting, newest 14 kept with their chain. The private age key is on neither host (offline, or gauss-keys on Judith), so a thief of Talos or the backup host reads nothing; restore is decrypt with that key, then auth-backup.sh restore and the INSTALL §8 steps",
+      "severity": 5,
+      "likelihood": 2,
+      "residualLikelihood": 1,
+      "verifiedBy": [
+        "ship: copies only ciphertext over ssh with StrictHostKeyChecking=yes to the forced-command receiver",
+        "ship: failures are counted, and two in a row fail the age check",
+        "verify: the off-host copy's sha256 matches the manifest",
+        "receiver: rejects bad names, paths and commands and writes nothing",
+        "receiver: refuses anything that is not age ciphertext and leaves no partial file",
+        "receiver: never overwrites an archive it already holds",
+        "backup: refuses to run when an age private key is in its config",
+        "backup guard: texts when shipping off-host failed twice in a row"
+      ],
+      "gap": "One off-host copy (Talos, in the same room as Judith most days): a fire or theft of both loses it. A second target (another site or object storage, still ciphertext only) is a person's decision. If the offline age key is lost, every archive is unreadable: Josh keeps two offline copies."
     }
   ]
 }

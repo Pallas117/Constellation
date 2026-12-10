@@ -172,6 +172,61 @@ not metered.
 
 Back up nightly and before every upgrade. `scripts/ops/auth-backup.sh backup` does the sign-in database for you (a checked, private copy; 14 kept), and `scripts/ops/auth-backup.sh verify` is the restore test. Recovery steps: [AUTH_RECOVERY.md](AUTH_RECOVERY.md).
 
+### Nightly encrypted, off-host backups (`scripts/ops/backup-all.sh`)
+
+`backup-all.sh nightly` backs up every store above except `.env`, encrypts it and copies it to a
+second machine. It runs at 02:00 from the `uk.lightbound.gauss-backup` agent that
+`gauss-services.sh install` writes, and at 02:30 UTC on the hub from
+`scripts/ops/vps/systemd/gauss-backup.timer`. Until it is configured it only prints "not set up".
+
+- `run`: consistent copies (sign-in via `auth-backup.sh`, commerce via `sqlite3 .backup`, the mesh
+  store and bundles, and the bedrock files changed since the last run; a full copy every 7 runs),
+  staged in a private temporary folder that is removed afterwards, then
+  `tar | age -r <recipient>` into `gauss-<UTC>-full|incr.tar.age`. Its manifest beside it lists
+  names, sizes, sha256 and row counts, never contents. The newest 14 are kept, plus the archives
+  back to the full one they build on.
+- `ship`: copies new archives (ciphertext only) over ssh with `StrictHostKeyChecking=yes` to Talos,
+  whose key runs only `scripts/ops/backup-receive.sh`.
+- `verify [--remote] [--identity <key file>]`: checks sha256 against the manifest (and the copy on
+  Talos). With the private key, it also runs a full restore drill in a temporary folder.
+- `age`: hours since the last run and ship. `gauss-services.sh check` fails, and the guard texts,
+  when either is over 30 h old or shipping failed twice in a row.
+
+The private age key is never on the backup host or on Talos. Keep it offline (two copies, for
+example a USB key in a safe and the password manager), or in gauss-keys on Judith if that is
+where you decrypt. `backup-all.sh` refuses to run while any file beside its config holds one.
+
+One-time setup:
+
+1. On an offline machine (or in gauss-keys): `age-keygen -o gauss-backup.key`. Note the public
+   recipient it prints (`age1...`). Keep the key file offline. Never copy it to Judith's config
+   folder, the hub or Talos.
+2. On Talos, as the user that will hold the backups: create the folder
+   (`install -d -m 0700 ~/gauss-backups`), copy `scripts/ops/backup-receive.sh` to
+   `~/bin/backup-receive.sh`, and add one line to `~/.ssh/authorized_keys` for the backup host's
+   own new key (`ssh-keygen -t ed25519 -f <config dir>/ship_key -N ''` on the backup host):
+   `command="/home/<user>/bin/backup-receive.sh /home/<user>/gauss-backups 14",restrict ssh-ed25519 AAAA... gauss-backup@judith`
+3. On the backup host, write the config (macOS:
+   `~/Library/Application Support/Gauss/backup/backup.conf`; hub: `/etc/gauss/backup/backup.conf`,
+   readable by `gauss`):
+
+   ```
+   recipient=age1...                 # public only; add a second line for a second key
+   ship_target=<user>@talos          # the tailnet name
+   ship_key=<config dir>/ship_key
+   known_hosts=<config dir>/known_hosts   # Talos's host key, checked by hand once
+   ```
+
+4. Judith: `scripts/ops/gauss-services.sh install <live checkout>` (or the next deploy) loads the
+   agent. Hub: copy the two units to `/etc/systemd/system/` and run
+   `systemctl enable --now gauss-backup.timer`.
+5. Test it: `backup-all.sh nightly`, then `backup-all.sh verify --remote`, then once with the key
+   brought in: `backup-all.sh verify --identity <key file>` (remove the key again afterwards).
+
+Restore from an archive: decrypt with the offline key
+(`age -d -i <key> gauss-<UTC>-full.tar.age | tar -x`, then each later `incr` archive in order for
+bedrock), stop the services, and use `auth-backup.sh restore auth/auth.db` and the steps below.
+
 ```sh
 sqlite3 .auth.db ".backup '<backup dir>/auth.db'"                # consistent copy while running
 sqlite3 "$COMMERCE_DB_PATH" ".backup '<backup dir>/commerce.db'"
