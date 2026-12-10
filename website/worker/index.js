@@ -15,6 +15,7 @@
 // and on the cron trigger, which refreshes the feeds into KV. Nothing here needs a secret.
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
+import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, readFeed, refreshFeeds } from "./feeds.js";
 import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
@@ -121,7 +122,9 @@ function pageFiller(request, env) {
     let html = await asset.text();
     for (const [name, render] of Object.entries(renders)) html = fill(html, name, render);
     html = forRelease(html, env);
-    return respond(request.method === "HEAD" ? null : html, status, "text/html; charset=utf-8", extra);
+    const film = html.includes(FILM); // the home page: the still instead of the film for Save-Data or low memory
+    if (film && !filmWanted(request.headers)) html = stillOnly(html);
+    return respond(request.method === "HEAD" ? null : html, status, "text/html; charset=utf-8", film ? { ...extra, ...FILM_HINTS } : extra);
   };
 }
 
