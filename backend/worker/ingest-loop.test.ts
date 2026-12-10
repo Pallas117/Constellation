@@ -336,6 +336,7 @@ test("a source that keeps failing backs off (10 s doubling to 10 min) and logs o
     assert.equal(backoffMs(1), 10_000);
     assert.equal(backoffMs(3), 40_000);
     assert.equal(backoffMs(20), 10 * 60 * 1000);
+    assert.equal(backoffMs(20, 60_000), 60_000, "GAU-293: NOAA retries at its 60 s poll after an outage");
 
     assert.equal(worker.shouldFetch("esa", 10_000), true);
     assert.equal(await worker.timedFetch("esa", () => Promise.reject(new Error("ENETUNREACH"))), null);

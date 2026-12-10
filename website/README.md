@@ -40,7 +40,7 @@ Flow, all in CSS:
 ## How it runs itself
 
 ```
-cron every 5 min ──► worker/feeds.js ──► KV (feed:launches, feed:weather)
+cron every 1 min ──► worker/feeds.js ──► KV (feed:launches, feed:weather)
                        │  Launch Library 2 (every 30 min)          ▲
                        │  NOAA SWPC scales, Kp, solar wind         │ read only
 visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──────┘
@@ -64,7 +64,7 @@ visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──�
 | Static asset requests: free and unlimited ([billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)) | Every image, font, film and CSS file |
 | Worker requests: 100,000 a day ([limits](https://developers.cloudflare.com/workers/platform/limits/)) | One per view of `/`, `/gauss/` or `/constellation/`, plus API calls |
 | Cron triggers: 5 per account | 1 |
-| KV: 100,000 reads and 1,000 writes a day ([KV limits](https://developers.cloudflare.com/kv/platform/limits/)) | 2 reads per live page view; at most 192 writes a day |
+| KV: 100,000 reads and 1,000 writes a day ([KV limits](https://developers.cloudflare.com/kv/platform/limits/)) | 2 reads per live page view; about 776 writes a day (weather every 2 min 720, launches 48, events 8); a failing feed retries at its own cadence, so outages add none |
 
 ## Plans, payment and sign-in
 
@@ -228,7 +228,8 @@ Stripe UK pricing; exchange rates and the Apple fee are UNVERIFIED):
 - **Up to 50 users, Cloudflare is free:**
   - Zero Trust is free for up to 50 users.
   - KV's free daily limits are 100,000 reads, 1,000 writes and 1,000 lists.
-  - The cron alone writes about 152 times a day: weather 96, launches 48, events 8.
+  - The cron alone writes about 776 times a day: weather 720 (every 2 min), launches 48, events 8. With
+    members' feeds and users this nears 1,000: move to Workers Paid before the full release grows.
   - 50 active users add perhaps 100 writes a day.
   - Lists are the tight one: each member's visit lists group calls, so expect about 4 lists per visit with 3 calls
     scheduled.
@@ -470,7 +471,7 @@ Worker shares Cloudflare's outbound IPs with other users who use them up: the fi
 HTTP 429 on every refresh, while the same URL answered from a home connection. With `LL2_API_KEY` set (a key from
 The Space Devs' Patreon), the Worker sends `Authorization: Token <key>` to `ll.thespacedevs.com` and to no other
 host, never follows a redirect with it, and ignores a value that isn't a plain token. The key is never stored or
-logged. Setting the secret takes effect at once; the next cron run (within 5 minutes) retries the feed, and
+logged. Setting the secret takes effect at once; the next due cron run (within the feed's refresh period) retries the feed, and
 `/api/launches` turns `live`. Without the key, the page says the launch data is offline.
 
 Each deploy, from a clean checkout of the exact commit whose gates passed (`npm run test:website`, and
@@ -484,7 +485,7 @@ npm run smoke:website -- https://lightbound-site.<account>.workers.dev $(git rev
 
 `smoke:website` checks every public page and its security headers, the 404s, the email routes, the feeds,
 and that `/api/health` names the commit you meant to deploy. The first visit after a deploy fetches the feeds
-once; after that the cron runs every 5 minutes (space weather each run; the slower feeds when they are due).
+once; after that the cron runs every minute (space weather every 2 minutes; the slower feeds when they are due).
 
 **Then lightbound.space** (the DNS change, so only with Josh's go-ahead):
 1. Uncomment `routes` in `wrangler.jsonc`, deploy again, and run the smoke check against `https://lightbound.space`.

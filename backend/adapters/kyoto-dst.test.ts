@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DST_MAX_AGE_MS, fetchKyotoDst, freshDst, getKyotoDstStatus, pickLatestDst } from "./kyoto-dst.js";
+import { DST_MAX_AGE_MS, fetchKyotoDst, freshDst, getKyotoDstStatus, measuredDstTrend, pickDstWithPrevious, pickLatestDst } from "./kyoto-dst.js";
 
 const now = Date.parse("2026-10-12T09:48:00Z");
 const feed = [
@@ -46,4 +46,14 @@ test("Kyoto Dst: status from the data time; failures keep the last real time, no
   assert.equal(s.healthy, false);
   assert.equal(s.lastSeen, "2026-10-12T09:00:00.000Z");
   assert.ok(!s.message?.includes("https://"));
+});
+
+test("Kyoto Dst: the trend comes from two measured hours 1-3 h apart, and only while current (GAU-293)", () => {
+  const r = pickDstWithPrevious(feed)!;
+  assert.deepEqual(r.previous, { dst: -34, timestamp: "2026-10-12T08:00:00.000Z" });
+  assert.equal(measuredDstTrend(r, now), 3, "-34 -> -31 nT over 1 h");
+  assert.equal(measuredDstTrend(r, Date.parse(r.timestamp) + DST_MAX_AGE_MS + 1), null, "stale: no trend");
+  assert.equal(measuredDstTrend({ ...r, previous: null }, now), null, "one hour alone: no trend");
+  const gap = { ...r, previous: { dst: -80, timestamp: "2026-10-12T04:00:00.000Z" } };
+  assert.equal(measuredDstTrend(gap, now), null, "5 h apart is not one trend");
 });

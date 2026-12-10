@@ -2,7 +2,7 @@ import { gseToGsm, magnitude, type Vector3 } from "../physics/coordinates.js";
 import { detectL1Structures, type L1Sample as StructureSample, type L1Structures } from "../physics/l1-structures.js";
 import type { DataSource, SourceStatus } from "../types.js";
 import { freshnessMs } from "../../shared/policy/freshness.js";
-import { buildL1Series, checkDensity, type DensityCheck, type L1Sample } from "./rtsw-series.js";
+import { buildL1Series, buildMagSeries, checkDensity, type DensityCheck, type L1Sample, type MagSample } from "./rtsw-series.js";
 
 const SOURCE: DataSource = "noaa-swpc";
 
@@ -44,6 +44,10 @@ export interface NOAAReadout {
   kpReading?: KpReading;
   /** The last 3 h of validated 1-minute L1 samples, oldest first. */
   series?: L1Sample[];
+  /** The same spacecraft's last 3 h of IMF minutes, oldest first, up to its newest mag minute (GAU-293). */
+  magSeries?: MagSample[];
+  /** When the field on this readout was measured, when that is newer than `timestamp` (GAU-293). */
+  magObservedAt?: string | null;
   /** Set when another L1 spacecraft disagrees on density by more than 2x. */
   densityCheck?: DensityCheck | null;
   /** True when no velocity vector was published and the flow was assumed anti-sunward from the speed. */
@@ -201,6 +205,11 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
       to: timestamp,
       structures: detectL1Structures(structureSamples(all)),
     };
+    // The field from the newest mag minute: the plasma file lags the mag file by minutes, and
+    // a Bz held back to the last paired minute is minutes out of date (GAU-293).
+    const magSeries = buildMagSeries(magData, latest.spacecraft).filter((m) => m.t > latest.t - SERIES_KEEP_MS && m.t <= nowMs);
+    const newestMag = magSeries.at(-1);
+    const fieldAhead = newestMag && newestMag.t > latest.t && newestMag.t - latest.t <= RTSW_MAX_AGE_MS ? newestMag : null;
     const densityCheck = checkDensity(windData, latest.spacecraft, latest.t);
     const ageMs = nowMs - latest.t;
     const current = ageMs <= RTSW_MAX_AGE_MS;
@@ -224,9 +233,12 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
       density: latest.density,
       velocityGse: latest.velocityGse,
       velocityGsm: latest.velocityGsm,
-      // RTSW publishes native GSE and GSM components; no local conversion is needed.
-      magneticFieldGse: latest.magneticFieldGse,
-      magneticFieldGsm: latest.magneticFieldGsm,
+      // RTSW publishes native GSE and GSM components; no local conversion is needed. The field
+      // is the newest mag minute; `timestamp` stays the older paired time, so freshness is not overstated.
+      magneticFieldGse: fieldAhead ? fieldAhead.magneticFieldGse : latest.magneticFieldGse,
+      magneticFieldGsm: fieldAhead ? fieldAhead.magneticFieldGsm : latest.magneticFieldGsm,
+      magObservedAt: fieldAhead ? new Date(fieldAhead.t).toISOString() : null,
+      magSeries,
       kp: kp?.value ?? null,
       kpReading: kp ?? undefined,
       series,
