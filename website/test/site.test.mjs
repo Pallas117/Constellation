@@ -86,6 +86,33 @@ test("landing: the tagline is the headline, over the kit's black-hole film", () 
   assert.match(home, /<img class="poster" src="\/assets\/media\/blackhole-poster\.jpg"/, "still frame without JS or video");
 });
 
+// Josh, 10 Dec 2026: "you can see a play button in the middle of the black hole". Safari (Low Power Mode, autoplay off)
+// draws its start-playback button on a <video> that may not autoplay, and its media-controls pseudo-elements no longer
+// hide it (the rule below was live and the button still showed). So WebKit never shows the <video>: it shows the still.
+// An MP4 inside <picture> was tried (10 Dec): in Low Power Mode Safari won't play it even as an image and draws a broken
+// image "?" (Josh: "got a ? icon in the middle"), because <picture> had already chosen it. Only image types belong in
+// the <picture>. The site runs no scripts, so no play() call.
+test("landing film: never a play button or broken image; WebKit shows the still, everyone has the still underneath", () => {
+  const home = html["/"];
+  const css = read("assets/site.css");
+  const video = home.match(/<video[\s\S]*?<\/video>/)[0];
+  for (const attr of [" muted", " playsinline", ' poster="/assets/media/blackhole-poster.jpg"']) assert.ok(video.includes(attr), `video lacks${attr}`);
+  assert.doesNotMatch(video, /\scontrols\b/, "no controls: nothing to press");
+  const picture = home.match(/<picture class="still">[\s\S]*?<\/picture>/)?.[0];
+  assert.ok(picture, "the still is a <picture>");
+  assert.doesNotMatch(picture, /video\/|\.mp4|\.webm|\.mov/, "no video file in the <picture>: Safari shows a broken image when it won't play it");
+  for (const m of picture.matchAll(/<source\b[^>]*>/g)) assert.match(m[0], /type="image\//, `only image sources in the still: ${m[0]}`);
+  assert.match(picture, /<img class="poster" src="\/assets\/media\/blackhole-poster\.jpg" alt="" width="1280" height="720" fetchpriority="high"><\/picture>$/,
+    "the still, fixed 16:9 size so nothing shifts");
+  assert.ok(home.indexOf(picture) < home.indexOf(video), "the still sits under the video");
+  // WebKit (Safari, and every iOS browser) is the only engine with hanging-punctuation: there the <video> is never shown.
+  assert.match(css, /@supports \(hanging-punctuation:first\)\{\.hero \.film\{display:none\}\}/);
+  assert.match(css, /\.hero \.film::-webkit-media-controls-overlay-play-button\{display:none!important\}/, "Chromium's overlay button too");
+  // No flash: until the film's first frame paints, the image box shows the still (same file as the preload).
+  assert.match(css, /\.hero \.poster\{background:#050505 url\(media\/blackhole-poster\.jpg\) 50% 50%\/cover no-repeat\}/);
+  assert.match(home, /<link rel="preload" href="\/assets\/media\/blackhole-poster\.jpg" as="image" fetchpriority="high">/);
+});
+
 test("landing film on phones: soft-edged hole, slogan on screen, no play button, hidden once covered", () => {
   const css = read("assets/site.css");
   const portrait = css.match(/@media \(max-aspect-ratio:1\/1\)\{\n[\s\S]*?\n\}/)[0];

@@ -9,6 +9,7 @@ import worker from "../worker/index.js";
 import { FEEDS, feedState, launchesSource, ll2Auth, normaliseEvents, normaliseLaunches, normaliseNews, normaliseProgrammes, normaliseRocketLaunch, normaliseUkri, normaliseUksa, normaliseWeather, parseCsv, programmesUrl, readFeed, refreshFeeds } from "../worker/feeds.js";
 import { countdown, esc, renderConstellationDoor, renderEventIcs, renderEvents, renderGaussDoor, renderIcs, renderLaunches, renderWeather, whenText } from "../worker/render.js";
 import { SECURITY_HEADERS } from "../worker/headers.js";
+import { FILM_HINTS, filmWanted, stillOnly } from "../worker/film.js";
 import { RECORDED_AT, fixture, makeFetch } from "./fixtures/fetch.mjs";
 import { memoryKV } from "./fixtures/kv.mjs";
 import { makeAccess } from "./fixtures/access.mjs";
@@ -277,6 +278,43 @@ test("routes: live pages are filled in and carry the security headers", async ()
   assert.match(page, /Space weather now<\/span><span class="door-big">/, "Gauss door readout at the end of the page");
   assert.match(await (await call("/gauss/")).text(), /Next launch<\/span><span class="door-big">T\u2212/, "Constellation door readout on /gauss/");
   assert.equal(await (await call("/", { method: "HEAD" })).text(), "");
+});
+
+// Josh, 10 Dec 2026: "too heavy to run on some laptops". Measured: the film is the one cost at rest (idle CPU at the top
+// of the page 42% with it, 10% without, software-rendered Chromium). Browsers that ask to save data, or report 4 GB of
+// memory or less, get the still; decided on the server because the site runs no scripts.
+test("film: Save-Data and low Device-Memory get the still; everyone else the film", () => {
+  const h = (o) => new Headers(o);
+  assert.equal(filmWanted(h({})), true, "no hints: the film");
+  assert.equal(filmWanted(h({ "save-data": "on" })), false);
+  assert.equal(filmWanted(h({ "save-data": "On " })), false);
+  assert.equal(filmWanted(h({ "save-data": "off" })), true);
+  for (const m of ["0.25", "0.5", "1", "2", "4"]) assert.equal(filmWanted(h({ "device-memory": m })), false, m);
+  assert.equal(filmWanted(h({ "sec-ch-device-memory": "4" })), false);
+  for (const m of ["8", "16", "", "lots"]) assert.equal(filmWanted(h({ "device-memory": m })), true, m || "empty");
+  const page = '<picture class="still"><source type="video/mp4" srcset="/assets/media/blackhole-720p.mp4" media="(x)"><img class="poster" src="/p.jpg"></picture>\n<video class="film" poster="/p.jpg">\n  <source src="/assets/media/blackhole-720p.mp4" type="video/mp4">\n</video>';
+  const still = stillOnly(page);
+  assert.doesNotMatch(still, /blackhole-720p/);
+  assert.match(still, /<img class="poster" src="\/p\.jpg">/);
+  assert.match(still, /<video class="film" poster="\/p\.jpg">/, "an empty video shows its poster, with no button");
+});
+
+test("film route: the home page drops the film for Save-Data and low memory, in both releases, and says it varies", async () => {
+  for (const RELEASE of ["public", "full"]) {
+    const get = (headers = {}) => send({ ...env, RELEASE }, new Request("https://lightbound.space/", { headers }));
+    const full = await get();
+    assert.equal(full.headers.get("vary"), FILM_HINTS.vary, RELEASE);
+    assert.equal(full.headers.get("accept-ch"), FILM_HINTS["accept-ch"], RELEASE);
+    assert.equal(((await full.text()).match(/blackhole-720p\.mp4/g) || []).length, 1, `${RELEASE}: the video's source only (never in the <picture>)`);
+    for (const headers of [{ "save-data": "on" }, { "device-memory": "2" }]) {
+      const body = await (await get(headers)).text();
+      assert.doesNotMatch(body, /blackhole-720p\.mp4/, `${RELEASE} ${JSON.stringify(headers)}`);
+      assert.match(body, /<img class="poster" src="\/assets\/media\/blackhole-poster\.jpg"/);
+      assert.match(body, /<video class="film"[^>]* poster="\/assets\/media\/blackhole-poster\.jpg"/);
+    }
+  }
+  const gauss = await call("/gauss/");
+  assert.equal(gauss.headers.get("accept-ch"), null, "only pages with the film ask for hints");
 });
 
 test("routes: API, calendar, health, errors", async () => {
