@@ -329,7 +329,9 @@
         "Dst: quiet northward IMF stays near the pressure baseline, not a storm",
         "Dst: weak southward IMF gives a modest equilibrium, never the -400 clamp",
         "Dst: strong driving deepens over hours and relaxes back after",
-        "nowcast: constant input keeps Bz's sign and value across ticks (no component-mean shift)"
+        "nowcast: constant input keeps Bz's sign and value across ticks (no component-mean shift)",
+    "GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe",
+    "Kyoto Dst: the trend comes from two measured hours 1-3 h apart, and only while current (GAU-293)"
       ]
     },
     {
@@ -346,6 +348,21 @@
         "SWPC adapter: structure candidates cover all the L1 hours it reads, not just the point's 3 h (GAU-154)",
         "operator console: L1 candidates are listed newest first with their confidence; recent non-low ones need attention (GAU-154)",
         "role matrix"
+      ]
+    },
+    {
+      "id": "REQ-PHY-005",
+      "title": "Storm tier from sustained driving",
+      "statement": "The system shall set the geomagnetic storm tier from the 30-minute mean L1 IMF (GSM Bz and Ey = V*Bs, at least 80% of minutes present): watch at mean Bz <= -5 nT or Ey >= 2 mV/m, warning at mean Bz <= -10 nT or Ey >= 5 mV/m, severe for warning-level driving with Kp >= 5 or a measured Dst falling at least 20 nT/h. A tier shall drop only after its condition has been clear for 15 minutes, and the tier shall be unknown when no current L1 measurement exists. A third L1 monitor that disagrees on density with two that agree shall be reported but shall not lower confidence.",
+      "rationale": "GAU-293: on 9 Dec 2026 a single southward minute (Bz -2.5 nT, Kp 1.33) raised 'watch'. Storms follow sustained southward driving (Gonzalez & Tsurutani 1987; Gonzalez et al. 1994). Heuristic thresholds, not a NOAA product.",
+      "parent": "GAU-293",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "GAU-293: storm tier is judged on 30-min driving: the 9 Dec live values are quiet, sustained -6 nT is watch",
+        "GAU-293: storm tier rises at once, drops only after 15 min clear, and unknown clears the hold",
+        "GAU-293: IMF window: 30-min mean Bz and Ey = V*Bs from the newest mag minutes, with coverage",
+        "GAU-293: density majority: IMAP off from SOLAR1 and ACE is the outlier, not the operational monitor"
       ]
     },
     {
