@@ -4,6 +4,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { getMigrations } from "better-auth/db/migration";
 import Database from "better-sqlite3";
 import { authDbPath } from "./auth-db.js";
+import { assertAuthSecret } from "./auth-secret.js";
 import { AccountBackoff, backoffHooks } from "./auth-backoff.js";
 import { parseAllowedOrigins } from "./lib/allowed-origins.js";
 import {
@@ -27,6 +28,9 @@ import {
     ssoPolicyFromEnv,
     ssoSignUpAllowed,
 } from "./sso-policy.js";
+
+// VC-004: in production, refuse to start without a real signing secret (before anything opens).
+assertAuthSecret();
 
 // Initialize a local SQLite db for better-auth (.auth.db; tests use a throwaway file)
 const sqlite = new Database(authDbPath());
