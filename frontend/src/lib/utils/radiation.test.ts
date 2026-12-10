@@ -4,6 +4,7 @@ import type { ParticleType, RadiationMeasurement } from '@/lib/types/radiation';
 import {
   getAlertLevel,
   getAlertLevelFromMeasurements,
+  interpolateTimeSeries,
   noaaSolarRadiationStormLevel,
 } from './radiation.ts';
 
@@ -90,5 +91,31 @@ describe('getAlertLevelFromMeasurements (differential bins)', () => {
   it('skips non-finite fluxes', () => {
     const level = getAlertLevelFromMeasurements([bin('proton', 10, 20, Number.NaN), bin('proton', 10, 20, 200)]);
     assert.equal(level, 'high');
+  });
+});
+
+describe('interpolateTimeSeries (bug sweep 2026-12-09)', () => {
+  const point = (iso: string, latitude: number, longitude: number) =>
+    ({ timestamp: iso, flux: 1, altitude: 500, L_shell: 2, latitude, longitude, orbitType: 'LEO', particleType: 'proton', energyRange: { min: 10, max: 100 } }) as never;
+  const ts = {
+    data: [point('2026-12-09T00:00:00Z', 0, 0), point('2026-12-09T00:02:00Z', 10, 20)],
+    startTime: '2026-12-09T00:00:00Z',
+    endTime: '2026-12-09T00:02:00Z',
+    orbitType: 'LEO',
+    particleType: 'proton',
+    energyRange: { min: 10, max: 100 },
+    source: 'test',
+  } as never;
+
+  it('treats latitude/longitude 0 as a value, not as missing', () => {
+    const out = interpolateTimeSeries(ts, 60_000);
+    const mid = out.data[1];
+    assert.equal(mid.latitude, 5);
+    assert.equal(mid.longitude, 10);
+  });
+
+  it('refuses a zero or non-finite interval instead of looping forever', () => {
+    assert.throws(() => interpolateTimeSeries(ts, 0), RangeError);
+    assert.throws(() => interpolateTimeSeries(ts, Number.NaN), RangeError);
   });
 });

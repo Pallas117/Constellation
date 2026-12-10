@@ -208,6 +208,100 @@ export function buildL1Series(windData: unknown, magData: unknown): L1Sample[] {
   return series;
 }
 
+/** One validated 1-minute IMF sample from one spacecraft (GAU-293). */
+export interface MagSample {
+  t: number;
+  spacecraft: string;
+  magneticFieldGse: Vector3;
+  /** Published GSM field when present; null to convert locally. */
+  magneticFieldGsm: Vector3 | null;
+  bt: number | null;
+}
+
+/**
+ * The IMF minutes of one spacecraft, oldest first. The mag file runs minutes ahead of the
+ * plasma file (at 09:22Z on 9 Dec 2026 SOLAR1 mag reached 09:19, its wind only 09:14), so the
+ * field is not held back to the last minute that has a paired wind sample.
+ */
+export function buildMagSeries(magData: unknown, spacecraft: string): MagSample[] {
+  const byMinute = new Map<number, MagSample>();
+  for (const m of parseMag(magData)) {
+    if (m.source !== spacecraft) continue;
+    const k = minute(m.t);
+    if (byMinute.has(k)) continue; // ascending order: the first record in a minute is kept
+    byMinute.set(k, { t: m.t, spacecraft: m.source, magneticFieldGse: m.gse, magneticFieldGsm: m.gsm, bt: m.bt });
+  }
+  return [...byMinute.values()].sort((a, b) => a.t - b.t);
+}
+
+/** Window the storm tier is judged over: sustained driving, not a single minute (GAU-293). */
+export const IMF_WINDOW_MS = 30 * 60_000;
+/** Share of the window's minutes that must have IMF data for the mean to stand. */
+export const IMF_MIN_COVERAGE = 0.8;
+
+/** Mean southward driving over the window ending at the newest IMF minute (GSM). */
+export interface ImfWindow {
+  /** Newest IMF minute in the window (UTC ISO). */
+  endAt: string;
+  spacecraft: string;
+  windowMinutes: number;
+  /** Minutes with IMF data / window minutes, 0-1. */
+  coverage: number;
+  /** Mean GSM Bz, nT. */
+  meanBzGsm: number;
+  /** Mean Bs = max(-Bz, 0), nT. */
+  meanBsNt: number;
+  /** Mean solar wind speed over the window, km/s (newest earlier speed if none in it). */
+  meanSpeedKmS: number;
+  /** Ey = V * Bs, mV/m (10^-3 km/s nT), from the window means. */
+  meanEyMvM: number;
+}
+
+/**
+ * The IMF window for the storm tier: mean GSM Bz and Bs over the `windowMs` ending at the newest
+ * IMF minute at or before `nowMs`, and Ey = <V><Bs> with V from the plasma series (the speed varies
+ * a few percent over 30 min, so the product of means is within that of the mean product).
+ * Null without IMF minutes or any speed, or when the newest minute is older than the L1 freshness limit.
+ */
+export function imfWindow(
+  mag: MagSample[],
+  wind: L1Sample[],
+  nowMs: number,
+  toGsm: (v: Vector3, iso: string) => Vector3,
+  windowMs = IMF_WINDOW_MS,
+): ImfWindow | null {
+  const upTo = mag.filter((m) => m.t <= nowMs);
+  const newest = upTo.at(-1);
+  // An old window must never judge the tier beside a current readout (REQ-DI-001): same bound as RTSW_MAX_AGE_MS.
+  if (!newest || nowMs - newest.t > freshnessMs("l1_solar_wind")) return null;
+  const endMs = newest.t;
+  const span = Math.round(windowMs / 60_000);
+  const win = upTo.filter((m) => m.t > endMs - windowMs);
+  const minutes = new Set(win.map((m) => minute(m.t)));
+  let bz = 0;
+  let bs = 0;
+  for (const m of win) {
+    const z = (m.magneticFieldGsm ?? toGsm(m.magneticFieldGse, new Date(m.t).toISOString())).z;
+    bz += z;
+    bs += Math.max(-z, 0);
+  }
+  const speeds = wind.filter((w) => w.t > endMs - windowMs && w.t <= endMs).map((w) => w.speed);
+  const lastSpeed = wind.filter((w) => w.t <= endMs).at(-1)?.speed;
+  const speed = speeds.length > 0 ? speeds.reduce((a, b) => a + b, 0) / speeds.length : lastSpeed;
+  if (speed === undefined) return null;
+  const meanBs = bs / win.length;
+  return {
+    endAt: new Date(endMs).toISOString(),
+    spacecraft: newest.spacecraft,
+    windowMinutes: span,
+    coverage: Math.min(1, minutes.size / span),
+    meanBzGsm: bz / win.length,
+    meanBsNt: meanBs,
+    meanSpeedKmS: speed,
+    meanEyMvM: speed * meanBs * 1e-3,
+  };
+}
+
 /** `ratio` is spacecraft / reference, median over the window. */
 export type DensityCheck = DensityDisagreement;
 
@@ -220,7 +314,8 @@ const median = (xs: number[]) => {
 /**
  * Compare the operational spacecraft's density with every other spacecraft over
  * the last `windowMs`, minute by minute. Returns the largest disagreement beyond
- * a factor of `tolerance`, or null when they agree (or can't be compared).
+ * a factor of `tolerance`, or null when they agree (or can't be compared). `activeIsOutlier`
+ * says whether the operational spacecraft or the reference is the odd one out (GAU-293).
  * Speed and field agree to a few percent between spacecraft; density has been
  * seen to differ by 5x, which moves the magnetopause by about a quarter.
  */
@@ -242,13 +337,17 @@ export function checkDensity(
   const own = bySource.get(spacecraft);
   if (!own) return null;
   let worst: DensityCheck | null = null;
+  let agreeing = 0;
   for (const [source, series] of bySource) {
     if (source === spacecraft) continue;
     const pairs = [...own].filter(([m]) => series.has(m)).map(([m, d]) => [d, series.get(m)!] as const);
     // Need half the window in common so a few stray valid minutes can't decide it.
     if (pairs.length < Math.max(10, windowMs / 60_000 / 2)) continue;
     const ratio = median(pairs.map(([a, b]) => a / b));
-    if (ratio >= 1 / tolerance && ratio <= tolerance) continue;
+    if (ratio >= 1 / tolerance && ratio <= tolerance) {
+      agreeing++;
+      continue;
+    }
     if (!worst || Math.abs(Math.log(ratio)) > Math.abs(Math.log(worst.ratio))) {
       worst = {
         spacecraft,
@@ -260,6 +359,8 @@ export function checkDensity(
       };
     }
   }
+  // Majority: if any other spacecraft agrees with the operational one, the disagreeing one is the outlier.
+  if (worst) worst.activeIsOutlier = agreeing === 0;
   return worst;
 }
 

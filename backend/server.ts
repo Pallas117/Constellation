@@ -42,6 +42,7 @@ import { encodeCanonicalPoint } from "./lib/proto.js";
 import { linkGuardian } from "./lib/connectivity.js";
 import { bedrock } from "./lib/local-db.js";
 import { routeUpgrades, type UpgradeDecision } from "./lib/ws-upgrade.js";
+import { originAllowed, parseAllowedOrigins } from "./lib/allowed-origins.js";
 import { retentionFromEnv, startTelemetryRetention } from "./lib/telemetry-retention.js";
 import { queryLimit } from "./lib/query-limit.js";
 import { auroraMapReply, encodedReply, sendJsonList } from "./lib/json-response.js";
@@ -72,12 +73,13 @@ import { EnvironmentHistory } from "./trust/environment.js";
 import { createEvidenceRouter } from "./trust/evidence-router.js";
 import { createFundingRouter } from "./funding/router.js";
 import { getL1Structures } from "./adapters/noaa-swpc.js";
+import { envNumber, envPort } from "./lib/env-number.js";
 
 const app = express();
 const cyberTiger = new CyberTigerDaemon();
 // What the backend starts on boot; GAU-228 parks some of it on small hosts (backend/lib/boot-switches.ts).
 const switches = bootSwitches();
-const selfHealer = new SelfHealerAgent({ proxyPort: Number(process.env.PROXY_PORT ?? 3001) });
+const selfHealer = new SelfHealerAgent({ proxyPort: envPort(process.env.PROXY_PORT, 3001) });
 
 // Forward self-healer events into CyberTiger event stream for HUD visibility
 selfHealer.on("heal-event", (evt) => {
@@ -113,31 +115,11 @@ app.use((req, res, next) => {
 // After the security headers, so a rejected body (400/413/415) carries them too.
 app.use(express.json({ limit: "2mb" }));
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:8080,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8080")
-  .split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-const allowedOriginSet = new Set(allowedOrigins);
+const allowedOriginSet = new Set(parseAllowedOrigins());
 
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
+/** Exact ALLOWED_ORIGINS match only, in every NODE_ENV (VC-007: no any-loopback-port fallback). */
 export function isAllowedOrigin(origin: string | null | undefined): boolean {
-  if (!origin) {
-    return true; // Allow requests without Origin header
-  }
-  // Check if origin is in allowed list
-  if (allowedOriginSet.has(origin)) {
-    return true;
-  }
-  // In development, be more permissive
-  if (process.env.NODE_ENV !== "production") {
-    try {
-      return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname);
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return originAllowed(origin, allowedOriginSet);
 }
 
 app.use(
@@ -309,7 +291,7 @@ function cyberTigerGuard(req: express.Request, res: express.Response, next: expr
 
   if (!decision.allowed) {
     res.status(decision.status ?? 429).json({
-      error: decision.message ?? "Blocked by CyberTiger",
+      error: decision.message ?? "Blocked by Nadia",
       requestId: decision.requestId,
     });
     return;
@@ -723,12 +705,25 @@ const WS_MAX_PAYLOAD_BYTES = 4096;
 const wsSpaceWeather = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 const wsMmsRecon = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 
-/** Origin + session + role, checked before the handshake. Failures count against the real client address. */
-async function guardUpgrade(req: http.IncomingMessage): Promise<UpgradeDecision<AuthContext>> {
+/**
+ * CyberTiger, then origin + session + role, checked before the handshake. Failures count against
+ * the real client address (extractClientIp), and a caller on this machine (isDirectLocal) is never
+ * auto-blocked, as on the HTTP path.
+ */
+async function guardUpgrade(req: http.IncomingMessage, knownPath: boolean): Promise<UpgradeDecision<AuthContext>> {
+  // VC-011: the same blocklist, signature and rate-limit check as cyberTigerGuard. A blocked or
+  // rate-limited address gets its socket destroyed with no response body.
+  const inspected = cyberTiger.inspectRequest(req as unknown as express.Request);
+  if (!inspected.allowed) return { allow: false, drop: true };
   const requestOrigin = typeof req.headers.origin === "string" ? req.headers.origin : null;
-  const ip = cyberTiger.extractClientIp(req as unknown as express.Request);
-  const record = (status: 401 | 403) =>
-    cyberTiger.recordResponse({ requestId: `ws-${Date.now()}`, ip, method: "WS", path: (req.url ?? "/ws").split("?")[0], status });
+  const { ip, local } = inspected;
+  const record = (status: 400 | 401 | 403) =>
+    cyberTiger.recordResponse({ requestId: inspected.requestId, ip, local, method: "WS", path: (req.url ?? "/ws").split("?")[0], status });
+  // Screened above like any request, but no server handles this path: no auth lookup, plain 400.
+  if (!knownPath) {
+    record(400);
+    return { allow: false, status: 400 };
+  }
   if (!isAllowedOrigin(requestOrigin)) {
     record(403);
     return { allow: false, status: 403 };
@@ -758,11 +753,14 @@ trackLiveness(wsMmsRecon);
 
 type AuthedSocket = WebSocket & { auth?: AuthContext };
 
-let broadcastCount = 0;
+// One tick counter per topic: with a shared counter, SAT-mode throttling (every 3rd tick) could
+// starve one topic whenever the other was sent on interleaved ticks (bug sweep 2026-12-09 #6).
+const broadcastCounts = new Map<string, number>();
 
 function broadcast(wss: WebSocketServer, topic: string, payload: unknown): void {
   const link = linkGuardian.getStatus();
-  broadcastCount++;
+  const broadcastCount = (broadcastCounts.get(topic) ?? 0) + 1;
+  broadcastCounts.set(topic, broadcastCount);
 
   // Satellite (SAT) Mode Throttling: Only broadcast every 3rd tick (~3s frequency) to save bandwidth
   if (link.mode === "SAT" && broadcastCount % 3 !== 0) {
@@ -841,7 +839,7 @@ selfHealer.register({
   },
 });
 
-const swapIntervalMs = Number(process.env.SWAP_BALANCE_INTERVAL_MS ?? 45_000);
+const swapIntervalMs = envNumber(process.env.SWAP_BALANCE_INTERVAL_MS, 45_000, { min: 1_000 });
 let swapInterval: NodeJS.Timeout | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 let stopRetention: (() => void) | null = null;
@@ -849,7 +847,7 @@ let backendStarted = false;
 
 export async function startBackend(options?: { host?: string; port?: number }): Promise<{ app: express.Express; server: http.Server; host: string; port: number }> {
   const host = (options?.host ?? ((process.env.PROXY_HOST ?? "127.0.0.1").trim())) || "127.0.0.1";
-  const port = options?.port ?? Number(process.env.PROXY_PORT ?? 3001);
+  const port = options?.port ?? envPort(process.env.PROXY_PORT, 3001);
 
   if (server.listening) {
     const address = server.address();

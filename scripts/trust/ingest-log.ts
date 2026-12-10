@@ -3,6 +3,9 @@
  *   npm run trust:ingest -- <log.csv|.json|.jsonl> <mapping.json> (--replay <event or custom slug> | --archive <path.json.gz>) [--out records.jsonl] [--report report.json]
  *     [--pack pack.json [--pdf pack.pdf] [--from <ISO> --to <ISO>] [--previous-pack previous.json] [--sign-key <key file> [--keyring <file>] [--pattern-tty]]]
  *
+ * A mapping with `"format": "yamcs-csv"` reads an offline Yamcs parameter-archive CSV export
+ * (`backend/trust/ingest-yamcs.ts`); its warnings and each rejected row's file line are printed too.
+ *
  * The report lists every rejected row with its reasons; nothing is dropped silently. Records
  * carry each row's provenance (file SHA-256, row number, mapping id and version). The
  * environment comes from a cached archive (a named storm, or a customer window made by
@@ -27,6 +30,7 @@ import { buildEvidencePack, verifyEvidencePack, type EvidencePack } from "../../
 import { renderEvidencePdf } from "../../backend/trust/evidence-pdf.js";
 import { archivePathFor, outsideWindow } from "../../backend/trust/archive-window.js";
 import { ingestLog, type LogMapping } from "../../backend/trust/ingest.js";
+import { ingestYamcsCsv, isYamcsMapping } from "../../backend/trust/ingest-yamcs.js";
 import { buildTrustRecord, DEFAULT_POLICY, TRUST_RECORD_SCHEMA } from "../../backend/trust/record.js";
 import { openSigningKey } from "../../backend/trust/key-lock.js";
 import { patternPrompt } from "../../backend/trust/pattern-page.js";
@@ -47,8 +51,11 @@ if (!logPath || !mappingPath || (!eventId && !archiveArg)) {
   process.exit(2);
 }
 
-const mapping = JSON.parse(readFileSync(mappingPath, "utf8")) as LogMapping;
-const report = ingestLog(readFileSync(logPath), mapping);
+// A mapping with format "yamcs-csv" reads a Yamcs parameter-archive CSV export (offline, part of GAU-14).
+const mapping = JSON.parse(readFileSync(mappingPath, "utf8")) as unknown;
+const yamcs = isYamcsMapping(mapping) ? ingestYamcsCsv(readFileSync(logPath), mapping) : null;
+const report = yamcs ?? ingestLog(readFileSync(logPath), mapping as LogMapping);
+const warnings = yamcs?.warnings ?? [];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 let archivePath: string;
@@ -73,7 +80,7 @@ const outsideArchive = outsideWindow(
   archive.end,
   "archive window",
 );
-const summary = { file: report.file, mapping: report.mapping, accepted: report.accepted.length, rejected: report.rejected, outsideArchiveWindow: outsideArchive, verdicts };
+const summary = { file: report.file, mapping: report.mapping, accepted: report.accepted.length, rejected: report.rejected, outsideArchiveWindow: outsideArchive, verdicts, ...(warnings.length ? { warnings } : {}) };
 
 const outPath = opt("--out");
 const lines = records.map((r) => JSON.stringify(r)).join("\n") + "\n";
@@ -85,7 +92,8 @@ console.error(
   `${logPath}: ${report.file.rows} rows, ${report.accepted.length} accepted, ${report.rejected.length} rejected; ` +
     `verdicts ${Object.entries(verdicts).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`,
 );
-for (const r of report.rejected) console.error(`  row ${r.row}: ${r.errors.join("; ")}`);
+for (const w of warnings) console.error(`  warning: ${w}`);
+for (const r of yamcs?.rejected ?? report.rejected) console.error(`  row ${r.row}${"line" in r ? ` (line ${r.line})` : ""}: ${r.errors.join("; ")}`);
 for (const r of outsideArchive) console.error(`  row ${r.row}: ${r.errors.join("; ")}; no environment, not judged`);
 
 const packPath = opt("--pack");
@@ -133,7 +141,7 @@ if (packPath) {
           mappingId: report.mapping.id,
           mappingVersion: report.mapping.version,
           rejected: [
-            ...report.rejected,
+            ...report.rejected.map((r) => ({ row: r.row, errors: r.errors })), // the pack schema has no line field
             ...archiveOnly,
             ...outside.map((a) => ({ row: a.request.ingest.row, errors: [`outside the analysis window ${window.from} to ${window.to}`] })),
           ].sort((a, b) => a.row - b.row),

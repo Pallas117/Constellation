@@ -39,11 +39,15 @@ test("production only allows explicitly configured origins", () => {
   });
 });
 
-test("development allows any loopback port but not look-alike hosts", () => {
+test("VC-007: development allows only the listed dev origins, not any loopback port", () => {
   withNodeEnv("development", () => {
-    assert.equal(isAllowedOrigin("http://localhost:3000"), true);
-    assert.equal(isAllowedOrigin("http://127.0.0.1:4000"), true);
-    assert.equal(isAllowedOrigin("http://[::1]:5173"), true);
+    for (const origin of ["http://localhost:8080", "http://127.0.0.1:8080", "http://localhost:5173", "http://127.0.0.1:3001"]) {
+      assert.equal(isAllowedOrigin(origin), true, origin);
+    }
+    assert.equal(isAllowedOrigin("http://localhost:3000"), false);
+    assert.equal(isAllowedOrigin("http://127.0.0.1:4000"), false);
+    assert.equal(isAllowedOrigin("http://[::1]:5173"), false);
+    assert.equal(isAllowedOrigin("https://localhost:8080"), false, "scheme must match too");
     assert.equal(isAllowedOrigin("http://localhost.evil.com"), false);
     assert.equal(isAllowedOrigin("http://evil-localhost.com"), false);
     assert.equal(isAllowedOrigin("http://127.0.0.1.evil.com"), false);
@@ -99,6 +103,62 @@ test("feed WebSockets: both paths connect at once and stay open; bad origin and 
   });
 
   assert.equal((await feedSocket(`${base}/ws/feed/unknown`)).status, 400);
+});
+
+test("VC-007: a credentialed CORS preflight from an unlisted localhost port gets no CORS headers", async (t) => {
+  const { server, host } = await startBackend({ port: 0 });
+  const { port } = server.address() as { port: number };
+  t.after(() => stopBackend());
+  const preflight = (origin: string) =>
+    fetch(`http://${host}:${port}/api/sso-options`, {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": "GET" },
+    });
+  const listed = await preflight("http://localhost:8080");
+  assert.equal(listed.headers.get("access-control-allow-origin"), "http://localhost:8080");
+  assert.equal(listed.headers.get("access-control-allow-credentials"), "true");
+  const other = await preflight("http://localhost:4444");
+  assert.equal(other.headers.get("access-control-allow-origin"), null);
+  assert.equal(other.headers.get("access-control-allow-credentials"), null);
+});
+
+test("VC-011: a WebSocket upgrade from an address CyberTiger blocked is dropped with no response", async (t) => {
+  const { server, host } = await startBackend({ port: 0 });
+  const { port } = server.address() as { port: number };
+  t.after(async () => {
+    endDevBypass();
+    await stopBackend();
+  });
+  devBypass(); // the session check would admit the socket, so only CyberTiger can refuse it
+  // A proxied remote client (loopback peer + non-loopback X-Forwarded-For): not direct-local, so blockable.
+  const attacker = "203.0.113.77";
+  const signature = await fetch(`http://${host}:${port}/api/feed/..%2f..%2fetc%2fpasswd`, { headers: { "x-forwarded-for": attacker } });
+  assert.equal(signature.status, 400, "a signature hit blocks the address");
+  await signature.body?.cancel();
+
+  const probe = (xff: string) =>
+    new Promise<{ status: number | null; opened: boolean; errored: boolean }>((resolve) => {
+      const ws = new WebSocket(`ws://${host}:${port}/ws/feed/space-weather`, { headers: { "x-forwarded-for": xff } });
+      const out = { status: null as number | null, opened: false, errored: false };
+      ws.on("open", () => {
+        out.opened = true;
+        ws.terminate();
+        resolve(out);
+      });
+      ws.on("unexpected-response", (_req, res) => {
+        out.status = res.statusCode ?? null;
+        res.resume();
+        ws.terminate();
+        resolve(out);
+      });
+      ws.on("error", () => {
+        out.errored = true;
+        resolve(out);
+      });
+    });
+
+  assert.deepEqual(await probe(attacker), { status: null, opened: false, errored: true }, "blocked: socket destroyed, no HTTP status or body");
+  assert.deepEqual(await probe("198.51.100.5"), { status: null, opened: true, errored: false }, "another address still connects");
 });
 
 test("feed WebSockets: an oversize frame closes that socket with 1009 and the backend keeps serving (REQ-SEC-020)", async (t) => {

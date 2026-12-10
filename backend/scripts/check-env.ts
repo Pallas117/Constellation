@@ -9,7 +9,7 @@ const requirements: EnvRequirement[] = [
   { key: "PROXY_HOST", required: false, description: "Backend bind host (default 127.0.0.1)" },
   { key: "ALLOWED_ORIGINS", required: false, description: "CSV list for CORS allowlist" },
   { key: "AUTH_REQUIRED", required: false, description: "Set false only for a local bypass; honoured only with NODE_ENV=development or test" },
-  { key: "CYBERTIGER_ENABLED", required: false, description: "Enable/disable CyberTiger daemon" },
+  { key: "CYBERTIGER_ENABLED", required: false, description: "Enable/disable Nadia, the security daemon (CyberTiger in code)" },
   { key: "CYBERTIGER_RATE_LIMIT_WINDOW_MS", required: false, description: "Rate limit window in ms" },
   { key: "CYBERTIGER_RATE_LIMIT_MAX", required: false, description: "Max requests per IP per window" },
   { key: "CYBERTIGER_AUTH_FAILURE_WINDOW_MS", required: false, description: "Auth failure rolling window in ms" },

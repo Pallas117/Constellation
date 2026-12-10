@@ -1,5 +1,5 @@
 // Live feeds for lightbound.space: upcoming launches (The Space Devs Launch Library 2), space weather
-// (NOAA SWPC) and Constellation's events (its public Luma calendar). A cron trigger runs every 5 minutes and refreshes each feed into KV when it is due (space weather every run; launches every 30 minutes, within Launch Library 2's rate limit). Pages and the API only ever read
+// (NOAA SWPC) and Constellation's events (its public Luma calendar). A cron trigger runs every minute and refreshes each feed into KV when it is due (space weather every 2 minutes; launches every 30 minutes, within Launch Library 2's rate limit; a failed feed is retried at its own cadence, so failures never add writes). Pages and the API only ever read
 // KV, so visitor traffic never reaches the upstream services (LL2 allows 15 anonymous calls an hour; see ll2Auth).
 // A failed refresh keeps the last good data and records the error; /api/health reports both.
 //
@@ -33,7 +33,7 @@ export const SOURCES = Object.freeze({
 // refreshMin: how often to call upstream. staleMin: when the page starts saying "stale".
 export const FEEDS = Object.freeze({
   launches: { key: "feed:launches", refreshMin: 30, staleMin: 120 },
-  weather: { key: "feed:weather", refreshMin: 5, staleMin: 20 },
+  weather: { key: "feed:weather", refreshMin: 2, staleMin: 20 },
   // Optional: Luma being down never makes /api/health fail.
   events: { key: "feed:events", refreshMin: 180, staleMin: 1440, optional: true },
   // members: for signed-in members' opportunities only, so a public release (release.js) doesn't fetch them.
@@ -356,15 +356,23 @@ const LOADERS = {
 
 export async function readFeed(env, name) {
   try {
-    return (await env.LIVE.get(FEEDS[name].key, { type: "json" })) ?? null;
+    return (await env.LIVE.get(FEEDS[name].key, { type: "json", cacheTtl: KV_CACHE_TTL_S })) ?? null;
   } catch {
     return null;
   }
 }
 
-function isDue(rec, feed, now) {
-  if (!rec?.fetchedAt || rec.error) return true;
-  return now - Date.parse(rec.fetchedAt) >= (feed.refreshMin - 2) * MIN; // cron jitter
+// KV's minimum edge cache (Cloudflare KV docs): visitors see a write within about 30 s instead of the 60 s default.
+export const KV_CACHE_TTL_S = 30;
+// The cron fires every minute, a few seconds late at most: count a feed due slightly early so it never skips a run.
+const CRON_JITTER_MS = 20_000;
+
+/** Due when the last attempt (good or failed) is a refresh period old. A failed feed is retried at its own cadence,
+ * not on every run, so an upstream outage never multiplies KV writes. A record with no attempt time is due. */
+export function isDue(rec, feed, now) {
+  const last = Date.parse(rec?.error ? rec?.attemptAt ?? "" : rec?.fetchedAt ?? "");
+  if (!Number.isFinite(last)) return true;
+  return now - last >= feed.refreshMin * MIN - CRON_JITTER_MS;
 }
 
 const errorText = (err) => clean(err?.name === "TimeoutError" ? "upstream timed out" : String(err?.message ?? err), 200);
