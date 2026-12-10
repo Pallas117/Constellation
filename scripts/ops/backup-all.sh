@@ -232,7 +232,9 @@ cmd_run() {
     done >"$now_state"
   fi
   [ -z "$prev" ] || [ "$kind" = full ] || grep '^state ' "$prev" >"$prev_state" || true
-  LC_ALL=C comm -23 "$now_state" "$prev_state" | while read -r _ _ _ p; do
+  # comm needs both sides sorted as whole lines (the listing is in path order, the lines start with sizes).
+  LC_ALL=C sort -o "$now_state.s" "$now_state"; LC_ALL=C sort -o "$prev_state" "$prev_state"
+  LC_ALL=C comm -23 "$now_state.s" "$prev_state" | while read -r _ _ _ p; do
     mkdir -p "$st/$(dirname "$p")"; cp -p "$bedrock/${p#bedrock/}" "$st/$p"
   done
   [ -z "$(find "$st" -type l | sed -n 1p)" ] || die "a store holds a symlink; refusing"

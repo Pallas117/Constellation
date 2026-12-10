@@ -75,6 +75,7 @@ echo "bundle $CANARY" >"$L/data/mesh/bundles/b1"
 echo "{\"t\":1,\"x\":\"$CANARY\"}" >"$L/data/bedrock/telemetry.jsonl"
 echo "old archive $CANARY" >"$L/data/bedrock/archive/a.gz"
 echo "half-written" >"$L/data/bedrock/archive/b.gz.part"
+echo 1 >"$L/data/bedrock/zz-small"; echo "a much longer line so its size sorts first $CANARY" >"$L/data/bedrock/0-big.jsonl"
 
 conf() { # conf <extra lines...>: a config with the public recipient, a ship target and a known_hosts file
   : >"$T/conf/known_hosts"
@@ -128,6 +129,7 @@ echo "{\"t\":2}" >>"$L/data/bedrock/telemetry.jsonl"; touch -t 202612100200 "$L/
 STAMP=20261210T020000Z run run; rc=$?
 m2="$B/gauss-20261210T020000Z-incr.manifest"
 [ "$rc" = 0 ] && [ -f "$m2" ] && grep -q '^file [0-9]* [0-9a-f]* bedrock/telemetry.jsonl$' "$m2" && ! grep -q '^file .* bedrock/archive/a.gz$' "$m2" \
+  && ! grep -q '^file .* bedrock/zz-small$' "$m2" && ! grep -q '^file .* bedrock/0-big.jsonl$' "$m2" \
   && grep -q '^file .* auth/auth.db$' "$m2" && grep -q '^state .* bedrock/archive/a.gz$' "$m2"
 expect "backup: bedrock is incremental: the next run carries only changed files, the databases every time" $?
 
