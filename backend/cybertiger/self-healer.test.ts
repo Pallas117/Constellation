@@ -32,7 +32,7 @@ function rig() {
   return { healer, events, run, tick, resets: () => resets, advance: (ms: number) => (now += ms) };
 }
 
-test("self-healer: our ingest stall (no tick) is detected within 60 s, alerted and resets ingestion (REQ-OPS-030)", async () => {
+test("self-healer: our ingest stall (no tick) is detected within 60 s, alerted and resets ingestion (REQ-OPS-019)", async () => {
   const r = rig();
   r.tick();
   await r.run(60_000); // ticks stopped at t=0
@@ -43,7 +43,7 @@ test("self-healer: our ingest stall (no tick) is detected within 60 s, alerted a
   assert.equal(r.healer.dataFlow().cause, "ours");
 });
 
-test("self-healer: an upstream gap (stale data, failing fetches, ticks and writes running) never resets ingestion (REQ-OPS-031)", async () => {
+test("self-healer: an upstream gap (stale data, failing fetches, ticks and writes running) never resets ingestion (REQ-OPS-020)", async () => {
   const r = rig();
   await r.run(2 * 3_600_000, () => r.tick("stale", true));
   assert.equal(r.resets(), 0);
@@ -53,7 +53,7 @@ test("self-healer: an upstream gap (stale data, failing fetches, ticks and write
   assert.equal(notices[0].severity, "watch");
 });
 
-test("self-healer: resets are capped at 3 an hour, then one critical alert and no more resets until the flow recovers (REQ-OPS-030)", async () => {
+test("self-healer: resets are capped at 3 an hour, then one critical alert and no more resets until the flow recovers (REQ-OPS-019)", async () => {
   const r = rig();
   await r.run(3_600_000); // never ticks
   assert.equal(r.resets(), MAX_RESETS_PER_HOUR);

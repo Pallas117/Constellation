@@ -28,7 +28,7 @@ test("backend harness starts and responds to /health", async (t) => {
   });
 });
 
-test("/health stays ok:true (liveness) and adds data {verdict, cause, ageMs} with no values or paths (REQ-OPS-031)", async (t) => {
+test("/health stays ok:true (liveness) and adds data {verdict, cause, ageMs} with no values or paths (REQ-OPS-020)", async (t) => {
   const { server, host, port } = await startBackend({ port: testPort });
   const address = server.address();
   const url = `http://${host}:${typeof address === "object" && address?.port ? address.port : port}`;

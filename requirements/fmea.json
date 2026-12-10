@@ -183,7 +183,7 @@
       "item": "Host (Judith laptop)",
       "failureMode": "Sleeps, loses power or fails",
       "effect": "Whole service down, fallback included: single point of failure",
-      "detection": "Pipeline verdict 'stalled' after 3 missed ticks; HUD shows STALLED; the awake guard texts the phone at 50% and 40% battery (#173)",
+      "detection": "Pipeline verdict 'stalled' after 3 missed ticks; HUD shows STALLED; the awake guard texts the phone at 50% and 40% battery (#173); the self-healer flags our own stall (no tick for 30 s or no bedrock write for 60 s) within 60 s, resets ingestion at most 3 times an hour and reports it in /health data.cause, and the guard texts after 2 such checks; after a host sleep it waits one check instead of resetting (GAU-301, REQ-OPS-019)",
       "mitigation": "Auto-restart on wake; the awake guard keeps the host running with the lid closed down to 40% battery, then lets it sleep (#173); a process or release failure on this host fails over to the cold-standby fallback (FM-20 to FM-24). No standby host",
       "severity": 5,
       "likelihood": 4,
@@ -191,7 +191,9 @@
       "verifiedBy": [
         "pipeline timer: status follows data age and loop liveness",
         "replayed 57→2% drain: warn from 50%, critical from 40%",
-        "out of restarts and still down: fails over to the fallback and texts the phone"
+        "out of restarts and still down: fails over to the fallback and texts the phone",
+        "self-healer: our ingest stall (no tick) is detected within 60 s, alerted and resets ingestion (REQ-OPS-019)",
+        "guard: cause=ours on 2 consecutive checks texts the phone (rate-limited key, events line) and restarts nothing (REQ-OPS-019)"
       ],
       "gap": "Host loss (power, hardware, OS) is unmitigated: the fallback runs on the same host, so it goes down too. Needs a second node with at least 16 GB RAM as a warm standby, with data replication and Tailscale failover (docs/STABILITY.md)"
     },
@@ -261,14 +263,16 @@
       "item": "Operator UI",
       "failureMode": "Stale or missing data shown as nominal",
       "effect": "Operator acts on false 'all clear'",
-      "detection": "UI view-model checks freshness and tier",
+      "detection": "UI view-model checks freshness and tier; /health data gives the pipeline verdict, the cause (ours or upstream) and each main field's age, `check` shows it, and an upstream gap is a logged notice, never a restart (GAU-301, REQ-OPS-020)",
       "mitigation": "Unknown rendered as unknown/STALE/NO_TELEMETRY",
       "severity": 5,
       "likelihood": 3,
       "residualLikelihood": 1,
       "verifiedBy": [
         "HUD never shows stale or missing data as fresh",
-        "measured drivers come only from current, complete measurements (GAU-114)"
+        "measured drivers come only from current, complete measurements (GAU-114)",
+        "/health stays ok:true (liveness) and adds data {verdict, cause, ageMs} with no values or paths (REQ-OPS-020)",
+        "guard: an upstream gap is logged once, never texted, restarted or failed over (REQ-OPS-020)"
       ]
     },
     {
