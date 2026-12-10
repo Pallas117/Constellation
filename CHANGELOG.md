@@ -22,6 +22,8 @@ Before tagging, move these entries under `## [0.1.0] - <date>`.
 - Ed25519 signing of evidence packs and release files, with one offline verify command for customers (#161), and the
   first published evidence-pack and release keys (#197), which can be locked under a pattern drawn on a rotating
   tesseract (#200).
+- Jetson AGX Orin processor radiation profile from Slater et al., IEEE REDW 2023 (100 and 200 MeV protons; data-error and
+  SEFI cross-sections per workload, zero-event rows marked as upper limits); processor profile library 0.3.
 - Processor radiation profiles with cited proton test data (Jetson TX2, Xavier NX, AGX Xavier Industrial, Orin NX) and a
   modelled upset-risk band in trust records, relative to the orbit's quiet-time average; unknown without a cited
   profile (#160).

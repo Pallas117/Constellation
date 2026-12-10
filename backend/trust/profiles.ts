@@ -18,7 +18,7 @@
  * Nothing here is a statement about whether a device suits a mission.
  */
 
-export const PROFILE_LIBRARY_VERSION = "gauss.processor-profiles/0.2";
+export const PROFILE_LIBRARY_VERSION = "gauss.processor-profiles/0.3";
 
 export type EffectClass = "SEU" | "SEFI" | "SDC";
 
@@ -36,6 +36,11 @@ export interface CrossSection {
   fluence: number | null;
   /** How many events the value rests on. */
   events: string;
+  /**
+   * True when no event was seen and `value` is the source's upper limit, not a measured
+   * cross-section. Never read it as a rate.
+   */
+  upperLimit?: boolean;
 }
 
 export interface TestCampaign {
@@ -85,6 +90,46 @@ const SOC_ONLY = "The data cover the SoC under a collimated beam, not the module
 /** The power modes a campaign was beam-tested in (each paper's Table I); higher-power modes were not. */
 const MODES_TESTED = (modes: string) =>
   `Beam-tested in the ${modes} power modes only; the module's higher-power modes were not tested, so these data say nothing about them.`;
+
+/**
+ * Slater et al., "Single Event Effects and Total Ionizing Dose Radiation Testing of NVIDIA Jetson Orin
+ * AGX System on Module", IEEE REDW 2023. The citation string leaves the title out: it reaches the trust
+ * record, whose wording check (record.ts) bars "dose". Authors, venue, year and DOI identify it.
+ */
+const AGX_2023 = {
+  citation: "Slater, Rutherford, Mee, Pinson, Gruber, Sabogal & Troxel, IEEE Radiation Effects Data Workshop (REDW) 2023",
+  url: "https://doi.org/10.1109/REDW61050.2023.10265818",
+  kind: "peer-reviewed",
+  facility: "ProNova Solutions Proton Center (location not stated in the paper)",
+  particle: "proton",
+  dut: "Jetson Orin AGX system-on-module on the development-kit carrier card, one DUT; 40 × 40 mm beam collimated on the Orin AGX IC with the module's peripheral parts kept out of it; Sobel edge-detection application alone, with NFS, and with NFS plus Troxel Aerospace's SEFI/SEU mitigation middleware (SMM)",
+} as const;
+const AGX_SDC =
+  "data error in the Sobel output (the paper's \"data error SEU\"); counted here as SDC because it was not corrected, while the paper does not say whether the device reported it";
+const AGX_APP = "\"App Crash\" SEFI: the Sobel application failed while the device kept operating";
+const AGX_OS = "\"OS related\" SEFI: the operating system malfunctioned";
+const agxEvents = (n: number, table: string) => `${n} (${table}, as printed; Gauss check: σ × fluence = ${n})`;
+/**
+ * A zero-event row. Its value is the paper's "conservative upper limit" (italics in Tables 1–2).
+ * Gauss check: every one equals 1 / fluence, which is only a 63% one-sided limit for zero events
+ * (P(0 | λ = 1) = e⁻¹); the 95% one-sided limit is −ln 0.05 ≈ 3.0 events / fluence, three times higher.
+ */
+const agxNone = (fluence: number, table: string) =>
+  `0, none observed (${table}); the value is the paper's upper limit, not a measurement. Gauss check: it equals 1 / fluence, a 63% one-sided limit; the 95% limit is ${(-Math.log(0.05) / fluence).toPrecision(3)} cm²/device`;
+const AGX_NOTES = [
+  "Recovery from each SEFI (reset, reboot or power cycle) is not stated.",
+  "With SMM no data error was seen; SEFIs were not fewer, but the middleware kept Sobel running on a separate device while the one with the SEFI recovered (§III.A).",
+  "Tables 1 and 2 print different fluences for the same configuration and energy (e.g. Sobel at 200 MeV: 9.83e10 p/cm² for data errors, 9.86e9 for SEFIs). The paper does not explain this; each value keeps its own table's fluence and neither is corrected.",
+  "Table 2's Total rows equal app-crash + OS-related events in every configuration and are not repeated here.",
+  "Figures 6 and 7 plot error bars whose basis is not stated; no spread is read off the plots.",
+  "Proton (146.8 MeV) and Co-60 total-dose results (Tables 3–4) are not single-event data and are not used for the band; the paper itself says its proton dosimetry needs refining before the two can be compared.",
+];
+const AGX_LIMITS = [
+  "Tested at two proton energies (100 and 200 MeV) only, so the cross-section's threshold energy is unknown; the band assumes it is flat over the protons that matter.",
+  "The data cover the Orin AGX IC under a collimated beam, not the module's memory, power or I/O.",
+  "The power mode used in the beam test is not stated (the module runs at 15–40 W), so these data are not tied to any mode.",
+  "Rates were measured on one module running a Sobel image filter, with and without mitigation middleware; another workload may differ.",
+];
 
 const ORIN_2024 =
   "Rodriguez-Ferrandez, Kosmidis, Tali, Steenari, Hands & Bélanger-Champagne, \"Proton Evaluation of Single Event Effects in the NVIDIA GPU Orin SoM: Understanding Radiation Vulnerabilities Beyond the SoC\", IEEE IOLTS 2024";
@@ -274,6 +319,46 @@ export const PROFILES: readonly ProcessorProfile[] = [
     ],
     limitations: [SINGLE_ENERGY(480), SOC_ONLY, MODES_TESTED("15 W, 10 W and a custom sub-10 W")],
   },
+  {
+    id: "nvidia-jetson-agx-orin",
+    version: 1,
+    name: "NVIDIA Jetson AGX Orin module",
+    campaigns: [
+      {
+        ...AGX_2023,
+        energyMeV: 200,
+        results: [
+          { effect: "SDC", condition: "Sobel", observed: AGX_SDC, value: 2.85e-10, unit: "cm²/device", range: null, fluence: 9.83e10, events: agxEvents(28, "Table 1") },
+          { effect: "SDC", condition: "Sobel with NFS", observed: AGX_SDC, value: 1.1e-10, unit: "cm²/device", range: null, fluence: 1.63e11, events: agxEvents(18, "Table 1") },
+          { effect: "SDC", condition: "Sobel with NFS and SMM", observed: AGX_SDC, value: 4.29e-11, unit: "cm²/device", range: null, fluence: 2.33e10, events: agxNone(2.33e10, "Table 1"), upperLimit: true },
+          { effect: "SEFI", condition: "Sobel, app crash", observed: AGX_APP, value: 3.04e-10, unit: "cm²/device", range: null, fluence: 9.86e9, events: agxEvents(3, "Table 2") },
+          { effect: "SEFI", condition: "Sobel, OS related", observed: AGX_OS, value: 8.11e-10, unit: "cm²/device", range: null, fluence: 9.86e9, events: agxEvents(8, "Table 2") },
+          { effect: "SEFI", condition: "Sobel with NFS, app crash", observed: AGX_APP, value: 2.43e-10, unit: "cm²/device", range: null, fluence: 4.11e9, events: agxNone(4.11e9, "Table 2"), upperLimit: true },
+          { effect: "SEFI", condition: "Sobel with NFS, OS related", observed: AGX_OS, value: 2.43e-9, unit: "cm²/device", range: null, fluence: 4.11e9, events: agxEvents(10, "Table 2") },
+          { effect: "SEFI", condition: "Sobel with NFS and SMM, app crash", observed: AGX_APP, value: 3.26e-10, unit: "cm²/device", range: null, fluence: 3.06e9, events: agxNone(3.06e9, "Table 2"), upperLimit: true },
+          { effect: "SEFI", condition: "Sobel with NFS and SMM, OS related", observed: AGX_OS, value: 3.26e-9, unit: "cm²/device", range: null, fluence: 3.06e9, events: agxEvents(10, "Table 2") },
+        ],
+        notes: AGX_NOTES,
+      },
+      {
+        ...AGX_2023,
+        energyMeV: 100,
+        results: [
+          { effect: "SDC", condition: "Sobel", observed: AGX_SDC, value: 1.18e-10, unit: "cm²/device", range: null, fluence: 4.24e10, events: agxEvents(5, "Table 1") },
+          { effect: "SDC", condition: "Sobel with NFS", observed: AGX_SDC, value: 1.11e-10, unit: "cm²/device", range: null, fluence: 3.06e11, events: agxEvents(34, "Table 1") },
+          { effect: "SDC", condition: "Sobel with NFS and SMM", observed: AGX_SDC, value: 4.69e-12, unit: "cm²/device", range: null, fluence: 2.13e11, events: agxNone(2.13e11, "Table 1"), upperLimit: true },
+          { effect: "SEFI", condition: "Sobel, app crash", observed: AGX_APP, value: 7.11e-10, unit: "cm²/device", range: null, fluence: 4.22e9, events: agxEvents(3, "Table 2") },
+          { effect: "SEFI", condition: "Sobel, OS related", observed: AGX_OS, value: 1.66e-9, unit: "cm²/device", range: null, fluence: 4.22e9, events: agxEvents(7, "Table 2") },
+          { effect: "SEFI", condition: "Sobel with NFS, app crash", observed: AGX_APP, value: 7.65e-11, unit: "cm²/device", range: null, fluence: 1.31e10, events: agxNone(1.31e10, "Table 2"), upperLimit: true },
+          { effect: "SEFI", condition: "Sobel with NFS, OS related", observed: AGX_OS, value: 7.65e-10, unit: "cm²/device", range: null, fluence: 1.31e10, events: agxEvents(10, "Table 2") },
+          { effect: "SEFI", condition: "Sobel with NFS and SMM, app crash", observed: AGX_APP, value: 3.87e-10, unit: "cm²/device", range: null, fluence: 2.59e9, events: agxNone(2.59e9, "Table 2"), upperLimit: true },
+          { effect: "SEFI", condition: "Sobel with NFS and SMM, OS related", observed: AGX_OS, value: 3.87e-9, unit: "cm²/device", range: null, fluence: 2.59e9, events: agxEvents(10, "Table 2") },
+        ],
+        notes: AGX_NOTES,
+      },
+    ],
+    limitations: AGX_LIMITS,
+  },
 ];
 
 /**
@@ -290,12 +375,6 @@ export interface MissingProfile {
 }
 
 export const MISSING_PROFILES: readonly MissingProfile[] = [
-  {
-    id: "nvidia-jetson-agx-orin",
-    name: "NVIDIA Jetson AGX Orin module",
-    missing:
-      "MISSING: no single-event-effect cross-section for this module could be read from a published source (searched 2026-11-17). Slater et al., IEEE REDW 2023 (https://doi.org/10.1109/REDW61050.2023.10265818) reports single-event-effect tests of the module, but only its abstract was read, so no value is taken from it. The Orin NX campaign is a different module and is not used for it.",
-  },
   {
     id: "nvidia-h100",
     name: "NVIDIA H100 GPU",
