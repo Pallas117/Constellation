@@ -1,0 +1,212 @@
+#!/bin/bash
+# Tests for scripts/ops/backup-all.sh and scripts/ops/backup-receive.sh (GAU-301 L4) on throwaway stores:
+# no real data, no network, nothing installed. ssh is a stub that runs the receiver locally the way a
+# forced-command authorized_keys entry would. With age installed the round trip uses real age keys;
+# without it a stand-in (NOT encryption: a byte rotation behind age's header) takes its place and the
+# run says so, so the crypto itself is then UNVERIFIED here.
+#   bash scripts/ops/backup-all.test.sh       (part of npm run test:ops)
+#   GAUSS_OPS_JUNIT=<file> also writes a JUnit report, one case per expect, named as the expect.
+set -uo pipefail
+D="$(cd "$(dirname "$0")" && pwd)"
+S="$D/backup-all.sh"; R="$D/backup-receive.sh"
+JUNIT="${GAUSS_OPS_JUNIT:-}"; [ -z "$JUNIT" ] || . "$D/junit.sh"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0; failed=0
+expect() { # expect <name> <condition-exit-code>
+  if [ "$2" = 0 ]; then pass=$((pass + 1)); echo "  ✓ $1"; else failed=$((failed + 1)); echo "  ✗ $1"; [ ! -s "$T/out" ] || sed 's/^/      /' "$T/out" | tail -n 15; fi
+  [ -z "$JUNIT" ] || junit_case "$1" "$2"
+}
+if stat -c %a / >/dev/null 2>&1; then f_mode() { stat -c %a "$1"; }; else f_mode() { stat -f %Lp "$1"; }; fi
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+CANARY=CANARY-PLAINTEXT-7731
+
+mkdir -p "$T/bin" "$T/home" "$T/tmp" "$T/conf" "$T/remote" "$T/keys"
+# --- age: real if installed, else a stand-in ---
+if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+  REAL_AGE=1
+  age-keygen -o "$T/keys/id.txt" 2>/dev/null
+  RECIP=$(age-keygen -y "$T/keys/id.txt")
+  echo "  (round trip with real age $(age --version 2>/dev/null))"
+else
+  REAL_AGE=0
+  RECIP=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  printf 'AGE-SECRET-KEY-1STANDINSTANDINSTANDIN\n' >"$T/keys/id.txt"
+  cat >"$T/bin/age" <<'EOF'
+#!/bin/bash
+# Stand-in for age in tests only: NOT encryption. age's header line, then every byte rotated by 128.
+out=""; dec=0; id=""; in=""; rs=0
+while [ $# -gt 0 ]; do case $1 in -r) rs=$((rs + 1)); shift 2 ;; -o) out=$2; shift 2 ;; -d) dec=1; shift ;; -i) id=$2; shift 2 ;; *) in=$1; shift ;; esac; done
+src() { if [ -n "$in" ]; then cat "$in"; else cat; fi; }
+dst() { if [ -n "$out" ]; then cat >"$out"; else cat; fi; }
+if [ "$dec" = 1 ]; then
+  grep -q '^AGE-SECRET-KEY-1' "$id" 2>/dev/null || { echo "age: no identity matched" >&2; exit 1; }
+  src | tail -c +23 | LC_ALL=C tr '\000-\377' '\200-\377\000-\177' | dst
+else
+  [ "$rs" -ge 1 ] || { echo "age: no recipients" >&2; exit 1; }
+  { printf 'age-encryption.org/v1\n'; src | LC_ALL=C tr '\000-\377' '\200-\377\000-\177'; } | dst
+fi
+EOF
+  chmod +x "$T/bin/age"
+  echo "  (age not installed: round trip uses a stand-in, real encryption UNVERIFIED here)"
+fi
+# ssh stub: logs its options, then runs the receiver as the forced command (the last argument becomes
+# SSH_ORIGINAL_COMMAND, exactly what sshd hands a command= key). SSHFAIL=1 fails like an unreachable host.
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+echo "ssh \$*" >>"$T/ssh.log"
+[ -z "\${SSHFAIL:-}" ] || { echo "ssh: connect to host talos port 22: Connection refused" >&2; exit 255; }
+for last; do :; done
+SSH_ORIGINAL_COMMAND="\$last" exec bash "$R" "$T/remote" "\${RKEEP:-14}"
+EOF
+chmod +x "$T/bin/ssh"
+
+# --- throwaway stores, each holding the canary ---
+L="$T/live"; mkdir -p "$L/data/commerce" "$L/data/mesh/bundles" "$L/data/bedrock/archive"
+sqlite3 "$L/.auth.db" "
+  CREATE TABLE user (id TEXT PRIMARY KEY, email TEXT, role TEXT);
+  CREATE TABLE session (id TEXT PRIMARY KEY, userId TEXT, token TEXT);
+  CREATE TABLE account (id TEXT PRIMARY KEY, userId TEXT, password TEXT);
+  INSERT INTO user VALUES ('u1','$CANARY@example.test','admin'),('u2','o@example.test','operator');
+  INSERT INTO account VALUES ('a1','u1','hash-a1'),('a2','u2','hash-a2');
+  INSERT INTO session VALUES ('s1','u1','tok-live-session-9999');"
+sqlite3 "$L/data/commerce/commerce.db" "CREATE TABLE org (id TEXT, name TEXT); INSERT INTO org VALUES ('o1','$CANARY org'),('o2','b'),('o3','c');"
+echo "[{\"name\":\"judith\",\"note\":\"$CANARY\"}]" >"$L/data/mesh/devices.json"
+echo "bundle $CANARY" >"$L/data/mesh/bundles/b1"
+echo "{\"t\":1,\"x\":\"$CANARY\"}" >"$L/data/bedrock/telemetry.jsonl"
+echo "old archive $CANARY" >"$L/data/bedrock/archive/a.gz"
+echo "half-written" >"$L/data/bedrock/archive/b.gz.part"
+
+conf() { # conf <extra lines...>: a config with the public recipient, a ship target and a known_hosts file
+  : >"$T/conf/known_hosts"
+  { echo "# test config"; echo "recipient=$RECIP"; echo "ship_target=backup@talos.example"; echo "known_hosts=$T/conf/known_hosts"; printf '%s\n' "$@"; } >"$T/conf/backup.conf"
+}
+B="$T/backups"
+run() { # run <args>: backup-all.sh against the throwaway stores; output in $T/out
+  env -i PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$T/home" TMPDIR="$T/tmp" \
+    GAUSS_BACKUP_CONF="$T/conf/backup.conf" GAUSS_BACKUP_DIR="$B" GAUSS_BACKUP_STAMP="${STAMP:-}" SSHFAIL="${SSHFAIL:-}" RKEEP="${RKEEP:-14}" \
+    AUTH_DB_PATH="$L/.auth.db" COMMERCE_DB_PATH="$L/data/commerce/commerce.db" MESH_STORE_PATH="$L/data/mesh/devices.json" \
+    MESH_BUNDLE_PATH="$L/data/mesh/bundles" GAUSS_BEDROCK_DIR="$L/data/bedrock" \
+    bash "$S" "$@" >"$T/out" 2>&1
+}
+archives() { ls -1 "$B" 2>/dev/null | grep -E '^gauss-[0-9]{8}T[0-9]{6}Z-(full|incr)\.tar\.age$'; }
+
+# --- config refusals ---
+conf "recipient=AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+run run; rc=$?
+[ "$rc" = 1 ] && grep -q 'private key' "$T/out" && [ -z "$(archives)" ]; expect "backup: refuses to run when an age private key is in its config" $?
+conf; cp "$T/keys/id.txt" "$T/conf/identity.txt"; [ "$REAL_AGE" = 1 ] || printf 'AGE-SECRET-KEY-1STANDIN\n' >"$T/conf/identity.txt"
+run run; rc=$?; rm -f "$T/conf/identity.txt"
+[ "$rc" = 1 ] && grep -q 'private key' "$T/out" && [ -z "$(archives)" ]; expect "backup: refuses when an age private key sits beside its config" $?
+{ echo "recipient=age1short"; echo "ship_target=backup@talos.example"; } >"$T/conf/backup.conf"
+run run; [ $? = 1 ] && grep -q 'recipient' "$T/out" && [ -z "$(archives)" ]; expect "backup: refuses a config without a valid public age recipient" $?
+conf "ship_target=backup@talos;rm -rf /"
+run run; [ $? = 1 ] && [ -z "$(archives)" ]; expect "backup: refuses an ssh target with shell characters" $?
+conf "colour=blue"
+run run; [ $? = 1 ] && grep -q 'unknown' "$T/out"; expect "backup: refuses an unknown config key" $?
+
+# --- dry run ---
+conf
+run run --dry-run; rc=$?
+[ "$rc" = 0 ] && [ ! -e "$B" ] && [ -z "$(ls -A "$T/tmp")" ] && grep -q 'age -r' "$T/out"; expect "backup: --dry-run reads no store and writes nothing" $?
+run ship --dry-run; [ $? = 0 ] && grep -q 'StrictHostKeyChecking=yes' "$T/out" && [ ! -s "$T/ssh.log" ]; expect "ship: --dry-run contacts nothing" $?
+
+# --- run: one encrypted archive and a counts-only manifest ---
+STAMP=20261210T010000Z run run; rc=$?
+a1=$(archives | sed -n 1p); m1="$B/${a1%.tar.age}.manifest"
+[ "$rc" = 0 ] && [ "$a1" = gauss-20261210T010000Z-full.tar.age ] && [ -f "$m1" ]; expect "backup: run makes one full encrypted archive and its manifest" $?
+[ "$(f_mode "$B")" = 700 ] && [ "$(f_mode "$B/$a1")" = 600 ] && [ "$(f_mode "$m1")" = 600 ]; expect "backup: the backup dir is 0700 and its files 0600" $?
+head -c 21 "$B/$a1" | grep -q '^age-encryption.org/v1' && grep -q "^archive $a1 bytes [0-9]* sha256 $(sha "$B/$a1")\$" "$m1"; expect "backup: the archive is age ciphertext and its sha256 is in the manifest" $?
+ok=0; for f in auth/auth.db commerce/commerce.db mesh/devices.json mesh/bundles/b1 bedrock/telemetry.jsonl bedrock/archive/a.gz; do grep -qE "^file [0-9]+ [0-9a-f]{64} $f\$" "$m1" || ok=1; done
+[ "$ok" = 0 ] && ! grep -q 'b.gz.part' "$m1" && grep -q '^rows 3 commerce/commerce.db org$' "$m1" && grep -q '^rows 0 auth/auth.db session$' "$m1"
+expect "backup: the manifest lists names, sizes, sha256 and row counts, skips *.part, and the sign-in copy has no sessions" $?
+! grep -rqa "$CANARY" "$B" && ! grep -qa "tok-live-session" "$m1" && [ -z "$(ls -A "$T/tmp")" ]
+expect "backup: no plaintext outside the temp dir, which is removed" $?
+run age; grep -qE '^configured=yes run_h=0 ship_h=never ship_failures=0' "$T/out"; expect "age: reports hours since the last run and that nothing has shipped" $?
+
+# --- incremental bedrock ---
+echo "{\"t\":2}" >>"$L/data/bedrock/telemetry.jsonl"; touch -t 202612100200 "$L/data/bedrock/telemetry.jsonl"
+STAMP=20261210T020000Z run run; rc=$?
+m2="$B/gauss-20261210T020000Z-incr.manifest"
+[ "$rc" = 0 ] && [ -f "$m2" ] && grep -q '^file [0-9]* [0-9a-f]* bedrock/telemetry.jsonl$' "$m2" && ! grep -q '^file .* bedrock/archive/a.gz$' "$m2" \
+  && grep -q '^file .* auth/auth.db$' "$m2" && grep -q '^state .* bedrock/archive/a.gz$' "$m2"
+expect "backup: bedrock is incremental: the next run carries only changed files, the databases every time" $?
+
+# --- verify ---
+run verify; [ $? = 0 ] && grep -q 'sha256 ok' "$T/out"; expect "verify: the newest archive matches its manifest" $?
+run verify --identity "$T/keys/id.txt" --name "$a1"; rc=$?
+[ "$rc" = 0 ] && grep -q 'restore drill ok' "$T/out" && grep -q 'auth-backup: restore test ok' "$T/out" && [ -z "$(ls -A "$T/tmp")" ]
+expect "verify: the restore drill decrypts, checks every file, integrity and counts, then cleans up" $?
+cp "$B/$a1" "$T/a1.bak"; printf 'X' | dd of="$B/$a1" bs=1 seek=40 conv=notrunc 2>/dev/null
+run verify --name "$a1"; [ $? = 1 ] && grep -q 'sha256 mismatch' "$T/out"; expect "verify: an archive that does not match its manifest fails" $?
+cp "$T/a1.bak" "$B/$a1"
+run verify --identity "$T/missing-id.txt"; [ $? != 0 ]; expect "verify: a missing identity file is refused" $?
+
+# --- ship ---
+: >"$T/ssh.log"
+run ship; rc=$?
+[ "$rc" = 0 ] && [ "$(ls -1 "$T/remote" | grep -c '\.tar\.age$')" = 2 ] && [ -z "$(ls -1 "$T/remote" | grep -v '\.tar\.age$')" ] \
+  && cmp -s "$B/$a1" "$T/remote/$a1" && grep -q 'StrictHostKeyChecking=yes' "$T/ssh.log" && grep -q "UserKnownHostsFile=$T/conf/known_hosts" "$T/ssh.log" \
+  && grep -q "put $a1" "$T/ssh.log" && ! grep -q 'StrictHostKeyChecking=no' "$T/ssh.log"
+expect "ship: copies only ciphertext over ssh with StrictHostKeyChecking=yes to the forced-command receiver" $?
+: >"$T/ssh.log"; run ship; [ $? = 0 ] && ! grep -q ' put ' "$T/ssh.log"; expect "ship: each archive is sent once" $?
+run verify --remote; [ $? = 0 ] && grep -q 'remote sha256 ok' "$T/out"; expect "verify: the off-host copy's sha256 matches the manifest" $?
+run age --max-h 30; [ $? = 0 ] && grep -qE 'ship_h=0 ship_failures=0' "$T/out"; expect "age: a fresh run and ship pass the 30 h limit" $?
+echo "$(( $(date +%s) - 31 * 3600 ))" >"$B/.state/last-run"
+run age --max-h 30; [ $? = 1 ] && grep -q 'run_h=31' "$T/out"; expect "age: a run older than the limit fails" $?
+echo "$(date +%s)" >"$B/.state/last-run"
+echo "{\"t\":3}" >>"$L/data/bedrock/telemetry.jsonl"; touch -t 202612100300 "$L/data/bedrock/telemetry.jsonl"
+STAMP=20261210T030000Z run run
+SSHFAIL=1 run ship; r1=$?; SSHFAIL=1 run ship; r2=$?
+run age --max-h 30; r3=$?
+[ "$r1" = 1 ] && [ "$r2" = 1 ] && [ "$r3" = 1 ] && grep -q 'ship_failures=2' "$T/out"; expect "ship: failures are counted, and two in a row fail the age check" $?
+run ship; [ $? = 0 ] && run age --max-h 30 && grep -q 'ship_failures=0' "$T/out"; expect "ship: a later success clears the failure count" $?
+
+# --- retention: newest N kept, plus the chain back to the full archive they build on ---
+conf "keep=2" "full_every=3"
+for h in 04 05 06; do echo "{\"t\":$h}" >>"$L/data/bedrock/telemetry.jsonl"; touch -t "202612100${h#0}00" "$L/data/bedrock/telemetry.jsonl"; STAMP=20261210T${h}0000Z run run; done
+[ -f "$B/gauss-20261210T040000Z-full.manifest" ] && [ -f "$B/gauss-20261210T050000Z-incr.manifest" ]; expect "backup: a full archive again after full_every runs" $?
+got=$(archives | tr '\n' ' ')
+[ "$got" = "gauss-20261210T040000Z-full.tar.age gauss-20261210T050000Z-incr.tar.age gauss-20261210T060000Z-incr.tar.age " ] \
+  && [ ! -e "$B/gauss-20261210T020000Z-incr.manifest" ] && [ ! -e "$B/gauss-20261210T010000Z-full.manifest" ]
+expect "backup: keeps the newest N archives and the chain back to the full archive they build on" $?
+
+# --- receiver: forced command only ---
+recv() { SSH_ORIGINAL_COMMAND="$1" bash "$R" "$T/remote" "${2:-14}" <"${3:-/dev/null}" >"$T/out" 2>&1; }
+before=$(ls -A "$T/remote" | tr '\n' ' ')
+bad=0
+for c in "put ../gauss-20261210T010000Z-full.tar.age" "put /etc/passwd" "put gauss-20261210T010000Z-full.tar.age; rm -rf /" \
+  "put gauss-20261210T010000Z-full.tar.age extra" "rm gauss-20261210T010000Z-full.tar.age" "" "put x.tar.age" "put .ssh/authorized_keys" \
+  'put gauss-20261210T07000$(id)Z-full.tar.age' "sha256 ../../etc/shadow" "scp -t /tmp"; do
+  recv "$c" "" "$T/a1.bak"; [ $? = 1 ] || { bad=1; echo "      accepted: $c"; }
+done
+[ "$bad" = 0 ] && [ "$(ls -A "$T/remote" | tr '\n' ' ')" = "$before" ]; expect "receiver: rejects bad names, paths and commands and writes nothing" $?
+printf 'plain text, not age\n' >"$T/plain"
+recv "put gauss-20261211T010000Z-full.tar.age" "" "$T/plain"; [ $? = 1 ] && [ ! -e "$T/remote/gauss-20261211T010000Z-full.tar.age" ] && [ -z "$(ls -A "$T/remote" | grep part)" ]
+expect "receiver: refuses anything that is not age ciphertext and leaves no partial file" $?
+recv "put $a1" "" "$T/a1.bak"; [ $? = 1 ] && cmp -s "$T/a1.bak" "$T/remote/$a1"; expect "receiver: never overwrites an archive it already holds" $?
+for n in 070000Z-full 080000Z-incr 090000Z-incr; do recv "put gauss-20261211T$n.tar.age" 2 "$T/a1.bak" || true; done
+got=$(ls -1 "$T/remote" | tr '\n' ' ')
+[ "$got" = "gauss-20261211T070000Z-full.tar.age gauss-20261211T080000Z-incr.tar.age gauss-20261211T090000Z-incr.tar.age " ]
+expect "receiver: writes atomically and keeps the newest N plus the chain back to their full archive" $?
+recv "list"; [ $? = 0 ] && grep -q 'T090000Z-incr.tar.age' "$T/out"; expect "receiver: list and sha256 are read-only answers" $?
+
+# --- scheduling and alert wiring (as text: nothing is installed) ---
+U="$D/vps/systemd"
+grep -q '^OnCalendar=.*02:30' "$U/gauss-backup.timer" && grep -q '^Persistent=true' "$U/gauss-backup.timer" \
+  && grep -q '^User=gauss' "$U/gauss-backup.service" && grep -q 'NoNewPrivileges=true' "$U/gauss-backup.service" \
+  && grep -q 'ProtectSystem=strict' "$U/gauss-backup.service" && grep -q 'backup-all.sh nightly' "$U/gauss-backup.service" \
+  && ! grep -q 'EnvironmentFile=/etc/gauss/hub.env' "$U/gauss-backup.service"
+expect "schedule: the hub's systemd timer runs the backup nightly as gauss, sandboxed, without the hub's secrets" $?
+G="$D/gauss-services.sh"
+grep -q 'uk.lightbound.gauss-backup' "$G" && grep -q 'backup-all.sh" nightly' "$G" && grep -q 'backup_watch' "$G"
+expect "schedule: install writes a nightly backup agent on the Mac and the guard watches it" $?
+
+# --- static ---
+! grep -nE 'StrictHostKeyChecking=(no|accept-new)|AGE-SECRET-KEY-1[A-Z0-9]{20,}' "$S" "$R" "$U/gauss-backup.service" >/dev/null
+expect "static: no relaxed host-key checking and no private key in the backup scripts" $?
+if command -v shellcheck >/dev/null; then shellcheck -S warning "$S" "$R" "$0"; expect "static: backup scripts are shellcheck-clean" $?
+else bash -n "$S" && bash -n "$R" && bash -n "$0"; expect "static: backup scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
+
+[ -z "$JUNIT" ] || junit_write backup-all "$JUNIT"
+echo "backup-all: $pass passed, $failed failed$([ "$REAL_AGE" = 1 ] || echo " (age stand-in: encryption UNVERIFIED)")"
+[ "$failed" = 0 ]
