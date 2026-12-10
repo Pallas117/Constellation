@@ -138,9 +138,16 @@ export function freshXray(reading: XrayReading | null, nowMs: number): XrayReadi
   return age >= 0 && age <= XRAY_MAX_AGE_MS ? reading : null;
 }
 
+/**
+ * Primary then (only if needed) secondary share the GOES stage's 8 s budget (STAGE_BUDGET_MS.goes):
+ * 5 s for the primary, 3 s for the secondary.
+ */
+const PRIMARY_TIMEOUT_MS = 5000;
+const SECONDARY_TIMEOUT_MS = 3000;
+
 /** One SWPC GOES product: undefined when it could not be fetched (HTTP error, timeout, bad JSON). */
-async function fetchProduct(url: string): Promise<unknown> {
-  return fetchSwpcJson(url).catch(() => undefined);
+async function fetchProduct(url: string, timeoutMs: number): Promise<unknown> {
+  return fetchSwpcJson(url, timeoutMs).catch(() => undefined);
 }
 
 const tag = (role: GoesRole, satellite: string | null) => `${role} ${satellite ?? "GOES"}`;
@@ -156,10 +163,10 @@ async function chooseProduct<R extends { timestamp: string }>(
   pick: (data: unknown) => R | null,
   isFresh: (reading: R | null) => boolean,
 ): Promise<{ data: unknown; reading: R | null; role: GoesRole }> {
-  const primary = await fetchProduct(primaryUrl);
+  const primary = await fetchProduct(primaryUrl, PRIMARY_TIMEOUT_MS);
   const primaryReading = primary === undefined ? null : pick(primary);
   if (isFresh(primaryReading)) return { data: primary, reading: primaryReading, role: "primary" };
-  const secondary = await fetchProduct(secondaryUrl);
+  const secondary = await fetchProduct(secondaryUrl, SECONDARY_TIMEOUT_MS);
   const secondaryReading = secondary === undefined ? null : pick(secondary);
   if (isFresh(secondaryReading)) return { data: secondary, reading: secondaryReading, role: "secondary" };
   return primary !== undefined

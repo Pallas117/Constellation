@@ -62,6 +62,7 @@ export const CHECK_LABEL: Record<SenseCheck['id'], string> = {
   'goes-proton-channels': 'Proton channels',
   'goes-xray': 'X-ray channel',
   'noaa-scales': 'NOAA scales',
+  'kp-gfz-crosscheck': 'Kp vs GFZ',
 };
 
 /** A sense-check as a readout: nothing to check reads Unknown, never OK. */

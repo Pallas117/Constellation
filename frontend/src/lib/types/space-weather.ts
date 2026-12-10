@@ -51,7 +51,7 @@ export interface ScaleReading {
 
 /** One input sense-check (GAU-136); mirrors backend/types.ts. */
 export interface SenseCheck {
-  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales";
+  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales" | "kp-gfz-crosscheck";
   /** "unknown" when there was nothing current to check, never "pass". */
   status: "pass" | "flag" | "unknown";
   reason: string;
@@ -129,6 +129,9 @@ export interface CanonicalSpaceWeatherPoint {
     kp: number | null;
     dst: number;
     kpKind?: "estimated-1m" | "planetary-3h";
+    /** Publisher of kp: absent or "noaa-swpc" for NOAA SWPC, "gfz-potsdam" for the GFZ fallback (GAU-301). */
+    kpSource?: "noaa-swpc" | "gfz-potsdam";
+    kpGfzStatus?: "pre" | "def" | null;
     kpObservedAt?: string | null;
     dstObservedAt?: string | null;
   };

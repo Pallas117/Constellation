@@ -7,6 +7,7 @@ export type DataSource =
   | "goes-swpc"
   | "glotec-swpc"
   | "kyoto-dst"
+  | "gfz-kp"
   | "model-nowcast"
   | "synthetic-nowcast";
 
@@ -151,6 +152,10 @@ export interface CanonicalSpaceWeatherPoint {
     /** "estimated-1m" (current) or "planetary-3h" (lags up to 3 h). */
     kpKind?: "estimated-1m" | "planetary-3h";
     kpObservedAt?: string | null;
+    /** Publisher of kp: absent or "noaa-swpc" for NOAA SWPC, "gfz-potsdam" for the GFZ fallback (GAU-301). */
+    kpSource?: "noaa-swpc" | "gfz-potsdam";
+    /** GFZ status of a GFZ kp: "pre" (nowcast) or "def" (definitive). */
+    kpGfzStatus?: "pre" | "def" | null;
     /** Hour of the measured Kyoto Dst; absent when dst is modelled. */
     dstObservedAt?: string | null;
   };
@@ -271,7 +276,7 @@ export interface DerivedField {
 }
 
 export interface SenseCheck {
-  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales";
+  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales" | "kp-gfz-crosscheck";
   /** "unknown" when there was nothing current to check, never "pass". */
   status: "pass" | "flag" | "unknown";
   reason: string;

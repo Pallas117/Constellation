@@ -17,6 +17,12 @@
     "source": "NOAA SWPC planetary Kp (products/noaa-planetary-k-index.json)",
     "why": "A completed interval is published after it ends and lags a rising storm by up to 3 h; 6 h after its start it no longer describes now."
   },
+  "kp_gfz_3h": {
+    "maxAgeMin": 360,
+    "cadence": "3 h, stamped with the interval start; nowcast (pre) published shortly after each interval, definitive (def) weeks later",
+    "source": "GFZ Potsdam planetary Kp (kp.gfz.de/app/json/?index=Kp), CC BY 4.0",
+    "why": "GAU-301: the same bound as NOAA's completed 3-hour Kp, so the fallback is never held longer than the value it replaces."
+  },
   "dst_kyoto": {
     "maxAgeMin": 120,
     "cadence": "1 h",
