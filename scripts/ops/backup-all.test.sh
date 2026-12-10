@@ -40,10 +40,10 @@ src() { if [ -n "$in" ]; then cat "$in"; else cat; fi; }
 dst() { if [ -n "$out" ]; then cat >"$out"; else cat; fi; }
 if [ "$dec" = 1 ]; then
   grep -q '^AGE-SECRET-KEY-1' "$id" 2>/dev/null || { echo "age: no identity matched" >&2; exit 1; }
-  src | tail -c +23 | LC_ALL=C tr '\000-\377' '\200-\377\000-\177' | dst
+  src | tail -c +48 | LC_ALL=C tr '\000-\377' '\200-\377\000-\177' | dst
 else
   [ "$rs" -ge 1 ] || { echo "age: no recipients" >&2; exit 1; }
-  { printf 'age-encryption.org/v1\n'; src | LC_ALL=C tr '\000-\377' '\200-\377\000-\177'; } | dst
+  { printf 'age-encryption.org/v1\n-> X25519 stand-in\n--- 0\n'; src | LC_ALL=C tr '\000-\377' '\200-\377\000-\177'; } | dst
 fi
 EOF
   chmod +x "$T/bin/age"
@@ -185,12 +185,43 @@ done
 printf 'plain text, not age\n' >"$T/plain"
 recv "put gauss-20261211T010000Z-full.tar.age" "" "$T/plain"; [ $? = 1 ] && [ ! -e "$T/remote/gauss-20261211T010000Z-full.tar.age" ] && [ -z "$(ls -A "$T/remote" | grep part)" ]
 expect "receiver: refuses anything that is not age ciphertext and leaves no partial file" $?
-recv "put $a1" "" "$T/a1.bak"; [ $? = 1 ] && cmp -s "$T/a1.bak" "$T/remote/$a1"; expect "receiver: never overwrites an archive it already holds" $?
-for n in 070000Z-full 080000Z-incr 090000Z-incr; do recv "put gauss-20261211T$n.tar.age" 2 "$T/a1.bak" || true; done
-got=$(ls -1 "$T/remote" | tr '\n' ' ')
-[ "$got" = "gauss-20261211T070000Z-full.tar.age gauss-20261211T080000Z-incr.tar.age gauss-20261211T090000Z-incr.tar.age " ]
-expect "receiver: writes atomically and keeps the newest N plus the chain back to their full archive" $?
-recv "list"; [ $? = 0 ] && grep -q 'T090000Z-incr.tar.age' "$T/out"; expect "receiver: list and sha256 are read-only answers" $?
+cp "$T/a1.bak" "$T/a1.other"; printf 'Y' | dd of="$T/a1.other" bs=1 seek=200 conv=notrunc 2>/dev/null
+recv "put $a1" "" "$T/a1.other"; [ $? = 1 ] && cmp -s "$T/a1.bak" "$T/remote/$a1"; expect "receiver: never overwrites an archive it already holds" $?
+# A put cut off before "ok" arrived is sent again by the next ship: the same bytes answer ok, nothing changes.
+recv "put $a1" "" "$T/a1.bak"; [ $? = 0 ] && grep -qx "ok $a1 $(sha "$T/a1.bak")" "$T/out" && cmp -s "$T/a1.bak" "$T/remote/$a1"
+expect "receiver: the same archive sent again (a ship cut off before ok) answers ok and changes nothing" $?
+head -c 2000 "$T/a1.bak" >"$T/tiny"
+recv "put gauss-20261210T063000Z-full.tar.age" "" "$T/tiny"; [ $? = 1 ] && grep -q 'smaller than' "$T/out" && [ ! -e "$T/remote/gauss-20261210T063000Z-full.tar.age" ]
+expect "receiver: refuses an archive below the size floor" $?
+# B1: a stolen ship key or a clock years ahead must not evict the real archives through put.
+real=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
+for i in $(seq -w 0 13); do recv "put gauss-20991231T0000${i}Z-full.tar.age" 14 "$T/a1.bak"; done
+got=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
+[ "$got" = "$real" ] && ! ls "$T/remote" | grep -q "^gauss-2099" && grep -q 'stamped in the future' "$T/out"
+expect "[REQ-OPS-022] receiver: 14 future-dated junk archives are refused and the real archives survive" $?
+tsf() { date -u -r "$1" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
+nowe=$(date +%s)
+for i in $(seq 1 14); do recv "put gauss-$(tsf $((nowe - 1800 - i)))-full.tar.age" 14 "$T/a1.bak"; done
+ok=0; for n in $real; do [ -f "$T/remote/$n" ] || ok=1; done
+[ "$ok" = 0 ] && [ "$(ls -1 "$T/remote" | grep -c '\.tar\.age$')" -ge 16 ]
+expect "[REQ-OPS-022] receiver: a burst of 14 valid-looking archives cannot evict archives received in the last N days" $?
+# Retention by arrival: age every archive's arrival past N days, then one more put keeps the newest N by
+# arrival plus the chain back to their full archive, whatever the names say.
+rm -f "$T/remote"/*.tar.age "$T/remote/.received" "$T/remote/.pruned"
+for n in 070000Z-full 080000Z-incr 090000Z-incr 093000Z-incr; do recv "put gauss-20261210T$n.tar.age" 2 "$T/a1.bak" || true; done
+awk '{ $1 = $1 - 30 * 86400; print }' "$T/remote/.received" >"$T/r.t" && cp "$T/r.t" "$T/remote/.received"
+recv "put gauss-20261209T230000Z-incr.tar.age" 2 "$T/a1.bak"
+got=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
+[ "$got" = "gauss-20261209T230000Z-incr.tar.age gauss-20261210T070000Z-full.tar.age gauss-20261210T080000Z-incr.tar.age gauss-20261210T090000Z-incr.tar.age gauss-20261210T093000Z-incr.tar.age " ] \
+  && [ -z "$(cat "$T/remote/.pruned" 2>/dev/null)" ]
+expect "receiver: keeps the chain back to the full archive by arrival order" $?
+recv "put gauss-20261210T094000Z-full.tar.age" 2 "$T/a1.bak"
+awk '{ $1 = $1 - 30 * 86400; print }' "$T/remote/.received" >"$T/r.t" && cp "$T/r.t" "$T/remote/.received"
+recv "put gauss-20261210T095000Z-incr.tar.age" 2 "$T/a1.bak"
+got=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
+[ "$got" = "gauss-20261210T094000Z-full.tar.age gauss-20261210T095000Z-incr.tar.age " ] && [ "$(wc -l <"$T/remote/.pruned" | tr -d ' ')" = 5 ]
+expect "receiver: writes atomically and prunes by arrival: the newest N received plus their chain, each removal logged" $?
+recv "list"; [ $? = 0 ] && grep -q 'T095000Z-incr.tar.age' "$T/out"; expect "receiver: list and sha256 are read-only answers" $?
 
 # --- scheduling and alert wiring (as text: nothing is installed) ---
 U="$D/vps/systemd"

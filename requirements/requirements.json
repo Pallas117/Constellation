@@ -2503,7 +2503,7 @@
         "ship: copies only ciphertext over ssh with StrictHostKeyChecking=yes to the forced-command receiver",
         "receiver: rejects bad names, paths and commands and writes nothing",
         "receiver: refuses anything that is not age ciphertext and leaves no partial file",
-        "receiver: writes atomically and keeps the newest N plus the chain back to their full archive",
+        "receiver: writes atomically and prunes by arrival: the newest N received plus their chain, each removal logged",
         "backup check: a backup older than 30 h fails the check",
         "backup guard: texts when the last backup is over 30 h old",
         "backup guard: texts when shipping off-host failed twice in a row",
