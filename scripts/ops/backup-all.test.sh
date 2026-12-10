@@ -115,7 +115,7 @@ STAMP=20261210T010000Z run run; rc=$?
 a1=$(archives | sed -n 1p); m1="$B/${a1%.tar.age}.manifest"
 [ "$rc" = 0 ] && [ "$a1" = gauss-20261210T010000Z-full.tar.age ] && [ -f "$m1" ]; expect "backup: run makes one full encrypted archive and its manifest" $?
 [ "$(f_mode "$B")" = 700 ] && [ "$(f_mode "$B/$a1")" = 600 ] && [ "$(f_mode "$m1")" = 600 ]; expect "backup: the backup dir is 0700 and its files 0600" $?
-head -c 21 "$B/$a1" | grep -q '^age-encryption.org/v1' && grep -q "^archive $a1 bytes [0-9]* sha256 $(sha "$B/$a1")\$" "$m1"; expect "backup: the archive is age ciphertext and its sha256 is in the manifest" $?
+[ "$(head -c 21 "$B/$a1")" = age-encryption.org/v1 ] && grep -q "^archive $a1 bytes [0-9]* sha256 $(sha "$B/$a1")\$" "$m1"; expect "backup: the archive is age ciphertext and its sha256 is in the manifest" $?
 ok=0; for f in auth/auth.db commerce/commerce.db mesh/devices.json mesh/bundles/b1 bedrock/telemetry.jsonl bedrock/archive/a.gz; do grep -qE "^file [0-9]+ [0-9a-f]{64} $f\$" "$m1" || ok=1; done
 [ "$ok" = 0 ] && ! grep -q 'b.gz.part' "$m1" && grep -q '^rows 3 commerce/commerce.db org$' "$m1" && grep -q '^rows 0 auth/auth.db session$' "$m1"
 expect "backup: the manifest lists names, sizes, sha256 and row counts, skips *.part, and the sign-in copy has no sessions" $?

@@ -203,7 +203,7 @@ cmd_run() {
   prev=$(newest_manifest)
   if [ -n "$prev" ] && [ -f "$prev" ]; then
     local a; for a in $(archives | LC_ALL=C sort -r); do case $a in *-full.tar.age) break ;; *) since=$((since + 1)) ;; esac; done
-    if archives | grep -q -- '-full\.tar\.age$' && [ $((since + 1)) -lt "$FULL_EVERY" ]; then kind=incr; fi
+    if archives | grep -c -- '-full\.tar\.age$' >/dev/null && [ $((since + 1)) -lt "$FULL_EVERY" ]; then kind=incr; fi
   else prev=""; fi
   local name="gauss-$stamp-$kind.tar.age"
   [ ! -e "$DIR/$name" ] || die "$name already exists"
@@ -239,7 +239,7 @@ cmd_run() {
   local out="$DIR/.$name.part"
   ( cd "$st" && tar -cf - . ) | age "${rargs[@]}" -o "$out" || die "tar | age failed"
   chmod 600 "$out"
-  head -c 21 "$out" | grep -q '^age-encryption.org/v1' || die "the archive is not age ciphertext"
+  [ "$(head -c 21 "$out")" = age-encryption.org/v1 ] || die "the archive is not age ciphertext"
   local man="$WORK/manifest"
   {
     echo "gauss-backup v1 $stamp $kind"
@@ -319,8 +319,8 @@ cmd_verify() {
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/gauss-drill.XXXXXX"); chmod 700 "$WORK"
   age -d -i "$IDENTITY" -o "$WORK/b.tar" "$DIR/$a" || die "decrypt failed (wrong identity?)"
   local names; names=$(tar -tf "$WORK/b.tar")
-  if printf '%s\n' "$names" | grep -Eq '^/|(^|/)\.\.(/|$)'; then die "archive has an absolute or .. path"; fi
-  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evq '^(auth|commerce|mesh|bedrock)(/|$)'; then die "archive has unexpected entries"; fi
+  if printf '%s\n' "$names" | grep -Ec '^/|(^|/)\.\.(/|$)' >/dev/null; then die "archive has an absolute or .. path"; fi
+  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evc '^(auth|commerce|mesh|bedrock)(/|$)' >/dev/null; then die "archive has unexpected entries"; fi
   mkdir "$WORK/in"; tar -C "$WORK/in" -xf "$WORK/b.tar"; rm -f "$WORK/b.tar"
   local in="$WORK/in"
   [ -z "$(find "$in" -type l -o ! -type f ! -type d | sed -n 1p)" ] || die "archive has links or special files"
