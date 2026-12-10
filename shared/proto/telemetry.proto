@@ -155,6 +155,8 @@ message DensityDisagreement {
   optional double reference_density = 4;
   optional double ratio = 5;
   optional double minutes = 6;
+  // True when the operational spacecraft is the outlier; false when the reference is (GAU-293).
+  optional bool active_is_outlier = 7;
 }
 
 message CanonicalPoint {
