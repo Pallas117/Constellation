@@ -27,13 +27,17 @@ esac'
 stub ps 'case "$*" in *comm=*) echo "/opt/homebrew/bin/node" ;; *) echo "2097152 node" ;; esac'
 stub top 'printf "Processes: 600 total\nPID    MEM\n${TOPPID:-1177}  ${TOPMEM:-2048M}\n"'
 stub ioreg 'echo "\"AppleClamshellState\" = No"; [ -z "${FCC:-}" ] || echo "  \"BatteryData\" = {\"FullChargeCapacity\"=$FCC,\"NominalChargeCapacity\"=2424,\"DesignCapacity\"=4382}"'
-# bootout/bootstrap flip a label in $KICKS.state (over $LOADED) and are logged in $KICKS
+# bootout/bootstrap flip a label in $KICKS.state (over $LOADED) and are logged in $KICKS; disable makes a
+# later bootstrap fail with error 5 until enable, as launchctl does
 stub launchctl 'S="$KICKS.state"; case "$1" in
   print) l=${2##*/}; grep -qx "in $l" "$S" 2>/dev/null && exit 0; grep -qx "out $l" "$S" 2>/dev/null && exit 1
          for x in $LOADED; do [ "$2" = "gui/$(id -u)/$x" ] && exit 0; done; exit 1 ;;
   kickstart) echo "${3##*/}" >>"$KICKS"; exit 0 ;;
   bootout) l=${2##*/}; { grep -vx "in $l" "$S" 2>/dev/null; echo "out $l"; } >"$S.t"; mv "$S.t" "$S"; echo "bootout $l" >>"$KICKS"; exit 0 ;;
-  bootstrap) l=$(basename "$3" .plist); { grep -vx "out $l" "$S" 2>/dev/null; echo "in $l"; } >"$S.t"; mv "$S.t" "$S"; echo "bootstrap $l" >>"$KICKS"; exit 0 ;;
+  bootstrap) l=$(basename "$3" .plist); grep -qx "dis $l" "$S" 2>/dev/null && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
+             { grep -vx "out $l" "$S" 2>/dev/null; echo "in $l"; } >"$S.t"; mv "$S.t" "$S"; echo "bootstrap $l" >>"$KICKS"; exit 0 ;;
+  disable) l=${2##*/}; { grep -vx "dis $l" "$S" 2>/dev/null; echo "dis $l"; } >"$S.t"; mv "$S.t" "$S"; echo "disable $l" >>"$KICKS"; exit 0 ;;
+  enable) l=${2##*/}; { grep -vx "dis $l" "$S" 2>/dev/null || true; } >"$S.t"; mv "$S.t" "$S"; echo "enable $l" >>"$KICKS"; exit 0 ;;
 esac; exit 1'
 stub df 'printf "Filesystem 1G-blocks Used Available\n/dev/disk3s1s1 228 13 %s\n" "${DISKGB:-50}"'
 stub curl 'case "$*" in
@@ -328,6 +332,42 @@ LOADED="$B" run fallback off >/dev/null
   && [ ! -f "$FB/active" ] && ! grep -q "^$B " "$WD/watch-kicks"
 expect "fallback off: live back, fresh restarts for it" $?
 rm -f "$T/kicks.state" "$WD/watch-kicks"
+
+# stop / start (GAU-282 cutover): only the backend and site go down, and stay down (reboot, guard, deploy)
+F=uk.lightbound.gauss-frontend; ALL="$B $F uk.lightbound.gauss-awake uk.lightbound.gauss-learning uk.lightbound.argo uk.lightbound.mesh-heal"
+plutil -create xml1 "$T/home/Library/LaunchAgents/$F.plist"
+touch "$T/home/.local/state/argo/state.json" "$T/home/.local/share/mesh-heal/state"
+nstop=$(python3 -Ic 'import json,sys; print(sum(json.loads(l)["event"]=="services_stop" for l in open(sys.argv[1])))' "$EV")
+out=$(HEALTH=000 LOADED="$ALL" run stop 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(kicked)" = "disable $B bootout $B disable $F bootout $F" ] && [ -f "$WD/services-stopped" ] && [[ "$out" == *"stay stopped after a reboot"* ]]
+expect "stop: disables and unloads only the backend and site; guard, nightly job, Argo and mesh-heal untouched" $?
+ev 'sum(e["event"]=="services_stop" for e in E)=='"$((nstop + 1))"' and E[-1]["label"]=="services" and E[-1]["reason"]=="stopped by hand"'
+expect "stop: logged as a services_stop event" $?
+out=$(LOADED="$ALL" run status); [[ "$out" == *"stopped  on purpose since"* ]]; expect "status says the services are stopped on purpose" $?
+for _ in 1 2; do HEALTH=000 LOADED="uk.lightbound.argo uk.lightbound.mesh-heal" run awake guard; done
+[ -z "$(kicked)" ] && [ -z "$(alerts)" ]; expect "after stop: the guard neither restarts nor fails over the unloaded services" $?
+rm -f "$WD/services-stopped"; for _ in 1 2; do HEALTH=000 LOADED="uk.lightbound.argo" run awake guard; done
+[ -z "$(kicked)" ]; expect "the guard skips unloaded services even without the stop record" $?
+HEALTH=000 LOADED="$ALL" run stop >/dev/null 2>&1
+for _ in 1 2; do HEALTH=000 run awake guard; done
+[ -z "$(kicked)" ]; expect "after stop: a service loaded by hand is still left to the person (stop record respected)" $?
+bad=0
+out=$(run deploy HEAD 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+out=$(run fallback on 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+out=$(run fallback off 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+out=$(run install "$LIVE" 2>&1) && bad=1; [[ "$out" == *"stopped on purpose"* ]] || bad=1
+[ $bad = 0 ] && ! grep -q bootstrap "$T/kicks"; expect "after stop: deploy, fallback on/off and install refuse until start" $?
+HEALTH=200 LOADED="$ALL uk.lightbound.gauss-fallback-backend" run stop >/dev/null 2>&1; rc=$?
+[ $rc = 1 ] && grep -qx "bootout uk.lightbound.gauss-fallback-backend" "$T/kicks"; expect "stop: also takes a serving fallback down, and fails if :3001 still answers" $?
+echo "$B $(date +%s)" >"$WD/watch-kicks"
+out=$(HEALTH=200 run start 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(kicked)" = "enable $B bootout $B bootstrap $B enable $F bootout $F bootstrap $F" ] && [ ! -f "$WD/services-stopped" ] \
+  && ! grep -q "^$B " "$WD/watch-kicks" && [[ "$out" == *"backend  /health  -> 200"* ]]
+expect "start: enables and loads the backend and site again, fresh restarts, health shown" $?
+ev 'E[-1]["event"]=="services_start" and E[-1]["reason"]=="started by hand"'; expect "start: logged as a services_start event" $?
+mv "$T/home/Library/LaunchAgents/$F.plist" "$T/F.plist"; out=$(run start 2>&1); rc=$?
+[ $rc = 1 ] && [[ "$out" == *"run '"*"install <checkout-dir>'"* ]] && [ -z "$(kicked)" ]; expect "start without installed agents refuses and loads nothing" $?
+rm -f "$T/F.plist" "$T/kicks.state" "$WD/watch-kicks" "$WD"/*.strikes
 
 # Dev layer: never the live or fallback checkout, never under memory pressure, never live's ports
 out=$(run dev "$LIVE" 2>&1); [[ "$out" == *"is the live checkout"* ]]; expect "dev refuses the live checkout" $?
@@ -989,6 +1029,24 @@ early=$(cd "$(dirname "$SCRIPT")/../.." && for f in $(grep -rl 'pipefail' script
   grep -nE '\|[[:space:]]*grep -q|\|[[:space:]]*head -(n[[:space:]]*)?1([^0-9]|$)|\|[[:space:]]*awk [^|]*[{;][[:space:]]*exit[[:space:]]*[;}]' "$f" | sed "s|^|$f:|"
 done)
 [ -z "$early" ]; expect "pipefail scripts have no early-quitting pipe readers${early:+: $early}" $?
+# BSD-only command lint (2 Dec 2026, GAU-270): Talos (Kali, GNU tools) runs the same scripts as the Mac.
+# `stat -f`, `date -r <epoch>`, `date -v`, `sed -i ''` and `mktemp -t` are BSD forms; GNU accepts some with
+# another meaning (stat -f = filesystem info, date -r = a FILE's date) or fails (mktemp -t needs XXXXXX).
+# A line passes when it is a comment, carries a GNU form or a --version probe (a guarded fallback), or says
+# `# bsd-ok: <reason>`. Whole files that are Mac-only or probe once are allow-listed here, each with a reason.
+bsd_allow='scripts/ops/gauss-services.sh|probes GNU vs BSD once at the top (f_size, epoch_date, sed_i)
+scripts/ops/gauss-services.test.sh|holds this lint, and the ago helper probes date --version
+tools/argo/install.sh|macOS LaunchAgent installer (Mac-only by design)'
+bsd_pat='stat -f|date -r [^ ]|date -v|sed -i ?(""|'"''"')|mktemp (-d )?-t( |$)'
+bsd=$(cd "$(dirname "$SCRIPT")/../.." && for f in $(find scripts tools/argo -maxdepth 4 -name '*.sh' | sort -u); do
+  [[ "$f" == tools/argo/*/* ]] && continue
+  [ "$(printf '%s\n' "$bsd_allow" | grep -c "^$f|")" != 0 ] && continue
+  grep -nE "$bsd_pat" "$f" | grep -vE '^[0-9]+:[[:space:]]*#|stat -c|date -d|--version|bsd-ok:' | sed "s|^|$f:|"
+done)
+[ -z "$bsd" ]; expect "scripts use no unguarded BSD-only commands (stat -f, date -r/-v, sed -i '', mktemp -t)${bsd:+: $bsd}" $?
+# The lint must see a violation (guards against a pattern that silently matches nothing).
+[ "$(printf '%s\n' "x=\$(stat -f %z f)" "d=\$(mktemp -t foo)" | grep -cE "$bsd_pat")" = 2 ]
+expect "BSD-only lint pattern matches stat -f and mktemp -t" $?
 # Merge train: sync/gate behavior remains; automatic merges are held until server-side
 # current-base and tested-tree enforcement is available. GitHub is always a local stub.
 train_held() { # train_held <pr> <sha>: preserve the pass, never call the unsafe merge API
