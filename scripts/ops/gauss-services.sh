@@ -11,6 +11,8 @@
 #   scripts/ops/gauss-services.sh tailnet on|off           share Gauss on your tailnet only (tailscale serve)
 #   scripts/ops/gauss-services.sh awake setup|on|off       keep running with the lid closed (setup: once, asks for sudo)
 #   scripts/ops/gauss-services.sh restart                  restart services
+#   scripts/ops/gauss-services.sh stop                     stop the backend and site and keep them stopped (also after a reboot); the guard, memory service, Argo and nightly job keep running
+#   scripts/ops/gauss-services.sh start                    undo stop: load the backend and site again and wait for /health
 #   scripts/ops/gauss-services.sh uninstall                unload + remove agents
 #   scripts/ops/gauss-services.sh dev <checkout-dir>        run a dev/R&D checkout beside live (:3101 API, :5174 site)
 #   scripts/ops/gauss-services.sh fallback prepare <dir> [sha]|on|off|status   cold-standby last-known-good build
@@ -144,6 +146,7 @@ WATCH_KICKS="$WATCH_DIR/watch-kicks"         # "<label> <epoch>" per watchdog re
 WATCH_MAX_KICKS=3
 DEPLOY_LOCK="$WATCH_DIR/deploying" # held by deploy; the guard leaves the services alone meanwhile
 DEPLOY_WAIT="${GAUSS_DEPLOY_WAIT:-90}" # seconds a deploy waits for the services to come up
+STOPPED="$WATCH_DIR/services-stopped" # written by `stop` (GAU-282 cutover): the guard, deploy and failover leave the services down
 DEPLOY_HISTORY="$WATCH_DIR/deploy-history.jsonl" # every deploy and rollback; never rotated (a line per deploy)
 DEPLOY_EMERGENCY="" # set by `deploy --emergency <reason>`
 CARRY_CHECKOUT_SCRIPT="" # private snapshot retained across activation and rollback
@@ -891,6 +894,9 @@ watch_peers() {
   # A deploy restarts them on purpose and rolls back by itself. A lock left by a
   # deploy that died stops counting after 30 min.
   if [ -d "$DEPLOY_LOCK" ] && [ "$(mtime_age_min "$DEPLOY_LOCK")" -lt 30 ]; then return 0; fi
+  # Stopped on purpose (`stop`): never restart or fail over. Unloaded agents are skipped below anyway;
+  # this also covers one loaded by hand while the stop is meant to hold.
+  [ -f "$STOPPED" ] && return 0
   local svc url strikes prefix=uk.lightbound.gauss
   fallback_active && prefix=uk.lightbound.gauss-fallback
   for svc in backend:http://127.0.0.1:3001/health frontend:http://127.0.0.1:8080/; do
@@ -915,6 +921,48 @@ watch_peers() {
 # gone, and bootstrapping too early fails with error 5, so wait for it.
 unload() { launchctl bootout "$UID_DOMAIN/$1" 2>/dev/null || true; local _; for _ in $(seq 1 20); do loaded "$1" || break; sleep 0.5; done; }
 reload() { unload "$1"; launchctl bootstrap "$UID_DOMAIN" "$2"; } # reload <label> <plist>
+
+# stop / start (GAU-282 cutover): take only the backend and site down, and keep them down. launchctl disable
+# survives logout and reboot (an agent in LaunchAgents would otherwise load again at login); the STOPPED file
+# tells the guard, deploy and failover to leave them alone. The guard, memory service, Argo and the nightly
+# job are not touched. A fallback serving on the same ports is taken down too, so nothing answers :3001.
+services_stop() {
+  local l i
+  mkdir -p "$WATCH_DIR"
+  echo "$(date '+%F %T') by $(deployer)" >"$STOPPED"
+  for l in "${SERVICES[@]}"; do launchctl disable "$UID_DOMAIN/$l" 2>/dev/null || true; unload "$l"; rm -f "$WATCH_DIR/$l.strikes"; done
+  for l in "${FALLBACK_LABELS[@]}"; do loaded "$l" && unload "$l"; done
+  rm -f "$FALLBACK_STATE/active"
+  for l in "${SERVICES[@]}"; do loaded "$l" && { echo "stop: $l is still loaded (launchctl bootout failed)" >&2; event services_stop services "stop failed: $l still loaded"; return 1; }; done
+  # Nothing of ours is loaded; wait (up to 20 s) for the ports to close.
+  for ((i = 0; i < (DEPLOY_WAIT < 20 ? DEPLOY_WAIT : 20); i++)); do [ "$(code http://127.0.0.1:3001/health)" = down ] && break; sleep 1; done
+  if [ "$(code http://127.0.0.1:3001/health)" != down ]; then
+    echo "stop: the agents are unloaded but something still answers http://127.0.0.1:3001/health (a dev run?)." >&2
+    event services_stop services "stopped by hand; :3001 still answers"
+    return 1
+  fi
+  event services_stop services "stopped by hand"
+  echo "Backend and site stopped; they stay stopped after a reboot until: $0 start"
+  echo "Still running: the guard, memory service, Argo and the nightly job."
+}
+
+services_start() {
+  local l i
+  for l in "${SERVICES[@]}"; do
+    [ -f "$AGENTS/$l.plist" ] || { echo "start: no $AGENTS/$l.plist: run '$0 install <checkout-dir>'" >&2; return 1; }
+  done
+  rm -f "$STOPPED"
+  for l in "${SERVICES[@]}"; do
+    launchctl enable "$UID_DOMAIN/$l" 2>/dev/null || true
+    rm -f "$WATCH_DIR/$l.strikes"
+    reload "$l" "$AGENTS/$l.plist" || { echo "start: couldn't load $l" >&2; event services_start services "start failed: $l"; return 1; }
+  done
+  # A fresh set of restarts for the guard, as after `fallback off`.
+  [ -f "$WATCH_KICKS" ] && { grep -Ev '^uk\.lightbound\.gauss-(backend|frontend) ' "$WATCH_KICKS" >"$WATCH_KICKS.tmp" || true; mv "$WATCH_KICKS.tmp" "$WATCH_KICKS"; }
+  for ((i = 0; i < DEPLOY_WAIT; i++)); do [ "$(code http://127.0.0.1:3001/health)" = 200 ] && break; sleep 1; done
+  event services_start services "started by hand"
+  health
+}
 
 # Fallback: a cold standby (built, not loaded, so it costs disk, not memory). Its
 # plists live in FALLBACK_STATE, not LaunchAgents, so a reboot always brings up live.
@@ -952,6 +1000,7 @@ fallback_watch() { # awake guard: text when the standby goes bad, not only once 
 }
 
 fallback_on() { # fallback_on <reason>: swap live for the fallback on the same ports
+  [ -f "$STOPPED" ] && { echo "The services were stopped on purpose ($(cat "$STOPPED" 2>/dev/null)): '$0 start' first." >&2; return 1; }
   fallback_ready || { echo "No fallback prepared: $0 fallback prepare <dir>" >&2; return 1; }
   local sha=$READY_SHA dir=$READY_DIR l
   for l in "${SERVICES[@]}"; do unload "$l"; done
@@ -964,6 +1013,7 @@ fallback_on() { # fallback_on <reason>: swap live for the fallback on the same p
 }
 
 fallback_off() { # back to live; the guard gets a fresh set of restarts for it
+  [ -f "$STOPPED" ] && { echo "The services were stopped on purpose ($(cat "$STOPPED" 2>/dev/null)): '$0 start' brings live back." >&2; return 1; }
   local l; for l in "${FALLBACK_LABELS[@]}"; do unload "$l"; done
   for l in "${SERVICES[@]}"; do
     rm -f "$WATCH_DIR/$l.strikes"
@@ -2634,6 +2684,7 @@ deploy() { # deploy <commit> [fallback-dir]
   local live sha prev level fbdir=${2:-} _
   live=$(live_dir) && [ -d "$live" ] || { echo "No live install ($AGENTS/uk.lightbound.gauss-backend.plist): run install first" >&2; return 1; }
   fallback_active && { echo "The fallback is serving now: fix live and '$0 fallback off' before deploying." >&2; return 1; }
+  [ -f "$STOPPED" ] && { echo "The services were stopped on purpose ($(cat "$STOPPED" 2>/dev/null)): '$0 start' before deploying." >&2; return 1; }
   git -C "$live" fetch -q origin 2>/dev/null || echo "(git fetch failed; using the commits already in $live)"
   sha=$(git -C "$live" rev-parse -q --verify "${1:?usage: $0 deploy <commit> [fallback-dir]}^{commit}") \
     || { echo "Unknown commit '$1' in $live." >&2; return 1; }
@@ -2663,7 +2714,7 @@ deploy() { # deploy <commit> [fallback-dir]
   local dirty; dirty=$(git -C "$live" status --porcelain --untracked-files=no | cut -c4- | grep -Ev '^(data|ml/models)/' || true)
   # Edits under .claude/ or docs/ (agent notes, docs) are saved as patches and restored, not a reason to stop.
   # Anything else, or a rename or delete, still refuses.
-  if [ -n "$dirty" ] && ! printf '%s\n' "$dirty" | grep -Evq '^(\.claude|docs)/'; then
+  if [ -n "$dirty" ] && ! printf '%s\n' "$dirty" | grep -Evc '^(\.claude|docs)/' >/dev/null; then
     local saved="$LOGS/live-local-changes/$(date +%Y%m%d-%H%M%S)" f n=0
     mkdir -p "$saved" && while IFS= read -r f; do
       git -C "$live" diff HEAD -- "$f" >"$saved/$(printf '%s' "$f" | tr '/' '_').patch" \
@@ -3165,6 +3216,7 @@ except Exception:
 
 case "${1:-}" in
   install)
+    [ ! -f "$STOPPED" ] || { echo "The services were stopped on purpose ($(cat "$STOPPED")): '$0 start' first." >&2; exit 1; }
     dir="$(cd "${2:?usage: $0 install <checkout-dir>}" && pwd)"
     install_agents "$dir"
     sleep 8
@@ -3211,6 +3263,13 @@ case "${1:-}" in
     printf 'fallback %s\n' "$(fallback_state | cut -d' ' -f2-)"
     printf 'deploy   %s\n' "$(deploy_state | cut -d' ' -f2-)"
     printf 'backup   %s\n' "$(backup_state | cut -d' ' -f2-)"
+    [ ! -f "$STOPPED" ] || printf 'stopped  on purpose since %s (%s start)\n' "$(cat "$STOPPED")" "$0"
+    ;;
+  stop)
+    services_stop
+    ;;
+  start)
+    services_start
     ;;
   restart)
     # Live runs prebuilt JS (#194): after a checkout, restarting alone would run the old .js. Rebuild first.
@@ -3281,7 +3340,7 @@ case "${1:-}" in
     echo "Gauss services removed. Logs kept in $LOGS."
     ;;
   *)
-    sed -n '2,28p' "$0"
+    sed -n '2,33p' "$0"
     exit 2
     ;;
 esac

@@ -23,6 +23,8 @@
         {"name": "www", "type": "A", "proxied": true, "note": "www redirects to the apex by a Redirect Rule; any DNS-only A to the tailnet here is drift"},
         {"name": "www", "type": "AAAA", "proxied": true},
         {"name": "ops", "type": "A", "value": "100.73.232.74", "note": "operator console on the Mac's tailnet address; DNS-only, never proxied, created by ops-cert.sh"},
+        {"name": "hub", "type": "A", "proxied": true, "note": "GAU-282 hub on the DigitalOcean LON1 VPS: Cloudflare Tunnel (cloudflared on the VPS, outbound only, no inbound port) with a Cloudflare Access app in front. The proxied CNAME to <tunnel-id>.cfargotunnel.com is made by `cloudflared tunnel route dns`, not by argo apply"},
+        {"name": "mesh", "type": "A", "present": true, "note": "GAU-282 mesh meeting point (Nebula lighthouse, Headscale or a Tailscale relay server) on the VPS public IP. DNS-only (grey cloud): the proxy carries only HTTP, the mesh needs UDP. Replace present with the reserved IP as value once the droplet exists"},
         {"name": "@", "type": "TXT", "value": "v=spf1 -all", "note": "RFC 7208: this domain sends no mail"},
         {"name": "_dmarc", "type": "TXT", "match": "tags", "value": "v=DMARC1; p=reject; adkim=s; aspf=s", "note": "RFC 7489: reject anything claiming to be from @lightbound.space"},
         {"name": "@", "type": "MX", "values": ["0 ."], "note": "null MX, RFC 7505: nobody can deliver mail here"},

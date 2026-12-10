@@ -5,16 +5,22 @@
 #   sudo bash bootstrap.sh [--dry-run] [--ref GIT_REF] [--repo URL] [--help]
 #
 # What it does, in order (each step is safe to re-run):
-#   1. packages: git, build tools, ufw, unattended-upgrades
-#   2. Tailscale from its apt repo; joins the tailnet with an auth key you paste at the prompt
-#      (or in TS_AUTHKEY). The key goes to a 0600 file in a temp dir, is passed to tailscale
-#      as file:PATH (never on a command line), and is deleted on exit. It is never logged.
-#   3. Node (the major in .nvmrc) from nodejs.org, checked against its SHASUMS256.txt
+#   1. packages: git, build tools, sqlite3, age, ufw, unattended-upgrades
+#   2. Tailscale from its apt repo; joins the tailnet. Recommended: no key at all. Leave the hidden
+#      prompt empty and `tailscale up` prints a login URL that Josh approves in the admin console
+#      (waits up to 10 min). Alternative: a one-use auth key typed at the hidden prompt (or in
+#      TS_AUTHKEY); it goes to a 0600 file in a temp dir, is passed to tailscale as file:PATH
+#      (never on a command line), and is deleted on exit. No key is ever printed, logged or kept.
+#   3. Node (the exact version in scripts/ops/vps/node-version) from nodejs.org, checked against
+#      its SHASUMS256.txt
 #   4. Go (the toolchain in tools/argo/go.mod) from go.dev, checked against go.dev's sha256
-#   5. service user `gauss` (no login, no sudo); the repo in /opt/gauss/src; npm ci; Argo built from
-#      source into /usr/local/bin/argo
-#   6. /etc/gauss/hub.env (generated secrets, root 0600), systemd units, hub started on 127.0.0.1
-#   7. `tailscale serve` puts the hub on the tailnet over HTTPS (the only way in)
+#   5. service user `gauss` (no login, no sudo); the repo in /opt/gauss/src (a clone made by
+#      cloud-init as root is handed to `gauss` and deepened); npm ci; the web app built
+#      (same-origin); Argo built from source into /usr/local/bin/argo
+#   6. /etc/gauss/hub.env (generated secrets, root 0600; data paths under /var/lib/gauss),
+#      systemd units, hub started on 127.0.0.1
+#   7. `tailscale serve` (HTTPS, tailnet only, the only way in): / = the built web app,
+#      /api, /ws and /health = the hub on 127.0.0.1:3001 (same origin, as on Judith)
 #   8. Argo enrolls as device "vps" on this hub. The relay service is NOT started: run
 #      confirm-peer.sh after you have compared fingerprints
 #   9. firewall: deny all incoming except on tailscale0 (last, after the tailnet works)
@@ -34,7 +40,7 @@ CLEAN=()
 cleanup() { [ ${#CLEAN[@]} -eq 0 ] || rm -rf "${CLEAN[@]}"; unset TS_AUTHKEY; }
 trap cleanup EXIT
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
 
@@ -78,7 +84,7 @@ CODENAME=$( (. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-noble}")
 say "1/9 packages"
 run env DEBIAN_FRONTEND=noninteractive apt-get update -y
 run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  ca-certificates curl gnupg git build-essential python3 ufw unattended-upgrades openssl
+  ca-certificates curl gnupg git build-essential python3 sqlite3 age ufw unattended-upgrades openssl
 run bash -c 'printf "%s\n" "APT::Periodic::Update-Package-Lists \"1\";" "APT::Periodic::Unattended-Upgrade \"1\";" > /etc/apt/apt.conf.d/20auto-upgrades'
 
 # --- 2. Tailscale ------------------------------------------------------------------
@@ -91,38 +97,57 @@ if [ "$DRY" = 1 ] || ! command -v tailscale >/dev/null; then
   run env DEBIAN_FRONTEND=noninteractive apt-get install -y tailscale
 fi
 run systemctl enable --now tailscaled
+TS_LOGIN_WAIT=${TS_LOGIN_WAIT:-600} # seconds to wait for Josh to approve the login URL
+[[ "$TS_LOGIN_WAIT" =~ ^[0-9]+$ ]] || die "TS_LOGIN_WAIT must be a number of seconds"
 if [ "$DRY" = 1 ]; then
-  say "would join the tailnet: auth key from TS_AUTHKEY or a silent prompt, passed as --auth-key=file:<0600 temp file>"
-  run tailscale up --hostname=gauss-hub --accept-dns=false --auth-key=file:/run/gauss-bootstrap/ts-authkey
+  if [ -n "${TS_AUTHKEY:-}" ]; then
+    say "would join the tailnet with the one-use key (TS_AUTHKEY or the hidden prompt), passed as --auth-key=file:<0600 temp file>"
+    run tailscale up --hostname=gauss-hub --accept-dns=false --auth-key=file:/run/gauss-bootstrap/ts-authkey
+  else
+    say "would join the tailnet with no key (recommended): tailscale prints a login URL, Josh approves it in the admin console; waits up to ${TS_LOGIN_WAIT}s for tailscale ip -4"
+    run timeout "$TS_LOGIN_WAIT" tailscale up --hostname=gauss-hub --accept-dns=false
+  fi
 elif tailscale ip -4 >/dev/null 2>&1; then
   say "already on the tailnet ($(tailscale ip -4 | sed -n 1p))"
 else
-  KEYDIR=$(mktemp -d /run/gauss-bootstrap.XXXXXX); CLEAN+=("$KEYDIR")
-  chmod 0700 "$KEYDIR"
-  if [ -z "${TS_AUTHKEY:-}" ]; then
-    [ -t 0 ] || die "no TTY: set TS_AUTHKEY or run from a terminal"
-    read -rsp "Paste the Tailscale auth key (hidden), then Enter: " TS_AUTHKEY; echo
+  if [ -z "${TS_AUTHKEY:-}" ] && [ -t 0 ]; then
+    read -rsp "One-use Tailscale auth key (hidden), or just Enter to log in by URL instead (recommended): " TS_AUTHKEY; echo
   fi
-  [ -n "$TS_AUTHKEY" ] || die "no auth key given"
-  ( umask 077; printf '%s' "$TS_AUTHKEY" > "$KEYDIR/ts-authkey" )
-  unset TS_AUTHKEY
-  tailscale up --hostname=gauss-hub --accept-dns=false "--auth-key=file:$KEYDIR/ts-authkey"
-  rm -rf "$KEYDIR"
+  if [ -n "${TS_AUTHKEY:-}" ]; then
+    KEYDIR=$(mktemp -d /run/gauss-bootstrap.XXXXXX); CLEAN+=("$KEYDIR")
+    chmod 0700 "$KEYDIR"
+    ( umask 077; printf '%s' "$TS_AUTHKEY" > "$KEYDIR/ts-authkey" )
+    unset TS_AUTHKEY
+    tailscale up --hostname=gauss-hub --accept-dns=false "--auth-key=file:$KEYDIR/ts-authkey"
+    rm -rf "$KEYDIR"
+  else
+    unset TS_AUTHKEY
+    say "no key: tailscale prints a login URL below. Send it to Josh to approve (Tailscale admin console); waiting up to ${TS_LOGIN_WAIT}s."
+    # tailscale up blocks until the login is approved; the poll below is the real check.
+    timeout "$TS_LOGIN_WAIT" tailscale up --hostname=gauss-hub --accept-dns=false || true
+    for _ in $(seq 1 30); do tailscale ip -4 >/dev/null 2>&1 && break; sleep 2; done
+    tailscale ip -4 >/dev/null 2>&1 \
+      || die "not on the tailnet after ${TS_LOGIN_WAIT}s: the login was not approved. Run this script again for a fresh URL (or use a one-use key)."
+  fi
+  say "on the tailnet ($(tailscale ip -4 | sed -n 1p))"
 fi
 
 # --- 3. Node -----------------------------------------------------------------------
 say "3/9 Node"
-NODE_MAJOR=26
-if [ -f "$HERE/../../../.nvmrc" ]; then NODE_MAJOR=$(tr -dc '0-9.' < "$HERE/../../../.nvmrc" | cut -d. -f1); fi
-[[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] || die "bad Node major: $NODE_MAJOR"
+# Pinned to the exact version Judith runs, so the hub behaves the same (GAU-282).
+NODE_VER=$(tr -d '[:space:]' < "$HERE/node-version" 2>/dev/null || true)
+[[ "$NODE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "bad or missing $HERE/node-version: '$NODE_VER'"
+# TODO(GAU-282 follow-up): also verify SHASUMS256.txt.sig with gpg against the Node.js release keys,
+# once those keys are pinned in this repo (never fetched at run time). Until then the checksum file
+# comes from the same HTTPS site as the tarball: it catches corruption, not a compromised publisher.
 if [ "$DRY" = 1 ]; then
-  say "would fetch https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/ (linux-${NODE_ARCH}), verify SHA-256 from SHASUMS256.txt, install to /opt/node, link /usr/local/bin/node|npm|npx"
-elif ! { command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" = "$NODE_MAJOR" ]; }; then
+  say "would fetch node-v${NODE_VER}-linux-${NODE_ARCH}.tar.xz from https://nodejs.org/dist/v${NODE_VER}/, verify SHA-256 from SHASUMS256.txt, install to /opt/node, link /usr/local/bin/node|npm|npx"
+elif ! { command -v node >/dev/null && [ "$(node -p 'process.versions.node')" = "$NODE_VER" ]; }; then
   T=$(mktemp -d); CLEAN+=("$T")
-  base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
+  base="https://nodejs.org/dist/v${NODE_VER}"
+  f="node-v${NODE_VER}-linux-${NODE_ARCH}.tar.xz"
   curl -fsSL -o "$T/SHASUMS256.txt" "$base/SHASUMS256.txt"
-  f=$(awk -v a="linux-${NODE_ARCH}.tar.xz" '$2 ~ a"$" {print $2; exit}' "$T/SHASUMS256.txt")
-  [ -n "$f" ] || die "no Node $NODE_MAJOR build for $NODE_ARCH"
+  grep -q " $f\$" "$T/SHASUMS256.txt" || die "nodejs.org lists no $f"
   curl -fsSL -o "$T/$f" "$base/$f"
   (cd "$T" && grep " $f\$" SHASUMS256.txt | sha256sum -c -) || die "Node checksum mismatch"
   rm -rf /opt/node && mkdir -p /opt/node && tar -xJf "$T/$f" -C /opt/node --strip-components=1
@@ -157,42 +182,72 @@ say "5/9 service user, source, build"
 if [ "$DRY" = 1 ] || ! id "$SVC_USER" >/dev/null 2>&1; then
   run useradd --system --home-dir "$DATA" --create-home --shell /usr/sbin/nologin "$SVC_USER"
 fi
-run install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$DATA" "$DATA/mesh" "$DATA/mesh/bundles"
+# Data folders: 0700 (they hold the sign-in and commerce databases after the data move).
+run install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$DATA" "$DATA/mesh" "$DATA/mesh/bundles" "$DATA/auth" "$DATA/commerce" "$DATA/bedrock"
+if [ "$DRY" = 1 ]; then
+  say "if $SRC/.git exists but is not owned by $SVC_USER (cloud-init clones as root): chown -R $SVC_USER:$SVC_USER $SRC (no work is kept there); a shallow clone is deepened"
+fi
 if [ "$DRY" = 1 ] || [ ! -d "$SRC/.git" ]; then
   run install -d -m 0755 -o "$SVC_USER" -g "$SVC_USER" /opt/gauss
   run runuser -u "$SVC_USER" -- git clone --branch "$REF" "$REPO_URL" "$SRC"
 else
-  run runuser -u "$SVC_USER" -- git -C "$SRC" fetch --tags origin
-  run runuser -u "$SVC_USER" -- git -C "$SRC" checkout "$REF"
+  owner=$(stat -c '%U' "$SRC/.git")
+  if [ "$owner" != "$SVC_USER" ] || [ "$(stat -c '%U' "$SRC")" != "$SVC_USER" ]; then
+    say "note: $SRC is owned by $owner (cloud-init clones as root); handing it to $SVC_USER. It holds only the public repo, no work."
+    chown -R "$SVC_USER:$SVC_USER" "$SRC"
+  fi
+  if [ "$(runuser -u "$SVC_USER" -- git -C "$SRC" rev-parse --is-shallow-repository)" = true ]; then
+    say "deepening the shallow clone so any --ref can be checked out"
+    runuser -u "$SVC_USER" -- git -C "$SRC" fetch --unshallow --tags origin
+  fi
+  # A --depth clone also fetches only one branch: widen it so any branch name works.
+  runuser -u "$SVC_USER" -- git -C "$SRC" fetch --tags origin '+refs/heads/*:refs/remotes/origin/*'
+  runuser -u "$SVC_USER" -- git -C "$SRC" checkout "$REF"
+  # A branch name follows the remote; a tag or sha stays where checkout put it.
+  if runuser -u "$SVC_USER" -- git -C "$SRC" symbolic-ref -q HEAD >/dev/null; then
+    runuser -u "$SVC_USER" -- git -C "$SRC" merge --ff-only "origin/$REF"
+  fi
 fi
 as_svc sh -c "cd $SRC && npm ci"
-as_svc sh -c "cd $SRC && npm run -s auth:migrate"
+# The web app, same-origin like Judith's (/api and /ws on the page's own host); served in step 7.
+as_svc sh -c "cd $SRC && VITE_HELIO_PROXY_URL=same-origin npm run -s build"
+# (No auth:migrate here: the hub creates its auth schema on start, at AUTH_DB_PATH from hub.env.)
 run env GOTOOLCHAIN=local GOFLAGS=-trimpath CGO_ENABLED=0 /opt/go/bin/go -C "$SRC/tools/argo" build -o /usr/local/bin/argo .
 run chmod 0755 /usr/local/bin/argo
 
 # --- 6. hub environment and units ---------------------------------------------------
 say "6/9 hub environment and systemd units"
 run install -d -m 0755 "$ETC"
+# hub_settings <fqdn>: the non-secret settings. Data lives under $DATA, never in the checkout.
+hub_settings() {
+  printf '%s\n' "NODE_ENV=production" "PROXY_HOST=127.0.0.1" "PROXY_PORT=3001" "AUTH_REQUIRED=true" \
+    "BETTER_AUTH_URL=https://$1" "ALLOWED_ORIGINS=https://$1" "PASSKEY_RP_ID=$1" "PASSKEY_ORIGINS=https://$1" \
+    "AUTH_DB_PATH=$DATA/auth/auth.db" "COMMERCE_DB_PATH=$DATA/commerce/commerce.db" "GAUSS_BEDROCK_DIR=$DATA/bedrock" \
+    "MESH_STORE_PATH=$DATA/mesh/devices.json" "MESH_BUNDLE_PATH=$DATA/mesh/bundles"
+}
 if [ "$DRY" = 1 ]; then
-  say "would write $ETC/hub.env (0600 root) with generated DEVICE_AUTH_SECRET and BETTER_AUTH_SECRET; values are never printed"
-elif [ ! -f "$ETC/hub.env" ]; then
+  say "would write $ETC/hub.env (0600 root) with generated DEVICE_AUTH_SECRET and BETTER_AUTH_SECRET (values never printed) and:"
+  hub_settings gauss-hub.TAILNET.ts.net | sed 's/^/     /'
+else
   FQDN=$(tailscale status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const n=(JSON.parse(s).Self||{}).DNSName||"";console.log(n.replace(/\.$/,""))})')
   [[ "$FQDN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$ ]] || die "could not read this node's tailnet name (is the tailnet up?)"
-  ( umask 077
-    {
-      echo "NODE_ENV=production"
-      echo "PROXY_HOST=127.0.0.1"
-      echo "PROXY_PORT=3001"
-      echo "AUTH_REQUIRED=true"
-      echo "BETTER_AUTH_URL=https://$FQDN"
-      echo "ALLOWED_ORIGINS=https://$FQDN"
-      echo "MESH_STORE_PATH=$DATA/mesh/devices.json"
-      echo "MESH_BUNDLE_PATH=$DATA/mesh/bundles"
-      echo "DEVICE_AUTH_SECRET=$(openssl rand -hex 32)"
-      echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)"
-    } > "$ETC/hub.env" )
-  chmod 0600 "$ETC/hub.env"
-  say "wrote $ETC/hub.env for $FQDN"
+  if [ ! -f "$ETC/hub.env" ]; then
+    ( umask 077
+      {
+        hub_settings "$FQDN"
+        echo "DEVICE_AUTH_SECRET=$(openssl rand -hex 32)"
+        echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)"
+      } > "$ETC/hub.env" )
+    say "wrote $ETC/hub.env for $FQDN"
+  else
+    # An older hub.env (earlier kit): add any setting it lacks; never change a line it has.
+    added=""
+    while IFS= read -r line; do
+      grep -q "^${line%%=*}=" "$ETC/hub.env" || { printf '%s\n' "$line" >> "$ETC/hub.env"; added="$added ${line%%=*}"; }
+    done < <(hub_settings "$FQDN")
+    [ -z "$added" ] || say "added to $ETC/hub.env:$added"
+  fi
+  chown root:root "$ETC/hub.env"; chmod 0600 "$ETC/hub.env"
 fi
 run install -m 0644 "$HERE/systemd/gauss-hub.service" /etc/systemd/system/gauss-hub.service
 run install -m 0644 "$HERE/systemd/argo-relay.service" /etc/systemd/system/argo-relay.service
@@ -205,9 +260,15 @@ fi
 
 # --- 7. tailnet exposure ------------------------------------------------------------
 say "7/9 tailscale serve (HTTPS, tailnet only)"
-if [ "$DRY" = 1 ]; then
-  run tailscale serve --bg --https=443 http://127.0.0.1:3001
-elif ! tailscale serve --bg --https=443 http://127.0.0.1:3001; then
+# One origin, as on Judith: the page and its API share the tailnet name, so the build stays same-origin.
+serve_all() {
+  run tailscale serve --bg --https=443 --set-path / "$SRC/frontend/dist" &&
+    run tailscale serve --bg --https=443 --set-path /api http://127.0.0.1:3001/api &&
+    run tailscale serve --bg --https=443 --set-path /ws http://127.0.0.1:3001/ws &&
+    run tailscale serve --bg --https=443 --set-path /health http://127.0.0.1:3001/health
+}
+if [ "$DRY" = 0 ] && [ ! -f "$SRC/frontend/dist/index.html" ]; then die "the web app was not built ($SRC/frontend/dist/index.html missing)"; fi
+if ! serve_all; then
   echo "bootstrap: tailscale serve failed. HTTPS must be enabled for the tailnet (Tailscale admin console > DNS > HTTPS Certificates). Enable it and run this script again." >&2
   exit 1
 fi
