@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Nightly encrypted backups of every Gauss store, copied off this host (GAU-301 L4; FMEA FM-29, FM-30;
-# REQ-OPS-019). Judith runs it from the uk.lightbound.gauss-backup LaunchAgent (gauss-services.sh install),
+# REQ-OPS-021). Judith runs it from the uk.lightbound.gauss-backup LaunchAgent (gauss-services.sh install),
 # the hub from scripts/ops/vps/systemd/gauss-backup.timer.
 #
 #   backup-all.sh run    [--dry-run]                     consistent copies -> one age archive + manifest, keep N

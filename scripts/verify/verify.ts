@@ -104,7 +104,7 @@ results.opsTests = step("Ops tests (bash)", "bash", ["scripts/ops/gauss-services
 results.vpsKitTests = step("VPS kit tests (bash)", "bash", ["scripts/ops/vps/vps-kit.test.sh"], { GAUSS_OPS_JUNIT: vpsJunitPath });
 // Sign-in database backup and restore test (FMEA FM-29): throwaway databases only, needs sqlite3.
 results.authBackupTests = step("Auth backup tests (bash)", "bash", ["scripts/ops/auth-backup.test.sh"], { GAUSS_OPS_JUNIT: authBackupJunitPath });
-// Nightly encrypted off-host backups (REQ-OPS-019, FMEA FM-29/FM-30): throwaway stores, ssh stubbed; real age if installed.
+// Nightly encrypted off-host backups (REQ-OPS-021, FMEA FM-29/FM-30): throwaway stores, ssh stubbed; real age if installed.
 results.backupAllTests = step("Backup-all tests (bash)", "bash", ["scripts/ops/backup-all.test.sh"], { GAUSS_OPS_JUNIT: backupAllJunitPath });
 
 // Argo's Go suite (tools/argo, standard library only), short mode as `ARGO_SHORT=1 tools/argo/check.sh`

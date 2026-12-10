@@ -2482,7 +2482,7 @@
       ]
     },
     {
-      "id": "REQ-OPS-019",
+      "id": "REQ-OPS-021",
       "title": "Nightly encrypted off-host backups with a restore drill",
       "statement": "Every Gauss store (sign-in, commerce, mesh, bedrock) shall be backed up nightly by scripts/ops/backup-all.sh: consistent copies (auth-backup.sh, sqlite3 .backup) staged only in a 0700 temporary directory removed on exit, packed into one age archive encrypted to public recipients from a config that the script refuses while any age private key is in its directory, with a manifest of names, sizes, sha256 and row counts only; bedrock incremental with a full archive every full_every runs; the newest N archives kept with the chain back to their full one. `ship` shall copy only ciphertext over ssh with StrictHostKeyChecking=yes to a forced-command receiver (backup-receive.sh) that accepts only valid archive names and age ciphertext, writes atomically, never overwrites and keeps N. `verify --identity` shall run a restore drill (decrypt, sha256 of every file, auth-backup.sh verify, integrity_check, row counts) in a temporary directory. `check` shall fail and the awake guard shall text when the last run or ship is over 30 h old or shipping failed twice in a row.",
       "rationale": "Josh, GAU-301: \"We should have some layers of redundancy for the data flow failovers.\" auth-backup.sh existed but nothing scheduled it, commerce, mesh and bedrock had no backup, and every copy stayed on the same disk (FMEA FM-29 gap).",
