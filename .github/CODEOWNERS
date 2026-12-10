@@ -1,0 +1,34 @@
+# Review routing for Pallas117/Constellation (GAU-289, 9 Dec 2026).
+# GitHub requests a review from these owners on every PR. Required approvals stay at 0 (ruleset
+# "main: pull requests only"), so this routes review; it does not block the merge train by itself.
+#
+# Approval tiers (docs/CONTRIBUTING.md, Linear doc "Approval delegation"):
+#   first review: Ashwin (and Taj, once he has a GitHub account on this repo); Josh sees what they escalate
+#   sensitive paths below: Ashwin first, then Josh has the final word
+# The last matching line wins, so the default comes first.
+
+*                                   @Ashwinkumar006
+
+# Sign-in, roles and sessions
+/backend/auth*.ts                   @Ashwinkumar006 @Pallas117
+/backend/better-auth.ts             @Ashwinkumar006 @Pallas117
+/backend/passkey*.ts                @Ashwinkumar006 @Pallas117
+/backend/rate-limit.ts              @Ashwinkumar006 @Pallas117
+/backend/lib/allowed-origins.ts     @Ashwinkumar006 @Pallas117
+
+# CyberTiger, device trust and the mesh boundary
+/backend/cybertiger/                @Ashwinkumar006 @Pallas117
+/CyberTiger/                        @Ashwinkumar006 @Pallas117
+/backend/device-registry*.ts        @Ashwinkumar006 @Pallas117
+/backend/services/device-registry.ts @Ashwinkumar006 @Pallas117
+/backend/mesh/                      @Ashwinkumar006 @Pallas117
+
+# Deploy, gates, the merge train and repository settings
+/scripts/ops/                       @Ashwinkumar006 @Pallas117
+/scripts/verify/                    @Ashwinkumar006 @Pallas117
+/.github/                           @Pallas117
+/.claude/                           @Pallas117
+
+# Requirements baseline and public website (claims, payments)
+/requirements/                      @Ashwinkumar006 @Pallas117
+/website/                           @Ashwinkumar006 @Pallas117
