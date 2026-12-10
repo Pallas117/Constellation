@@ -116,7 +116,7 @@ function fill(html, name, render) {
 
 /** Fetch a static page and fill its live sections. */
 function pageFiller(request, env) {
-  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=60" }) => {
+  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=30" }) => {
     const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" }));
     if (!asset.ok || !(asset.headers.get("content-type") ?? "").includes("text/html")) return asset;
     let html = await asset.text();
@@ -170,7 +170,7 @@ async function api(request, url, env, ctx) {
         "content-disposition": 'inline; filename="constellation-launches.ics"',
       });
     case "/api/space-weather":
-      return json({ ...envelope("weather"), data: feeds.weather?.data ?? null });
+      return json({ ...envelope("weather"), data: feeds.weather?.data ?? null }, 200, "public, max-age=60");
     case "/api/health": {
       // Pages read only the feeds they show; health reads the rest this release uses too, and says which wait on a
       // setting. source is the commit deployed (wrangler deploy --var SOURCE_SHA:...), so a URL can be matched to its code.
