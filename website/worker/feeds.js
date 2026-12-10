@@ -1,6 +1,9 @@
 // Live feeds for lightbound.space: upcoming launches (The Space Devs Launch Library 2), space weather
-// (NOAA SWPC) and Constellation's events (its public Luma calendar). A cron trigger runs every minute and refreshes each feed into KV when it is due (space weather every 2 minutes; launches every 30 minutes, within Launch Library 2's rate limit; a failed feed is retried at its own cadence, so failures never add writes). Pages and the API only ever read
+// (NOAA SWPC) and Constellation's events (its public Luma calendar). A cron trigger runs every minute and refreshes each feed into KV when it is due (space weather every 2 minutes; launches every 30 minutes, within Launch Library 2's rate limit; a failed feed is retried at its own cadence, so failures never add writes). Pages and the API read
 // KV, so visitor traffic never reaches the upstream services (LL2 allows 15 anonymous calls an hour; see ll2Auth).
+// The one exception is space weather (GAU-293, ≤ ~90 s behind the hub): liveWeather fetches NOAA on request at most
+// once per WEATHER_EDGE_TTL_S per Cloudflare location, through the Workers Cache API, with the cron's KV record as
+// the fallback. Cache entries are not KV writes, so the free plan's 1,000 writes a day still hold.
 // A failed refresh keeps the last good data and records the error; /api/health reports both.
 //
 // For Constellation members (signed in): space news (Spaceflight News API, also run by The Space Devs), UKRI's
@@ -23,6 +26,8 @@ export const SOURCES = Object.freeze({
   launchesFallback: "https://fdo.rocketlaunch.live/json/launches/next/5",
   scales: "https://services.swpc.noaa.gov/products/noaa-scales.json",
   kp: "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+  // The running estimate for the current 3-hour interval, one row a minute (GAU-293: Kp's "as of" time).
+  kp1m: "https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",
   wind: "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
   mag: "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
   news: "https://api.spaceflightnewsapi.net/v4/articles/?limit=12&ordering=-published_at",
@@ -116,19 +121,53 @@ export function normaliseRocketLaunch(json) {
   return items;
 }
 
-export function normaliseWeather({ scales, kp, wind, mag }) {
-  const now = scales?.["0"];
-  if (!now?.G || !now?.S || !now?.R) throw new Error("NOAA scales: no current entry");
+// The same bounds as the hub (shared/policy/freshness.json): a completed interval describes now for 6 h after its
+// start; a running estimate older than 15 min has stopped updating.
+const KP_3H_MAX_AGE_MS = 360 * MIN;
+const KP_1M_MAX_AGE_MS = 15 * MIN;
+
+/** Newest valid running estimate in planetary_k_index_1m.json, or null. */
+function latestKp1m(rows) {
+  if (!Array.isArray(rows)) return null;
+  let best = null;
+  for (const r of rows) {
+    const value = num(r?.estimated_kp ?? r?.kp_index);
+    const at = utc(r?.time_tag);
+    if (value === null || value < 0 || value > 9 || !at) continue;
+    if (!best || Date.parse(at) > Date.parse(best.at)) best = { value, at };
+  }
+  return best;
+}
+
+/**
+ * Kp now, by the hub's rule (backend/adapters/noaa-swpc.ts currentKp): the higher of the running estimate and the
+ * last completed interval. `at` keeps its meaning (the interval start, or the estimate's minute); `asOf` is the
+ * newest running-estimate minute while that estimate is updating, so a current Kp isn't read as 3 h old (GAU-293).
+ */
+export function pickKp(completed, estimate, now) {
+  const recent = completed && now - Date.parse(completed.at) <= KP_3H_MAX_AGE_MS ? completed : null;
+  const updating = estimate && now - Date.parse(estimate.at) <= KP_1M_MAX_AGE_MS ? estimate : null;
+  const asOf = updating?.at ?? null;
+  if (!estimate) return completed ? { ...completed, kind: "planetary-3h", asOf: null } : null;
+  if (!recent) return { ...estimate, kind: "estimated-1m", asOf };
+  if (!updating) return { ...recent, kind: "planetary-3h", asOf: null };
+  return estimate.value > recent.value ? { ...estimate, kind: "estimated-1m", asOf } : { ...recent, kind: "planetary-3h", asOf };
+}
+
+export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = Date.now()) {
+  const current = scales?.["0"];
+  if (!current?.G || !current?.S || !current?.R) throw new Error("NOAA scales: no current entry");
   const level = (o) => {
     const n = Number.parseInt(o?.Scale, 10);
     return Number.isInteger(n) && n >= 0 && n <= 5 ? n : null;
   };
   const scale = (o) => ({ level: level(o), text: clean(o?.Text, 20) || null });
-  const out = { at: utc(`${now.DateStamp}T${now.TimeStamp}`), G: scale(now.G), S: scale(now.S), R: scale(now.R), kp: null, wind: null };
+  const out = { at: utc(`${current.DateStamp}T${current.TimeStamp}`), G: scale(current.G), S: scale(current.S), R: scale(current.R), kp: null, wind: null };
   const last = Array.isArray(kp) ? kp.at(-1) : null;
   const kpValue = num(Array.isArray(last) ? last[1] : last?.Kp);
   const kpAt = utc(Array.isArray(last) ? last[0] : last?.time_tag);
-  if (kpValue !== null && kpValue >= 0 && kpValue <= 9 && kpAt) out.kp = { value: kpValue, at: kpAt };
+  const completed = kpValue !== null && kpValue >= 0 && kpValue <= 9 && kpAt ? { value: kpValue, at: kpAt } : null;
+  out.kp = pickKp(completed, latestKp1m(kp1m), now);
   const w = Array.isArray(wind) ? wind[0] : null;
   const m = Array.isArray(mag) ? mag[0] : null;
   const speed = num(w?.proton_speed);
@@ -345,12 +384,13 @@ const LOADERS = {
       }
     }
   },
-  weather: async (f) => {
+  weather: async (f, env, prev, now = Date.now(), timeoutMs = 10_000) => {
     // The storm scales are required; Kp and solar wind are extras that may be missing.
-    const [scales, kp, wind, mag] = await Promise.allSettled(["scales", "kp", "wind", "mag"].map((k) => fetchJson(SOURCES[k], f)));
-    if (scales.status === "rejected") throw scales.reason;
-    const v = (r) => (r.status === "fulfilled" ? r.value : null);
-    return normaliseWeather({ scales: scales.value, kp: v(kp), wind: v(wind), mag: v(mag) });
+    const names = ["scales", "kp", "kp1m", "wind", "mag"];
+    const got = await Promise.allSettled(names.map((k) => fetchJson(SOURCES[k], f, timeoutMs)));
+    if (got[0].status === "rejected") throw got[0].reason;
+    const [scales, kp, kp1m, wind, mag] = got.map((r) => (r.status === "fulfilled" ? r.value : null));
+    return normaliseWeather({ scales, kp, kp1m, wind, mag }, now);
   },
 };
 
@@ -360,6 +400,68 @@ export async function readFeed(env, name) {
   } catch {
     return null;
   }
+}
+
+// ---- Space weather on request (GAU-293) ----
+// How long one NOAA answer is served from the edge cache. With the browser's max-age=30 on /api/space-weather the
+// worst case is about 60 s behind NOAA's files, against the hub's 20 s poll: within the ~90 s target.
+export const WEATHER_EDGE_TTL_S = 30;
+// A visitor's page waits for this at most; past it the cron's KV record is served instead.
+export const WEATHER_LIVE_TIMEOUT_MS = 4_000;
+// A cache key only (Workers Cache API), never a route: nothing answers this path, and assets 404 it.
+const WEATHER_CACHE_PATH = "/__cache/feed-weather-v1";
+
+let weatherMemo = null; // { rec, until }: this isolate's last answer, so a busy isolate doesn't even ask the cache
+let weatherInflight = null; // one NOAA fetch per isolate at a time
+/** For tests: forget this isolate's memo. */
+export const resetLiveWeather = () => {
+  weatherMemo = null;
+  weatherInflight = null;
+};
+
+/**
+ * The space-weather record for a visitor: NOAA fetched at most once per WEATHER_EDGE_TTL_S per location (isolate
+ * memo, then caches.default), else the cron's KV record. Without an edge cache (tests, local dev) it is the KV
+ * record, as before. The record is honest about where it came from: via "live" (fetchedAt = the NOAA fetch) or via
+ * "kv" (the cron's fetchedAt, and the live attempt's error).
+ */
+export async function liveWeather(env, { origin, ctx, fetchImpl = fetch, now = Date.now(), cache = globalThis.caches?.default } = {}) {
+  if (!cache || !origin) return readFeed(env, "weather");
+  if (weatherMemo && now < weatherMemo.until) return weatherMemo.rec;
+  const key = new Request(new URL(WEATHER_CACHE_PATH, origin).toString());
+  try {
+    const hit = await cache.match(key);
+    if (hit) {
+      const rec = await hit.json();
+      const until = Date.parse(rec?.fetchedAt ?? "") + WEATHER_EDGE_TTL_S * 1000;
+      if (rec?.data && Number.isFinite(until) && now < until) {
+        weatherMemo = { rec, until };
+        return rec;
+      }
+    }
+  } catch {
+    // a cache fault only costs a NOAA fetch
+  }
+  weatherInflight ??= (async () => {
+    let rec;
+    try {
+      const data = await LOADERS.weather(fetchImpl, env, null, now, WEATHER_LIVE_TIMEOUT_MS);
+      rec = { data, fetchedAt: iso(now), attemptAt: iso(now), error: null, via: "live" };
+      const body = new Response(JSON.stringify(rec), { headers: { "content-type": "application/json", "cache-control": `max-age=${WEATHER_EDGE_TTL_S}` } });
+      const put = cache.put(key, body).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(put);
+      else await put;
+    } catch (err) {
+      const kv = await readFeed(env, "weather");
+      rec = kv ? { data: kv.data ?? null, fetchedAt: kv.fetchedAt ?? null, attemptAt: iso(now), error: errorText(err), via: "kv" } : null;
+    }
+    // A failure is remembered as long as a success, so a NOAA outage costs one timeout per isolate per period.
+    weatherMemo = { rec, until: now + WEATHER_EDGE_TTL_S * 1000 };
+    return rec;
+  })().finally(() => {
+    weatherInflight = null;
+  });
+  return weatherInflight;
 }
 
 // KV's minimum edge cache (Cloudflare KV docs): visitors see a write within about 30 s instead of the 60 s default.

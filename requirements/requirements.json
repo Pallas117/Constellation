@@ -623,13 +623,15 @@
     {
       "id": "REQ-SEC-002",
       "title": "Upstream courtesy",
-      "statement": "Adapters shall poll no faster than these minimum intervals: NOAA, JAXA, LASP and GOES 60 s; ESA 10 s; SWPC products 2 min; MMS and Kyoto Dst 10 min; and after consecutive failures a source shall wait 10 s, doubling to at most 10 min, before its next attempt.",
+      "statement": "Adapters shall poll no faster than these minimum intervals: NOAA and GOES 20 s, as conditional GETs (If-None-Match / If-Modified-Since) so an unchanged file costs a bodiless 304; JAXA and LASP 60 s; ESA 10 s; SWPC products 2 min; MMS and Kyoto Dst 10 min; and after consecutive failures a source shall wait 10 s, doubling to at most 10 min, before its next attempt.",
       "rationale": "Public APIs (NOAA, CDAWeb) rate-limit abusive clients. Intervals are the cadence constants NOAA_MS, ESA_MS, JAXA_MS, MMS_MS, LASP_MS, GOES_MS, KYOTO_DST_MS and SWPC_PRODUCTS_MS, and BACKOFF_BASE_MS and BACKOFF_MAX_MS, in backend/worker/ingest-loop.ts.",
       "parent": "GAU-44",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
-        "throttles NOAA fetches to once per 60s while worker ticks every 5s",
+        "throttles NOAA and GOES fetches to once per 20 s while worker ticks every 5s",
+        "SWPC conditional GET: sends the validators back and reuses the parsed body on 304",
+        "SWPC conditional GET: no validators, nothing stored; errors name the product; other hosts refused",
         "allows MMS survey fetch on each 5s cadence boundary",
         "a source that keeps failing backs off (10 s doubling to 10 min) and logs once per run, then recovers"
       ]

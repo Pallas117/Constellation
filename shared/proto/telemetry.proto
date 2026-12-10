@@ -198,6 +198,8 @@ message CanonicalPoint {
     optional string kp_kind = 5;
     optional string kp_observed_at = 6;
     optional string dst_observed_at = 7;
+    // Newest running-estimate minute while it is updating: kp is current as of then (GAU-293).
+    optional string kp_as_of = 8;
   }
   Indices indices = 8;
 

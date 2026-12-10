@@ -46,6 +46,7 @@ const full: Full<CanonicalSpaceWeatherPoint> = {
     dstDerivedFrom: ["solarWind.speed", "magneticField.z", "solarWind.dynamicPressure"],
     kpKind: "estimated-1m",
     kpObservedAt: "2026-10-31T03:59:00Z",
+    kpAsOf: "2026-10-31T03:59:00Z",
     dstObservedAt: "2026-10-31T03:00:00Z",
   },
   derived: [{ field: "velocity", method: "gse-from-speed-angles", derivedFrom: ["speed", "lon", "lat"] }],

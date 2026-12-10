@@ -405,6 +405,7 @@
               "dstDerivedFrom": { "type": "array", "items": { "type": "string" }, "description": "Fields dst was derived from; empty when measured" },
               "kpKind": { "enum": ["estimated-1m", "planetary-3h"], "description": "estimated-1m is current; planetary-3h lags up to 3 h" },
               "kpObservedAt": { "type": ["string", "null"], "format": "date-time", "description": "When the Kp value was observed, UTC" },
+              "kpAsOf": { "type": ["string", "null"], "format": "date-time", "description": "Newest NOAA running-estimate minute while it is updating: the Kp value is current as of then, UTC (GAU-293)" },
               "dstObservedAt": { "type": ["string", "null"], "format": "date-time", "description": "Hour of the measured Kyoto Dst; absent when dst is modelled" }
             }
           },

@@ -1355,6 +1355,11 @@
                       "oneof": [
                         "dstObservedAt"
                       ]
+                    },
+                    "_kpAsOf": {
+                      "oneof": [
+                        "kpAsOf"
+                      ]
                     }
                   },
                   "fields": {
@@ -1401,6 +1406,13 @@
                     "dstObservedAt": {
                       "type": "string",
                       "id": 7,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpAsOf": {
+                      "type": "string",
+                      "id": 8,
                       "options": {
                         "proto3_optional": true
                       }

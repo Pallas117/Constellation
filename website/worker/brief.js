@@ -98,7 +98,7 @@ function weatherSection(rec, now, isConfigured) {
   if (w) {
     const line = (title, detail, url) => items.push({ title, detail, url, when: { kind: "text", text: stamp(w.at ?? rec.fetchedAt) }, source: "NOAA Space Weather Prediction Center", fetchedAt: rec.fetchedAt });
     line(`NOAA scales: ${["G", "S", "R"].map((k) => `${k}${w[k]?.level ?? "?"}`).join(" · ")}`, weatherSummary(w), SOURCES.scales);
-    if (w.kp) line(`Planetary Kp${NB}${w.kp.value.toFixed(1)}`, `3-hour interval from ${stamp(w.kp.at)}. Kp 5 or more is a geomagnetic storm.`, SOURCES.kp);
+    if (w.kp) line(`Planetary Kp${NB}${w.kp.value.toFixed(1)}`, w.kp.kind === "estimated-1m" ? `Running estimate for the current 3-hour interval, ${stamp(w.kp.at)}. Kp 5 or more is a geomagnetic storm.` : `3-hour interval from ${stamp(w.kp.at)}.${w.kp.asOf ? ` Still current at ${stamp(w.kp.asOf)}.` : ""} Kp 5 or more is a geomagnetic storm.`, SOURCES.kp);
     if (w.wind && w.wind.speed !== null) line(`Solar wind ${Math.round(w.wind.speed)}${NB}km/s at L1`, w.wind.bz !== null ? `Bz ${w.wind.bz > 0 ? "+" : ""}${w.wind.bz}${NB}nT (GSM).` : "", SOURCES.wind);
   }
   return {

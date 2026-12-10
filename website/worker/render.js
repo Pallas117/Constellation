@@ -148,6 +148,14 @@ export function renderEvents(rec, now = Date.now(), tz = "UTC") {
     (rec?.fetchedAt ? `<p class="src">Source: the Constellation calendar on Luma · updated ${esc(at(rec.fetchedAt))} · ${local ? `times in ${esc(zoneLabel(tz))}, daylight saving included, and UTC; venues are on each event page` : "times UTC; venues and local times are on each event page"}.</p>` : "");
 }
 
+/** What the Kp value covers (GAU-293): the running estimate's minute, or the completed interval and, while NOAA's
+ * running estimate is updating, the minute that confirmed it is still the current value. */
+export function kpWhen(kp) {
+  const t = (v) => `${hhmm(new Date(v))} UTC`;
+  if (kp.kind === "estimated-1m") return `Running estimate for the current 3-hour interval, ${t(kp.at)}.`;
+  return `3-hour interval from ${t(kp.at)}.${kp.asOf ? ` Still current at ${t(kp.asOf)}.` : ""}`;
+}
+
 /** Constellation page: space weather in detail. */
 export function renderWeather(rec, now = Date.now()) {
   const s = feedState("weather", rec, now);
@@ -157,7 +165,7 @@ export function renderWeather(rec, now = Date.now()) {
   const scale = (k, name) =>
     `<article class="tile"><h3 class="label">${esc(name)}</h3><p class="${`big ${levelClass(w[k].level)}`.trim()}">${k}${w[k].level ?? "?"}</p><p class="m">${esc(w[k].text ?? "unknown")}</p></article>`;
   const kp = w.kp
-    ? `<article class="tile"><h3 class="label">Planetary Kp index</h3><p class="big">${esc(w.kp.value.toFixed(1))}</p><p class="m">3-hour interval from ${esc(hhmm(new Date(w.kp.at)))} UTC. Kp 5 or more is a geomagnetic storm.</p></article>`
+    ? `<article class="tile"><h3 class="label">Planetary Kp index</h3><p class="big">${esc(w.kp.value.toFixed(1))}</p><p class="m">${esc(kpWhen(w.kp))} Kp 5 or more is a geomagnetic storm.</p></article>`
     : "";
   const speed = w.wind?.speed;
   const travel = speed > 0 ? ` · at this speed it reaches Earth in about ${Math.round(L1_KM / speed / 60)} min` : "";

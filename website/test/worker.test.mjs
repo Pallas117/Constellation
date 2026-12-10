@@ -6,7 +6,7 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../worker/index.js";
-import { FEEDS, feedState, launchesSource, ll2Auth, normaliseEvents, normaliseLaunches, normaliseNews, normaliseProgrammes, normaliseRocketLaunch, normaliseUkri, normaliseUksa, normaliseWeather, parseCsv, programmesUrl, readFeed, refreshFeeds } from "../worker/feeds.js";
+import { FEEDS, WEATHER_EDGE_TTL_S, feedState, launchesSource, liveWeather, ll2Auth, normaliseEvents, normaliseLaunches, normaliseNews, normaliseProgrammes, normaliseRocketLaunch, normaliseUkri, normaliseUksa, normaliseWeather, parseCsv, pickKp, programmesUrl, readFeed, refreshFeeds, resetLiveWeather } from "../worker/feeds.js";
 import { countdown, esc, renderConstellationDoor, renderEventIcs, renderEvents, renderGaussDoor, renderIcs, renderLaunches, renderWeather, whenText } from "../worker/render.js";
 import { SECURITY_HEADERS } from "../worker/headers.js";
 import { FILM_HINTS, filmWanted, stillOnly } from "../worker/film.js";
@@ -58,16 +58,105 @@ test("launches: Launch Library 2 records become small, display-ready items", () 
 });
 
 test("space weather: NOAA scales, Kp and solar wind; NOAA times are UTC whatever the machine's time zone", () => {
-  const w = normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag") });
+  const w = normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag") }, RECORDED_AT);
   assert.deepEqual(w.G, { level: 0, text: "none" });
   assert.equal(w.at, "2026-10-17T12:52:00.000Z");
-  assert.deepEqual(w.kp, { value: 0.67, at: "2026-10-17T09:00:00.000Z" });
+  assert.deepEqual(w.kp, { value: 0.67, at: "2026-10-17T09:00:00.000Z", kind: "planetary-3h", asOf: null }, "no running estimate: no asOf");
   assert.deepEqual(w.wind, { speed: 431, bz: 2, bt: 6, at: "2026-10-17T12:45:00.000Z" });
   // Older array-of-arrays Kp format, and missing extras.
   const old = normaliseWeather({ scales: fixture("scales"), kp: [["time_tag", "Kp"], ["2026-10-17 09:00:00.000", "3.33"]], wind: null, mag: null });
   assert.equal(old.kp.value, 3.33);
   assert.equal(old.wind, null);
   assert.throws(() => normaliseWeather({ scales: {} }), /no current entry/);
+});
+
+test("space weather Kp (GAU-293): the hub's max() rule, with asOf = the updating running estimate's minute", () => {
+  const w = normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), kp1m: fixture("kp1m"), wind: null, mag: null }, RECORDED_AT);
+  // 09-12 UT completed at 0.67; the 12:52 running estimate (0.33) is lower, so 0.67 stands, current as of 12:52.
+  assert.deepEqual(w.kp, { value: 0.67, at: "2026-10-17T09:00:00.000Z", kind: "planetary-3h", asOf: "2026-10-17T12:52:00.000Z" });
+  const done = { value: 3.33, at: "2026-10-17T09:00:00.000Z" };
+  const est = (value, at = "2026-10-17T12:52:00.000Z") => ({ value, at });
+  assert.deepEqual(pickKp(done, est(5.67), RECORDED_AT), { value: 5.67, at: "2026-10-17T12:52:00.000Z", kind: "estimated-1m", asOf: "2026-10-17T12:52:00.000Z" }, "a rise shows before the interval completes");
+  assert.equal(pickKp(done, est(5.67, "2026-10-17T12:30:00.000Z"), RECORDED_AT).kind, "planetary-3h", "an estimate 30 min old has stopped updating");
+  assert.equal(pickKp(done, est(5.67, "2026-10-17T12:30:00.000Z"), RECORDED_AT).asOf, null);
+  assert.equal(pickKp({ value: 6, at: "2026-10-17T03:00:00.000Z" }, est(1), RECORDED_AT).value, 1, "a completed value 10 h old no longer applies");
+  assert.match(renderWeather({ data: w, fetchedAt: new Date(RECORDED_AT).toISOString() }, RECORDED_AT), /3-hour interval from 09:00 UTC\. Still current at 12:52 UTC\./);
+  const rising = { data: { ...w, kp: pickKp(done, est(5.67), RECORDED_AT) }, fetchedAt: new Date(RECORDED_AT).toISOString() };
+  assert.match(renderWeather(rising, RECORDED_AT), /Running estimate for the current 3-hour interval, 12:52 UTC\./);
+});
+
+// ---- Space weather on request, through the edge cache (GAU-293) ----
+// A Workers Cache API stand-in: entries keyed by URL, expiring by their max-age, like caches.default.
+function edgeCache(clock) {
+  const store = new Map();
+  return {
+    store,
+    async match(req) {
+      const e = store.get(String(req.url ?? req));
+      return e && clock() < e.until ? new Response(e.body, { headers: e.headers }) : undefined;
+    },
+    async put(req, res) {
+      const age = Number(/max-age=(\d+)/.exec(res.headers.get("cache-control") ?? "")?.[1] ?? 0);
+      store.set(String(req.url ?? req), { body: await res.text(), headers: res.headers, until: clock() + age * 1000 });
+    },
+  };
+}
+const SITE = "https://lightbound.space";
+
+test("live weather: NOAA at most once per edge TTL, from the isolate memo or the edge cache; nothing written to KV", async () => {
+  resetLiveWeather();
+  let now = RECORDED_AT;
+  const cache = edgeCache(() => now);
+  let puts = 0;
+  const kv = memoryKV();
+  const env = { LIVE: { get: (...a) => kv.get(...a), put: (...a) => (puts++, kv.put(...a)) } };
+  const f = makeFetch();
+  const opts = () => ({ origin: SITE, fetchImpl: f, now, cache });
+  const first = await liveWeather(env, opts());
+  assert.equal(first.via, "live");
+  assert.equal(first.fetchedAt, new Date(RECORDED_AT).toISOString(), "fetchedAt is the NOAA fetch, not a cron run");
+  assert.equal(first.data.kp.asOf, "2026-10-17T12:52:00.000Z");
+  assert.equal(f.calls.length, 5, "scales, Kp, running Kp, wind, mag");
+  now += 10_000;
+  await liveWeather(env, opts());
+  assert.equal(f.calls.length, 5, "same isolate within the TTL: memo");
+  resetLiveWeather(); // another isolate in the same location
+  assert.equal((await liveWeather(env, opts())).fetchedAt, first.fetchedAt, "edge-cache hit");
+  assert.equal(f.calls.length, 5);
+  now = RECORDED_AT + WEATHER_EDGE_TTL_S * 1000 + 1;
+  const next = await liveWeather(env, opts());
+  assert.equal(f.calls.length, 10, "refetched once the TTL has passed");
+  assert.equal(next.fetchedAt, new Date(now).toISOString());
+  assert.ok(WEATHER_EDGE_TTL_S <= 45, "with the browser's 30 s, worst case stays within ~90 s of NOAA");
+  assert.equal(puts, 0, "the free plan's KV write budget is untouched");
+  // Concurrent visitors share one fetch.
+  resetLiveWeather();
+  now += WEATHER_EDGE_TTL_S * 1000 + 1;
+  await Promise.all([liveWeather(env, opts()), liveWeather(env, opts()), liveWeather(env, opts())]);
+  assert.equal(f.calls.length, 15);
+});
+
+test("live weather: NOAA failing serves the cron's KV record, labelled via kv with its own fetchedAt and the error", async () => {
+  resetLiveWeather();
+  const env = { LIVE: memoryKV() };
+  await refreshFeeds(env, { fetchImpl: makeFetch(), now: RECORDED_AT });
+  const now = RECORDED_AT + 90_000;
+  const cache = edgeCache(() => now);
+  const rec = await liveWeather(env, { origin: SITE, fetchImpl: makeFetch({ scales: 503 }), now, cache });
+  assert.equal(rec.via, "kv");
+  assert.equal(rec.fetchedAt, new Date(RECORDED_AT).toISOString(), "the KV copy's own time, never now");
+  assert.equal(rec.error, "services.swpc.noaa.gov HTTP 503");
+  assert.equal(rec.data.G.level, 0);
+  assert.equal(cache.store.size, 0, "a failure is never put in the edge cache");
+  const down = makeFetch({ scales: 503 });
+  await liveWeather(env, { origin: SITE, fetchImpl: down, now: now + 5_000, cache });
+  assert.equal(down.calls.length, 0, "the failure is remembered for the TTL: one timeout per isolate per period");
+  // No edge cache (node tests, local dev): KV only, no upstream call.
+  resetLiveWeather();
+  const none = makeFetch();
+  assert.equal((await liveWeather(env, { origin: SITE, fetchImpl: none, now, cache: undefined })).fetchedAt, new Date(RECORDED_AT).toISOString());
+  assert.equal(none.calls.length, 0);
+  resetLiveWeather();
 });
 
 // ---- The cron refresh ----
@@ -80,10 +169,10 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const first = await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT });
   assert.deepEqual(core(first), { launches: "updated", weather: "updated", events: "updated" });
   assert.deepEqual([first.news, first.ukri, first.uksa, first.programmes], ["updated", "updated", "updated", "not configured"]);
-  assert.equal(f.calls.length, 9, "six for the public pages, three for members (news, UKRI, UKSA)");
+  assert.equal(f.calls.length, 10, "seven for the public pages (five NOAA), three for members (news, UKRI, UKSA)");
   assert.equal((await readFeed(env, "launches")).data.length, 10);
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 1 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
-  assert.equal(f.calls.length, 9, "no upstream calls while fresh");
+  assert.equal(f.calls.length, 10, "no upstream calls while fresh");
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 2 minutes");
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 15 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
@@ -315,6 +404,30 @@ test("film route: the home page drops the film for Save-Data and low memory, in 
   }
   const gauss = await call("/gauss/");
   assert.equal(gauss.headers.get("accept-ch"), null, "only pages with the film ask for hints");
+});
+
+test("routes: /api/space-weather is served through the edge cache, browser max-age 30 s, with security headers (GAU-293)", async () => {
+  resetLiveWeather();
+  const realCaches = globalThis.caches;
+  const cache = edgeCache(() => Date.now());
+  globalThis.caches = { default: cache };
+  const f = makeFetch({}, { shiftTo: Date.now() });
+  globalThis.fetch = f;
+  try {
+    const res = await send(env, new Request(`${SITE}/api/space-weather`));
+    assert.equal(res.headers.get("cache-control"), "public, max-age=30");
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(res.headers.get(k), v, k);
+    const body = await res.json();
+    assert.equal(body.via, "live");
+    assert.equal(body.state, "live");
+    assert.deepEqual(f.calls.toSorted(), ["kp", "kp1m", "mag", "scales", "wind"], "only NOAA, one call per product");
+    assert.deepEqual([...cache.store.keys()], [`${SITE}/__cache/feed-weather-v1`]);
+    assert.equal((await send(env, new Request(`${SITE}/__cache/feed-weather-v1`))).status, 404, "the cache key is not a route");
+  } finally {
+    globalThis.caches = realCaches;
+    globalThis.fetch = realFetch;
+    resetLiveWeather();
+  }
 });
 
 test("routes: API, calendar, health, errors", async () => {

@@ -1,7 +1,7 @@
 import { checkChannelRows, checkProtonSpectrum } from "../lib/sense-checks.js";
 import { XRAY_BAND, flareClass } from "../physics/noaa-scales.js";
 import type { DataSource, ParticleReading, SenseCheck, SourceStatus, XrayReading } from "../types.js";
-import { SWPC_ORIGIN } from "./swpc-fetch.js";
+import { fetchSwpcJsonConditional, SWPC_ORIGIN } from "./swpc-fetch.js";
 import { freshnessMs } from "../../shared/policy/freshness.js";
 
 const SOURCE: DataSource = "goes-swpc";
@@ -131,11 +131,8 @@ export function freshXray(reading: XrayReading | null, nowMs: number): XrayReadi
 }
 
 async function fetchJson(url: string, label: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!response.ok) {
-    throw new Error(`GOES ${label} feed returned HTTP ${response.status}`);
-  }
-  return response.json();
+  // Conditional GET (GAU-293): polled every 20 s; GOES files change every 1-5 min, so most polls are 304s.
+  return fetchSwpcJsonConditional(url, `GOES ${label} feed`);
 }
 
 export async function fetchGoesParticles(nowMs = Date.now()): Promise<GoesParticleReadout | null> {
