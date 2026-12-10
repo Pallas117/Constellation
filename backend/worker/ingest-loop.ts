@@ -12,14 +12,14 @@ import { fetchSwpcProducts, type SwpcProducts } from "../adapters/swpc-products.
 import { checkFieldMagnitude, checkPlasmaTracking, compareScales, expireCheck, fieldSampleProblem } from "../lib/sense-checks.js";
 import { currentKpReading, geomagneticStorm, radiationStorm, radioBlackout } from "../physics/noaa-scales.js";
 import { getJaxaStatus, probeJaxaCatalog } from "../adapters/jaxa-erg.js";
-import { fetchKyotoDst, freshDst, getKyotoDstStatus, type DstReading } from "../adapters/kyoto-dst.js";
+import { fetchKyotoDst, freshDst, getKyotoDstStatus, measuredDstTrend, type DstReading } from "../adapters/kyoto-dst.js";
 import { fetchMmsCdawebSamples, getMmsCdawebStatus } from "../adapters/mms-cdaweb.js";
 import { fetchMmsBurstWindows, getMmsLaspStatus } from "../adapters/mms-lasp.js";
 import { fetchNoaaReadout, getNoaaStatus, type KpReading, type NOAAReadout } from "../adapters/noaa-swpc.js";
-import { arrivingNow, type L1Sample } from "../adapters/rtsw-series.js";
+import { arrivingNow, imfWindow, type L1Sample, type MagSample } from "../adapters/rtsw-series.js";
 import { gseToGsm, magnitude } from "../physics/coordinates.js";
 import { auroraGridKey, buildAuroraGrid } from "../physics/healpix.js";
-import { computeCanonicalPoint, type MhdInput } from "../physics/mhd-nowcast.js";
+import { computeCanonicalPoint, holdStormTier, type MhdInput, type TierHold } from "../physics/mhd-nowcast.js";
 import {
   computeMMSReconnectionVector,
   withinSkewWindow,
@@ -54,9 +54,15 @@ import type {
 export const TICK_MS = 5000;
 export const BACKOFF_BASE_MS = 10_000;
 export const BACKOFF_MAX_MS = 10 * 60 * 1000;
-/** Wait before the next attempt after `runs` consecutive failures: 10 s, 20 s, 40 s ... capped at 10 min. */
-export function backoffMs(runs: number): number {
-  return Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, runs - 1));
+/**
+ * Per-source cap on the retry wait (GAU-293). L1 solar wind drives the storm tier and goes stale in
+ * 15 min, so after a hotspot outage NOAA is retried at its normal 60 s poll, never left for 10 min.
+ * That is no more load on NOAA than a healthy poll (REQ-SEC-002 courtesy holds).
+ */
+export const BACKOFF_CAP_MS: Readonly<Record<string, number>> = { noaa: 60_000 };
+/** Wait before the next attempt after `runs` consecutive failures: 10 s, 20 s, 40 s ... capped at 10 min (or the stage cap). */
+export function backoffMs(runs: number, capMs = BACKOFF_MAX_MS): number {
+  return Math.min(capMs, BACKOFF_BASE_MS * 2 ** Math.max(0, runs - 1));
 }
 const NOAA_MS = 60000;
 const ESA_MS = 10000;
@@ -160,6 +166,10 @@ export class IngestionWorker {
    * keeps arriving at Earth for one travel time (~45 min) after an L1 outage.
    */
   private l1Series: L1Sample[] = [];
+  /** The active spacecraft's IMF minutes, ahead of the paired series (GAU-293). */
+  private magSeries: MagSample[] = [];
+  /** Storm-tier hysteresis state (GAU-293). */
+  private tierHold: TierHold | null = null;
   /**
    * NOAA Kp, kept apart from the L1 readout: Kp comes from ground magnetometers, so an L1 data gap
    * must not make the geomagnetic level unknown. Its own 6 h age limit still applies (noaa-scales).
@@ -289,7 +299,7 @@ export class IngestionWorker {
     } catch (error) {
       const runs = (this.failures.get(stage) ?? 0) + 1;
       this.failures.set(stage, runs);
-      const waitMs = backoffMs(runs);
+      const waitMs = backoffMs(runs, BACKOFF_CAP_MS[stage] ?? BACKOFF_MAX_MS);
       this.backoffUntil.set(stage, this.now() + waitMs);
       if (runs === 1 || runs % 10 === 0) {
         const reason = error instanceof Error ? error.message : String(error);
@@ -336,6 +346,8 @@ export class IngestionWorker {
         // Measured Kyoto Dst while it is under 2 h old; otherwise the nowcast's labelled model
         // estimate (O'Brien & McPherron) takes over. GAU-116.
         dst: freshDst(this.kyotoDst, Date.parse(timestamp)),
+        // Trend from two measured Kyoto hours only, never a 5 s step between ticks (GAU-293).
+        dstSlopeNtPerHr: measuredDstTrend(this.kyotoDst, Date.parse(timestamp)),
       };
     }
     // No current readout: carry the last point's measured values (already GSM), flagged by
@@ -357,6 +369,8 @@ export class IngestionWorker {
       // the last point's Kp of whatever age (GAU-232).
       kp: currentKpReading(this.kpReading, Date.parse(timestamp))?.value ?? null,
       dst: freshDst(this.kyotoDst, Date.parse(timestamp)),
+      // Trend from two measured Kyoto hours only, never a 5 s step between ticks (GAU-293).
+      dstSlopeNtPerHr: measuredDstTrend(this.kyotoDst, Date.parse(timestamp)),
     };
   }
 
@@ -537,6 +551,8 @@ export class IngestionWorker {
             if (!result) return;
             this.noaa = result;
             if (result.series?.length) this.l1Series = result.series;
+            // Replaced on every fetch: an earlier fetch's or spacecraft's minutes must not linger (GAU-293).
+            this.magSeries = result.magSeries ?? [];
           }),
         );
       }
@@ -636,6 +652,8 @@ export class IngestionWorker {
     // The solar wind reaching Earth now, from the L1 history one travel time back.
     const arriving = arrivingNow(this.l1Series, Date.parse(nowIso), gseToGsm);
     mhdInput.atEarth = arriving ? { speed: arriving.speed, bzGsm: arriving.bz, pdyn: arriving.dynamicPressure } : null;
+    // The storm tier is judged on 30 min of IMF, not one minute (GAU-293); only with a current readout.
+    mhdInput.imfWindow = this.noaa ? imfWindow(this.magSeries, this.l1Series, Date.parse(nowIso), gseToGsm) : null;
 
     const { point } = await this.timing.time("nowcast", () =>
       computeCanonicalPoint(
@@ -647,6 +665,14 @@ export class IngestionWorker {
     );
     point.spacecraft = this.noaa?.spacecraft ?? this.latestCanonical?.spacecraft;
     point.arriving = arriving;
+    // Storm tier (GAU-293): unknown without a current L1 measurement (REQ-DI-001), never judged on
+    // carried-forward values; otherwise it rises at once and drops only after 15 min below its threshold.
+    const tierMeasuredMs = Date.parse(this.noaa?.magObservedAt ?? this.noaa?.timestamp ?? "");
+    const tierHeld = holdStormTier(this.tierHold, tier === 3 ? "unknown" : point.alerts.stormTier, tierMeasuredMs);
+    this.tierHold = tierHeld.hold;
+    point.alerts.stormTier = tierHeld.tier;
+    if (tierHeld.tier === "unknown") point.alerts.reason = "No current L1 measurement: storm tier unknown";
+    else if (tierHeld.held) point.alerts.reason = `Held at ${tierHeld.tier} until its condition has been clear for 15 min; now: ${point.alerts.reason}`;
     const kpShown = currentKpReading(this.kpReading, Date.parse(nowIso));
     if (kpShown) {
       point.indices.kpKind = kpShown.kind;
@@ -657,7 +683,9 @@ export class IngestionWorker {
 
     const densityCheck = this.noaa?.densityCheck ?? null;
     point.densityCheck = densityCheck;
-    if (densityCheck) {
+    // Only when the operational spacecraft is the odd one out (GAU-293): a third spacecraft that
+    // disagrees with two that agree is reported in densityCheck but does not lower confidence.
+    if (densityCheck && densityCheck.activeIsOutlier !== false) {
       // Two L1 spacecraft disagree: the true density is somewhere between them.
       const lower = Math.min(densityCheck.density, densityCheck.referenceDensity, point.solarWind.density);
       const upper = Math.max(densityCheck.density, densityCheck.referenceDensity, point.solarWind.density);

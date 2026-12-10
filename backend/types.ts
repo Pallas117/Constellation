@@ -103,6 +103,12 @@ export interface DensityDisagreement {
   referenceDensity: number;
   ratio: number;
   minutes: number;
+  /**
+   * True when the operational spacecraft is the odd one out: it disagrees with every other
+   * spacecraft that could be compared (with only one other, there is no tie-breaker, so true).
+   * False when another spacecraft agrees with it and `reference` is the outlier (GAU-293).
+   */
+  activeIsOutlier?: boolean;
 }
 
 export interface CanonicalSpaceWeatherPoint {
@@ -166,7 +172,7 @@ export interface CanonicalSpaceWeatherPoint {
   };
   alerts: {
     /** Bz-driven geomagnetic nowcast (mhd-nowcast stormTier). */
-    stormTier: "quiet" | "watch" | "warning" | "severe";
+    stormTier: "unknown" | "quiet" | "watch" | "warning" | "severe";
     reason: string;
     /** NOAA S-scale from GOES ≥10 MeV protons: the radiation stream (bit errors, detector hits). */
     radiation?: ScaleReading;
