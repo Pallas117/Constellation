@@ -14,6 +14,8 @@ export interface DstReading {
   dst: number;
   /** Start of the hour the value describes (UTC). */
   timestamp: string;
+  /** The newest valid value before this one, for the measured Dst trend (GAU-293). */
+  previous?: { dst: number; timestamp: string } | null;
 }
 
 let latestStatus: SourceStatus = {
@@ -30,11 +32,10 @@ function timeTagMs(tag: unknown): number {
   return Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(tag) ? tag : `${tag}Z`);
 }
 
-/** Newest row with a finite Dst in a physical range; fill and non-numeric rows are skipped. */
-export function pickLatestDst(data: unknown): DstReading | null {
-  if (!Array.isArray(data)) return null;
-  let best: DstReading | null = null;
-  let bestMs = -Infinity;
+/** Valid rows, oldest first: finite Dst in a physical range; fill and non-numeric rows skipped. */
+function validDstRows(data: unknown): DstReading[] {
+  if (!Array.isArray(data)) return [];
+  const rows: { dst: number; ms: number }[] = [];
   for (const row of data) {
     if (!row || typeof row !== "object" || Array.isArray(row)) continue;
     const rec = row as Record<string, unknown>;
@@ -44,11 +45,45 @@ export function pickLatestDst(data: unknown): DstReading | null {
       : typeof rec.dst === "string" && rec.dst.trim() !== "" ? Number(rec.dst)
       : Number.NaN;
     const ms = timeTagMs(rec.time_tag);
-    if (!Number.isFinite(dst) || dst < -2000 || dst > 500 || !Number.isFinite(ms) || ms <= bestMs) continue;
-    bestMs = ms;
-    best = { dst, timestamp: new Date(ms).toISOString() };
+    if (!Number.isFinite(dst) || dst < -2000 || dst > 500 || !Number.isFinite(ms)) continue;
+    rows.push({ dst, ms });
   }
-  return best;
+  // Stable sort: for a repeated hour the first row in the feed is kept, as before.
+  rows.sort((a, b) => a.ms - b.ms);
+  const out: DstReading[] = [];
+  for (const r of rows) {
+    const timestamp = new Date(r.ms).toISOString();
+    if (out.at(-1)?.timestamp !== timestamp) out.push({ dst: r.dst, timestamp });
+  }
+  return out;
+}
+
+/** Newest row with a finite Dst in a physical range; fill and non-numeric rows are skipped. */
+export function pickLatestDst(data: unknown): DstReading | null {
+  return validDstRows(data).at(-1) ?? null;
+}
+
+/** The newest reading with the one before it attached (for the measured trend), or null. */
+export function pickDstWithPrevious(data: unknown): DstReading | null {
+  const rows = validDstRows(data);
+  const latest = rows.at(-1);
+  if (!latest) return null;
+  const prev = rows.at(-2);
+  return { ...latest, previous: prev ? { dst: prev.dst, timestamp: prev.timestamp } : null };
+}
+
+/** Longest gap between two hourly values still read as one trend. */
+const DST_TREND_MAX_HOURS = 3;
+
+/**
+ * Measured Dst trend, nT/h: the change between the newest current Kyoto value and the one before
+ * it, when they are 1-3 h apart. Null when the newest is not current or there is no such pair.
+ */
+export function measuredDstTrend(reading: DstReading | null, nowMs: number): number | null {
+  if (!reading?.previous || freshDst(reading, nowMs) === undefined) return null;
+  const hours = (Date.parse(reading.timestamp) - Date.parse(reading.previous.timestamp)) / 3_600_000;
+  if (!Number.isFinite(hours) || hours < 1 || hours > DST_TREND_MAX_HOURS) return null;
+  return (reading.dst - reading.previous.dst) / hours;
 }
 
 /** The measured Dst if it is under DST_MAX_AGE_MS old at `nowMs`, otherwise undefined. */
@@ -64,7 +99,7 @@ export async function fetchKyotoDst(nowMs = Date.now()): Promise<DstReading | nu
     if (!response.ok) {
       throw new Error(`Kyoto Dst feed returned HTTP ${response.status}`);
     }
-    const reading = pickLatestDst(await response.json());
+    const reading = pickDstWithPrevious(await response.json());
     const fresh = freshDst(reading, nowMs) !== undefined;
     latestStatus = {
       source: SOURCE,
