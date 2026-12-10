@@ -9,6 +9,7 @@ import worker from "../worker/index.js";
 import { FEEDS, feedState, launchesSource, ll2Auth, normaliseEvents, normaliseLaunches, normaliseNews, normaliseProgrammes, normaliseRocketLaunch, normaliseUkri, normaliseUksa, normaliseWeather, parseCsv, programmesUrl, readFeed, refreshFeeds } from "../worker/feeds.js";
 import { countdown, esc, renderConstellationDoor, renderEventIcs, renderEvents, renderGaussDoor, renderIcs, renderLaunches, renderWeather, whenText } from "../worker/render.js";
 import { SECURITY_HEADERS } from "../worker/headers.js";
+import { FILM_HINTS, filmWanted, stillOnly } from "../worker/film.js";
 import { RECORDED_AT, fixture, makeFetch } from "./fixtures/fetch.mjs";
 import { memoryKV } from "./fixtures/kv.mjs";
 import { makeAccess } from "./fixtures/access.mjs";
@@ -81,9 +82,10 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   assert.deepEqual([first.news, first.ukri, first.uksa, first.programmes], ["updated", "updated", "updated", "not configured"]);
   assert.equal(f.calls.length, 9, "six for the public pages, three for members (news, UKRI, UKSA)");
   assert.equal((await readFeed(env, "launches")).data.length, 10);
-  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
+  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 1 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
   assert.equal(f.calls.length, 9, "no upstream calls while fresh");
-  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 5 minutes");
+  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 2 minutes");
+  assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 15 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 30 * MIN })), { launches: "updated", weather: "updated", events: "fresh" });
   const later = await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 180 * MIN });
@@ -119,10 +121,41 @@ test("refresh: an upstream failure keeps the last good data and records the erro
   assert.equal(rec.data.length, 10, "old data kept");
   assert.equal(rec.fetchedAt, new Date(RECORDED_AT).toISOString());
   assert.equal(rec.error, "ll.thespacedevs.com HTTP 429");
-  // Solar wind down but scales up: still a good refresh.
-  const ok = await refreshFeeds(env, { fetchImpl: makeFetch({ wind: 500, mag: 500 }), now: RECORDED_AT + 61 * MIN });
+  // Solar wind down but scales up: still a good refresh (retried once the weather period has passed).
+  const ok = await refreshFeeds(env, { fetchImpl: makeFetch({ wind: 500, mag: 500 }), now: RECORDED_AT + 62 * MIN });
   assert.equal(ok.weather, "updated");
   assert.equal((await readFeed(env, "weather")).data.wind, null);
+});
+
+test("refresh: a failing feed is retried at its own cadence, not on every cron run (GAU-293)", async () => {
+  const env = { LIVE: memoryKV() };
+  await refreshFeeds(env, { fetchImpl: makeFetch(), now: RECORDED_AT });
+  const down = makeFetch({ scales: 503 });
+  assert.equal((await refreshFeeds(env, { fetchImpl: down, now: RECORDED_AT + 2 * MIN })).weather, "failed: services.swpc.noaa.gov HTTP 503");
+  assert.equal((await refreshFeeds(env, { fetchImpl: down, now: RECORDED_AT + 3 * MIN })).weather, "fresh", "no retry one minute after a failure");
+  assert.equal((await refreshFeeds(env, { fetchImpl: down, now: RECORDED_AT + 4 * MIN })).weather, "failed: services.swpc.noaa.gov HTTP 503", "retried after the refresh period");
+  assert.equal((await readFeed(env, "weather")).fetchedAt, new Date(RECORDED_AT).toISOString(), "last good data kept");
+});
+
+test("refresh: a day of one-minute cron runs stays under KV's free 1,000 writes, even with feeds down (GAU-293)", async () => {
+  for (const failing of [{}, { scales: 503 }, { launches: 429, launchesFallback: 503, scales: 503 }]) {
+    const kv = memoryKV();
+    let puts = 0;
+    const LIVE = { get: (...a) => kv.get(...a), put: (...a) => (puts++, kv.put(...a)) };
+    const f = makeFetch(failing);
+    for (let m = 0; m < 1440; m++) await refreshFeeds({ LIVE }, { fetchImpl: f, now: RECORDED_AT + m * MIN + 3_000 });
+    assert.ok(puts < 1000, `${puts} KV writes a day with ${JSON.stringify(failing)} failing`);
+    assert.ok(puts >= 700, `weather still refreshes about every 2 minutes (${puts})`);
+  }
+});
+
+test("refresh: the cron runs every minute and readFeed asks KV for its shortest edge cache (GAU-293)", async () => {
+  const wrangler = await readFile(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.jsonc"), "utf8");
+  assert.match(wrangler, /"crons": \["\* \* \* \* \*"\]/);
+  let opts;
+  await readFeed({ LIVE: { get: async (_k, o) => ((opts = o), null) } }, "weather");
+  assert.deepEqual(opts, { type: "json", cacheTtl: 30 });
+  assert.equal(FEEDS.weather.refreshMin, 2);
 });
 
 test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and never follows a redirect", async () => {
@@ -245,6 +278,43 @@ test("routes: live pages are filled in and carry the security headers", async ()
   assert.match(page, /Space weather now<\/span><span class="door-big">/, "Gauss door readout at the end of the page");
   assert.match(await (await call("/gauss/")).text(), /Next launch<\/span><span class="door-big">T\u2212/, "Constellation door readout on /gauss/");
   assert.equal(await (await call("/", { method: "HEAD" })).text(), "");
+});
+
+// Josh, 10 Dec 2026: "too heavy to run on some laptops". Measured: the film is the one cost at rest (idle CPU at the top
+// of the page 42% with it, 10% without, software-rendered Chromium). Browsers that ask to save data, or report 4 GB of
+// memory or less, get the still; decided on the server because the site runs no scripts.
+test("film: Save-Data and low Device-Memory get the still; everyone else the film", () => {
+  const h = (o) => new Headers(o);
+  assert.equal(filmWanted(h({})), true, "no hints: the film");
+  assert.equal(filmWanted(h({ "save-data": "on" })), false);
+  assert.equal(filmWanted(h({ "save-data": "On " })), false);
+  assert.equal(filmWanted(h({ "save-data": "off" })), true);
+  for (const m of ["0.25", "0.5", "1", "2", "4"]) assert.equal(filmWanted(h({ "device-memory": m })), false, m);
+  assert.equal(filmWanted(h({ "sec-ch-device-memory": "4" })), false);
+  for (const m of ["8", "16", "", "lots"]) assert.equal(filmWanted(h({ "device-memory": m })), true, m || "empty");
+  const page = '<picture class="still"><source type="video/mp4" srcset="/assets/media/blackhole-720p.mp4" media="(x)"><img class="poster" src="/p.jpg"></picture>\n<video class="film" poster="/p.jpg">\n  <source src="/assets/media/blackhole-720p.mp4" type="video/mp4">\n</video>';
+  const still = stillOnly(page);
+  assert.doesNotMatch(still, /blackhole-720p/);
+  assert.match(still, /<img class="poster" src="\/p\.jpg">/);
+  assert.match(still, /<video class="film" poster="\/p\.jpg">/, "an empty video shows its poster, with no button");
+});
+
+test("film route: the home page drops the film for Save-Data and low memory, in both releases, and says it varies", async () => {
+  for (const RELEASE of ["public", "full"]) {
+    const get = (headers = {}) => send({ ...env, RELEASE }, new Request("https://lightbound.space/", { headers }));
+    const full = await get();
+    assert.equal(full.headers.get("vary"), FILM_HINTS.vary, RELEASE);
+    assert.equal(full.headers.get("accept-ch"), FILM_HINTS["accept-ch"], RELEASE);
+    assert.equal(((await full.text()).match(/blackhole-720p\.mp4/g) || []).length, 1, `${RELEASE}: the video's source only (never in the <picture>)`);
+    for (const headers of [{ "save-data": "on" }, { "device-memory": "2" }]) {
+      const body = await (await get(headers)).text();
+      assert.doesNotMatch(body, /blackhole-720p\.mp4/, `${RELEASE} ${JSON.stringify(headers)}`);
+      assert.match(body, /<img class="poster" src="\/assets\/media\/blackhole-poster\.jpg"/);
+      assert.match(body, /<video class="film"[^>]* poster="\/assets\/media\/blackhole-poster\.jpg"/);
+    }
+  }
+  const gauss = await call("/gauss/");
+  assert.equal(gauss.headers.get("accept-ch"), null, "only pages with the film ask for hints");
 });
 
 test("routes: API, calendar, health, errors", async () => {
