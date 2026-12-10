@@ -26,13 +26,13 @@
   "goes_particles": {
     "maxAgeMin": 30,
     "cadence": "5 min",
-    "source": "NOAA SWPC GOES primary integral protons and electrons (json/goes/primary/integral-{protons,electrons}-6-hour.json)",
+    "source": "NOAA SWPC GOES primary integral protons and electrons (json/goes/primary/integral-{protons,electrons}-6-hour.json); the secondary satellite's product (json/goes/secondary/) when the primary is missing or past this bound (GAU-301)",
     "why": "GAU-112: GOES publishes every 5 min; after several missed files the flux is unknown, not current."
   },
   "goes_xray": {
     "maxAgeMin": 15,
     "cadence": "1 min",
-    "source": "NOAA SWPC GOES primary X-ray irradiance, 0.1-0.8 nm band (json/goes/primary/xrays-6-hour.json)",
+    "source": "NOAA SWPC GOES primary X-ray irradiance, 0.1-0.8 nm band (json/goes/primary/xrays-6-hour.json); the secondary satellite's (json/goes/secondary/xrays-6-hour.json) when the primary is missing or past this bound (GAU-301)",
     "why": "A flare rises in minutes, so an older X-ray reading cannot set the R-scale."
   },
   "noaa_scales": {

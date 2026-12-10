@@ -315,6 +315,8 @@ export interface XrayReading {
   satellite: string | null;
   /** Measurement time (UTC). */
   timestamp: string;
+  /** SWPC product the value came from: "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: GoesRole;
 }
 
 export interface NoaaAlert {
@@ -332,7 +334,12 @@ export interface ParticleReading {
   satellite: string | null;
   /** Measurement time (UTC). */
   timestamp: string;
+  /** SWPC product the value came from: "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: GoesRole;
 }
+
+/** SWPC publishes each GOES product for a primary and a secondary satellite (json/goes/{primary,secondary}/). */
+export type GoesRole = "primary" | "secondary";
 
 export interface SourceStatus {
   source: DataSource;

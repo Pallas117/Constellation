@@ -81,6 +81,8 @@ export interface XrayReading {
   flareClass: string;
   satellite: string | null;
   timestamp: string;
+  /** "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: 'primary' | 'secondary';
 }
 
 export interface NoaaAlert {
@@ -266,4 +268,6 @@ export interface ParticleReading {
   energy: string;
   satellite: string | null;
   timestamp: string;
+  /** "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: 'primary' | 'secondary';
 }
