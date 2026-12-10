@@ -32,7 +32,7 @@ const full: Full<CanonicalSpaceWeatherPoint> = {
     speed: 512.4,
     dynamicPressure: 2.98,
   },
-  densityCheck: { spacecraft: "DSCOVR", density: 30.2, reference: "ACE", referenceDensity: 6.1, ratio: 4.95, minutes: 42 },
+  densityCheck: { spacecraft: "DSCOVR", density: 30.2, reference: "ACE", referenceDensity: 6.1, ratio: 4.95, minutes: 42, activeIsOutlier: true },
   source: "noaa-swpc",
   rho: 6.8,
   velocity: { x: -511.9, y: 12.25, z: -3.5, magnitude: 512.4 },

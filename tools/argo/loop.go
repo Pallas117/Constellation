@@ -327,7 +327,7 @@ func (l Loop) Tick(ctx context.Context) State {
 		l.finish(st)
 		return st
 	}
-	if wait := backoff(st.Attempts); !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) < wait {
+	if wait := retryWait(class, st.Attempts); !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) < wait {
 		l.say("backing off; next attempt in %s", (wait - now.Sub(st.LastFixAt)).Round(time.Second))
 		l.finish(st)
 		return st
@@ -374,8 +374,11 @@ func (l Loop) Tick(ctx context.Context) State {
 	st.LastFixAt = now
 	if len(ran) > 0 {
 		st.LastFix = ran[0]
-	} else if len(plan) > 0 {
-		st.LastFix = plan[0].ID // user-run suggestion; credited if the next check is OK
+	} else {
+		// A user-run suggestion is credited if the next check is OK. An automatic step that didn't
+		// run (inside the no-reset window, during a call, or it failed) did nothing: never credit it
+		// (9 Dec 14:43: two skipped Wi-Fi restarts were credited with a recovery).
+		st.LastFix = firstManual(plan)
 	}
 	_ = l.Store.Append(Incident{Time: now, Event: "attempt", Class: class, Fingerprint: fp, Actions: ids(plan)})
 
@@ -394,7 +397,7 @@ func (l Loop) Tick(ctx context.Context) State {
 		}
 	}
 	if st.Attempts >= maxAttempts && now.Sub(st.IncidentAt) >= st.Networks[st.IncidentFP].quietFor(class) {
-		st.BreakerUntil = now.Add(breakerCooldwn)
+		st.BreakerUntil = now.Add(breakerFor(class))
 		msg := fmt.Sprintf("%s persists after %d attempts. %s", class, st.Attempts, firstSay(plan))
 		// One text when the breaker first opens, then at most every escalateEvery: the breaker
 		// reopens every 30 min, which sent 71 texts in one week. None for OFFLINE (see above).
@@ -435,6 +438,13 @@ func (l Loop) resolve(st *State, c Class, now time.Time, fix, fpNow string) {
 			}
 		case "exit-node":
 			if st.Tailscale.ExitNode != "" {
+				fix = st.LastFix
+			}
+		case "wifi-rejoin", "wifi-join", "wifi-on":
+			// It ran (LastFix only names automatic steps that ran) but its own check failed. The
+			// link back at the next tick is still its doing; much later (or after a sleep) it is
+			// macOS auto-join or the phone, and the outage's length is what Argo should learn.
+			if !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) <= wifiCreditWindow {
 				fix = st.LastFix
 			}
 		default: // local settings (proxy, daemon, WPAD) never clear by themselves: the person fixed it

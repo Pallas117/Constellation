@@ -147,7 +147,7 @@ export interface CanonicalSpaceWeatherPoint {
   };
   alerts: {
     /** Bz-driven geomagnetic nowcast. */
-    stormTier: "quiet" | "watch" | "warning" | "severe";
+    stormTier: "unknown" | "quiet" | "watch" | "warning" | "severe";
     reason: string;
     /** NOAA S-scale from GOES ≥10 MeV protons: the radiation stream (bit errors, detector hits). */
     radiation?: ScaleReading;

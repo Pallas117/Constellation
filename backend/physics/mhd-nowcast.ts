@@ -53,6 +53,17 @@ export interface MhdInput {
   kp?: number | null;
   dst?: number;
   /**
+   * Measured Dst trend, nT/h, from two Kyoto hourly values at least 1 h apart (GAU-293); null when
+   * there is no measured pair. When absent (undefined) the slope comes from previousDst, and only
+   * for a measured Dst over at least an hour: a 5 s tick across an hourly step is not a trend.
+   */
+  dstSlopeNtPerHr?: number | null;
+  /**
+   * Mean southward driving over the last 30 min of L1 IMF (GAU-293). The storm tier is judged on
+   * it when it covers at least 80% of its minutes; otherwise (or absent) on this one sample.
+   */
+  imfWindow?: ImfDriving | null;
+  /**
    * The solar wind reaching Earth now (L1 values one travel time ago). Dst responds
    * to this, not to what is at L1 now; without it the L1 values are used.
    */
@@ -154,29 +165,114 @@ export function shueStandoffDistanceRe(dynamicPressure: number, bzNt: number): n
   return clamp(r0, 4, 25);
 }
 
+/** Storm tiers, lowest first. "unknown": no current L1 measurement to judge (REQ-DI-001). */
+export type StormTier = "unknown" | "quiet" | "watch" | "warning" | "severe";
+const TIER_RANK: Record<StormTier, number> = { unknown: -1, quiet: 0, watch: 1, warning: 2, severe: 3 };
+
+/** Window means the storm tier is judged on; see rtsw-series.ts imfWindow. GSM, nT and mV/m. */
+export interface ImfDriving {
+  windowMinutes: number;
+  /** Minutes with IMF data / window minutes, 0-1. */
+  coverage: number;
+  meanBzGsm: number;
+  /** Ey = V * Bs, mV/m. */
+  meanEyMvM: number;
+}
+
 /**
- * Storm tier from the IMF (GSM Bz, nT), Newell coupling and the geomagnetic response. The
- * response is Kp >= 5 or a Dst falling at 20 nT/h or more; with Kp unknown (null) only the
- * Dst slope counts, so a missing Kp can neither raise nor hold the tier (GAU-230).
+ * Storm-tier thresholds (GAU-293). A heuristic, not a NOAA product: southward IMF drives dayside
+ * reconnection (Dungey 1961), and storms follow sustained driving, Bz <= -10 nT or V*Bs >= 5 mV/m
+ * for hours (Gonzalez & Tsurutani 1987, Gonzalez et al. 1994); the watch level is half that.
+ * Judged on a 30-min mean, so a single southward minute of quiet, Alfvenic wind is not an alert.
  */
-function stormTier(
-  bzNt: number,
+export const STORM_TIER_THRESHOLDS = {
+  watch: { bzNt: -5, eyMvM: 2 },
+  warning: { bzNt: -10, eyMvM: 5 },
+  /** Geomagnetic response that makes warning-level driving severe. */
+  responseKp: 5,
+  responseDstNtPerHr: -20,
+  minCoverage: 0.8,
+} as const;
+
+/**
+ * Storm tier from the IMF driving (30-min mean GSM Bz and Ey = V*Bs, or the one sample when the
+ * window is missing or under 80% covered) and the geomagnetic response: Kp >= 5 or a measured Dst
+ * falling at 20 nT/h or more. With Kp unknown (null) only the Dst trend counts, so a missing Kp can
+ * neither raise nor hold the tier (GAU-230).
+ */
+export function stormTier(
+  sample: { bzNt: number; eyMvM: number },
+  window: ImfDriving | null | undefined,
   kp: number | null,
-  newell: number,
-  newellP75: number,
   dstSlopeNtPerHr: number,
-): { stormTier: "quiet" | "watch" | "warning" | "severe"; reason: string } {
-  const kpResponse = kp !== null && kp >= 5;
-  if (bzNt <= -10 && (kpResponse || dstSlopeNtPerHr <= -20)) {
-    return { stormTier: "severe", reason: "Strong southward IMF with geomagnetic response" };
+): { stormTier: Exclude<StormTier, "unknown">; reason: string } {
+  const t = STORM_TIER_THRESHOLDS;
+  const windowed = window != null && window.coverage >= t.minCoverage;
+  const bz = windowed ? window.meanBzGsm : sample.bzNt;
+  const ey = windowed ? window.meanEyMvM : sample.eyMvM;
+  const basis = windowed
+    ? `${window.windowMinutes}-min mean Bz ${bz.toFixed(1)} nT, Ey ${ey.toFixed(1)} mV/m`
+    : `single sample Bz ${bz.toFixed(1)} nT, Ey ${ey.toFixed(1)} mV/m (L1 window under ${t.minCoverage * 100}% covered)`;
+  const response = (kp !== null && kp >= t.responseKp) || dstSlopeNtPerHr <= t.responseDstNtPerHr;
+  const warningDrive = bz <= t.warning.bzNt || ey >= t.warning.eyMvM;
+  if (warningDrive && response) {
+    return { stormTier: "severe", reason: `Strong sustained southward IMF with geomagnetic response (${basis})` };
   }
-  if (bzNt <= -5 && newell >= newellP75) {
-    return { stormTier: "warning", reason: "Sustained southward IMF with elevated coupling" };
+  if (warningDrive) return { stormTier: "warning", reason: `Strong sustained southward IMF (${basis})` };
+  if (bz <= t.watch.bzNt || ey >= t.watch.eyMvM) {
+    return { stormTier: "watch", reason: `Sustained southward IMF (${basis})` };
   }
-  if (bzNt < 0) {
-    return { stormTier: "watch", reason: "Southward IMF orientation detected" };
+  return { stormTier: "quiet", reason: `No sustained southward driving (${basis})` };
+}
+
+/** How long a tier is held after its condition was last met before it may drop (GAU-293). */
+export const STORM_TIER_HOLD_MS = 15 * 60_000;
+
+/** The tier being held and the measurement time its condition was last met. */
+export interface TierHold {
+  tier: Exclude<StormTier, "unknown">;
+  lastMetMs: number;
+}
+
+/**
+ * Hysteresis: a tier rises at once but falls only after its condition has not been met for
+ * STORM_TIER_HOLD_MS of measurement time. "unknown" passes through and clears the hold: with no
+ * current measurement there is nothing to hold.
+ */
+export function holdStormTier(
+  hold: TierHold | null,
+  computed: StormTier,
+  measuredMs: number,
+  holdMs = STORM_TIER_HOLD_MS,
+): { tier: StormTier; hold: TierHold | null; held: boolean } {
+  if (computed === "unknown" || !Number.isFinite(measuredMs)) return { tier: computed, hold: null, held: false };
+  if (!hold || TIER_RANK[computed] >= TIER_RANK[hold.tier]) {
+    return { tier: computed, hold: { tier: computed, lastMetMs: measuredMs }, held: false };
   }
-  return { stormTier: "quiet", reason: "Nominal IMF orientation" };
+  if (measuredMs - hold.lastMetMs < holdMs) return { tier: hold.tier, hold, held: true };
+  return { tier: computed, hold: { tier: computed, lastMetMs: measuredMs }, held: false };
+}
+
+/** Shortest interval over which a Dst change counts as a trend: Kyoto Dst is hourly. */
+export const DST_SLOPE_MIN_HOURS = 1;
+
+/**
+ * Dst trend in nT/h for the storm tier, from measured values only (GAU-293). The caller's Kyoto
+ * pair wins; otherwise the change since previousDst, if both describe at least an hour. A modelled
+ * Dst, or an hourly value stepping between two 5 s ticks (1 -> -6 nT read as -5000 nT/h), is no trend.
+ */
+function measuredDstSlope(
+  input: MhdInput,
+  dst: number,
+  dstMeasured: boolean,
+  previousDst: number | null,
+  dtHours: number | null,
+): number {
+  if (input.dstSlopeNtPerHr !== undefined) {
+    return typeof input.dstSlopeNtPerHr === "number" && Number.isFinite(input.dstSlopeNtPerHr) ? input.dstSlopeNtPerHr : 0;
+  }
+  if (!dstMeasured || previousDst == null || dtHours == null || dtHours < DST_SLOPE_MIN_HOURS) return 0;
+  return (dst - previousDst) / dtHours;
 }
 
 /**
@@ -215,7 +311,8 @@ function quality(flags: Partial<QualityFlags> = {}): QualityFlags {
 
 export function computeCanonicalPoint(
   input: MhdInput,
-  couplingWindow: number[],
+  /** Recent Newell values. Unused since GAU-293 (the tier uses absolute thresholds); kept for callers. */
+  _couplingWindow: number[],
   previousDst: number | null,
   previousTimestamp: string | null = null,
 ): { point: CanonicalSpaceWeatherPoint; state: MhdState } {
@@ -234,11 +331,11 @@ export function computeCanonicalPoint(
   const earth = input.atEarth ?? { speed, bzGsm: state.magneticField.z, pdyn };
   const dst = input.dst ?? estimateDst(earth.speed, earth.bzGsm, earth.pdyn, previousDst, dtHours);
   const dstMeasured = input.dst != null;
-  const dstSlope = previousDst == null || !dtHours || dtHours <= 0 ? 0 : (dst - previousDst) / dtHours;
+  const dstSlope = measuredDstSlope(input, dst, dstMeasured, previousDst, dtHours);
 
-  const sorted = [...couplingWindow].sort((a, b) => a - b);
-  const p75 = sorted.length > 0 ? sorted[Math.floor(0.75 * (sorted.length - 1))] : newell;
-  const alert = stormTier(state.magneticField.z, kp, newell, p75, dstSlope);
+  // Ey = V * Bs in mV/m (10^-3 km/s nT) for this one sample; the tier prefers the 30-min window.
+  const sampleEy = speed * Math.max(-state.magneticField.z, 0) * 1e-3;
+  const alert = stormTier({ bzNt: state.magneticField.z, eyMvM: sampleEy }, input.imfWindow, kp, dstSlope);
 
   // Arrival is counted from when the solar wind was measured, not from when we issued the point.
   const delaySec = propagationDelaySeconds(state.velocity.x || speed);

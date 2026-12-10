@@ -16,8 +16,9 @@
     // release, so the Worker can answer 404 for them instead of the static files being served.
     "run_worker_first": ["/.well-known/*", "/", "/gauss/", "/gauss/evidence/", "/constellation/", "/gauss/apply/", "/constellation/apply/", "/constellation/workshops/", "/education/", "/education/apply/", "/constellation/time/", "/argo/", "/app", "/app/*", "/api/*"]
   },
-  // Refresh launches, space weather and events into KV. Free plan: 5 cron triggers per account.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Refresh launches, space weather and events into KV every minute; each feed refreshes only when due
+  // (weather every 2 min), about 776 KV writes a day on the free plan (1,000). Free plan: 5 cron triggers per account.
+  "triggers": { "crons": ["* * * * *"] },
   // The feed cache, created 23 Oct 2026 with `npx wrangler@4 kv namespace create LIVE` (ids are not secrets).
   "kv_namespaces": [
     { "binding": "LIVE", "id": "1322d2fae0a345c18f94862eebbd1572" }

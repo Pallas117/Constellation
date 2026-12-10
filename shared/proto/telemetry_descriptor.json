@@ -989,6 +989,11 @@
                   "oneof": [
                     "minutes"
                   ]
+                },
+                "_activeIsOutlier": {
+                  "oneof": [
+                    "activeIsOutlier"
+                  ]
                 }
               },
               "fields": {
@@ -1030,6 +1035,13 @@
                 "minutes": {
                   "type": "double",
                   "id": 6,
+                  "options": {
+                    "proto3_optional": true
+                  }
+                },
+                "activeIsOutlier": {
+                  "type": "bool",
+                  "id": 7,
                   "options": {
                     "proto3_optional": true
                   }
