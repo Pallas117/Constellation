@@ -12,7 +12,7 @@
 #       verify, PRAGMA integrity_check, row counts), then removes it. Pass the identity only for the drill.
 #   backup-all.sh age    [--max-h H]                     "configured=yes run_h=N ship_h=N|never ship_failures=N";
 #       with --max-h: exit 1 when the run or ship is older than H h or shipping failed twice in a row, 3 when
-#       not configured (gauss-services.sh check and the awake guard use this).
+#       not configured, 4 when the config is refused (gauss-services.sh check and the awake guard use this).
 #
 # What goes in (the same stores and the same consistent-copy steps as migrate-data.sh send on
 # jzwnathan/gau-282-vps-cutover-kit, copied rather than shared while that kit is unmerged):
@@ -62,7 +62,8 @@ RECIPIENTS=(); SHIP_TARGET=""; SHIP_PORT=""; SHIP_KEY=""; KNOWN_HOSTS=""; KEEP=1
 
 usage() { sed -n '6,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say() { printf 'backup-all: %s\n' "$*"; }
-die() { printf 'backup-all: FAILED: %s\n' "$*" >&2; exit 1; }
+DIE_RC=1 # age uses 4, so a refused config is told apart from an overdue backup (1)
+die() { printf 'backup-all: FAILED: %s\n' "$*" >&2; exit "$DIE_RC"; }
 plan() { printf '   + %s\n' "$*"; }
 need() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || die "needs $c (not found)"; done; }
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -344,6 +345,7 @@ cmd_verify() {
 
 # --- age ------------------------------------------------------------------------------------------
 cmd_age() {
+  DIE_RC=4
   if ! load_conf; then echo "configured=no"; [ -z "$MAX_H" ] || exit 3; return 0; fi
   setup_dir
   local now run ship fails rh sh bad=0
