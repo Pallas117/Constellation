@@ -133,6 +133,8 @@ export interface CanonicalSpaceWeatherPoint {
     kpSource?: "noaa-swpc" | "gfz-potsdam";
     kpGfzStatus?: "pre" | "def" | null;
     kpObservedAt?: string | null;
+    /** Newest NOAA running-estimate minute while it is updating: Kp is current as of then (GAU-293). */
+    kpAsOf?: string | null;
     dstObservedAt?: string | null;
   };
   /** Values not measured as published, with the method and inputs (GAU-63). */

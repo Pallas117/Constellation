@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { IngestionWorker, backoffMs, liveIngestSources } from "./ingest-loop.js";
+import { GOES_MS, IngestionWorker, NOAA_MS, backoffMs, liveIngestSources } from "./ingest-loop.js";
 import type { CanonicalSpaceWeatherPoint } from "../types.js";
 
 type WorkerInternals = {
@@ -11,26 +11,29 @@ type WorkerInternals = {
   trimCouplingWindow: () => void;
 };
 
-test("throttles NOAA fetches to once per 60s while worker ticks every 5s", () => {
+test("throttles NOAA and GOES fetches to once per 20 s while worker ticks every 5s", () => {
+  // GAU-293: 20 s, with conditional GETs (swpc-fetch.test.ts) so the extra polls are bodiless 304s.
+  assert.equal(NOAA_MS, 20_000);
+  assert.equal(GOES_MS, 20_000);
   const worker = new IngestionWorker() as unknown as WorkerInternals;
   const realNow = Date.now;
   let now = Date.parse("2026-01-01T00:00:00.000Z");
   Date.now = () => now;
 
   try {
-    assert.equal(worker.shouldFetch("noaa", 60_000), true);
+    assert.equal(worker.shouldFetch("noaa", NOAA_MS), true);
 
-    for (let i = 0; i < 11; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       now += 5_000;
       assert.equal(
-        worker.shouldFetch("noaa", 60_000),
+        worker.shouldFetch("noaa", NOAA_MS),
         false,
         "NOAA should not refetch before cadence expires",
       );
     }
 
     now += 5_000;
-    assert.equal(worker.shouldFetch("noaa", 60_000), true);
+    assert.equal(worker.shouldFetch("noaa", NOAA_MS), true);
   } finally {
     Date.now = realNow;
   }

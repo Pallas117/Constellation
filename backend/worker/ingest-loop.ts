@@ -57,20 +57,23 @@ export const BACKOFF_BASE_MS = 10_000;
 export const BACKOFF_MAX_MS = 10 * 60 * 1000;
 /**
  * Per-source cap on the retry wait (GAU-293). L1 solar wind drives the storm tier and goes stale in
- * 15 min, so after a hotspot outage NOAA is retried at its normal 60 s poll, never left for 10 min.
- * That is no more load on NOAA than a healthy poll (REQ-SEC-002 courtesy holds).
+ * 15 min, so after a hotspot outage NOAA is retried within 60 s, never left for 10 min.
+ * That is less load on NOAA than a healthy 20 s poll (REQ-SEC-002 courtesy holds).
  */
 export const BACKOFF_CAP_MS: Readonly<Record<string, number>> = { noaa: 60_000 };
 /** Wait before the next attempt after `runs` consecutive failures: 10 s, 20 s, 40 s ... capped at 10 min (or the stage cap). */
 export function backoffMs(runs: number, capMs = BACKOFF_MAX_MS): number {
   return Math.min(capMs, BACKOFF_BASE_MS * 2 ** Math.max(0, runs - 1));
 }
-const NOAA_MS = 60000;
+// RTSW and the Kp estimate publish every minute; a 20 s poll keeps our hop under ~25 s (GAU-293). The polls
+// are conditional GETs (adapters/swpc-fetch.ts), so the extra ones are 304s with no body.
+export const NOAA_MS = 20_000;
 const ESA_MS = 10000;
 const JAXA_MS = 60000;
 const MMS_MS = 10 * 60 * 1000; // archival L2 product; polling faster gains nothing
 const LASP_MS = 60000;
-const GOES_MS = 60000; // GOES publishes every 5 min; a 60 s poll keeps worst-case lag under 6 min
+// X-rays publish every minute, particles every 5 min; conditional GETs make the 20 s poll mostly 304s (GAU-293).
+export const GOES_MS = 20_000;
 const GLOTEC_MS = 5 * 60 * 1000; // GloTEC steps every 10 min; the index tail is tiny, the 2.4 MB file is fetched only for a new step
 const KYOTO_DST_MS = 10 * 60 * 1000; // hourly product
 const GFZ_KP_MS = 15 * 60 * 1000; // GFZ Kp is 3-hourly; 15 min catches a new nowcast value soon after it appears
@@ -79,6 +82,8 @@ const SWPC_PRODUCTS_MS = 2 * 60 * 1000; // NOAA scales and alerts: a cross-check
 // Freshness is judged by the age of the measurement itself, not by whether a fetch ran
 // this tick. Beyond NOAA_MAX_AGE_MS a readout is discarded rather than carried forward.
 export const NOAA_FRESH_MS = 10 * 60 * 1000;
+/** kpAsOf is shown only while the running estimate it names is updating (GAU-293). */
+const KP_ASOF_MAX_AGE_MS = freshnessMs("kp_estimated_1m");
 export const NOAA_MAX_AGE_MS = freshnessMs("l1_solar_wind"); // GAU-15: carried values expire with the L1 bound
 
 /** 0 live, 1 buffered (measured but ageing), 3 stale (no measurement within the cap). */
@@ -702,6 +707,9 @@ export class IngestionWorker {
     if (kpShown) {
       point.indices.kpKind = kpShown.kind;
       point.indices.kpObservedAt = kpShown.observedAt;
+      // A held reading (NOAA failing) keeps its asOf only while that minute is within the estimate's bound.
+      const asOfMs = Date.parse(kpShown.asOf ?? "");
+      point.indices.kpAsOf = Number.isFinite(asOfMs) && Date.parse(nowIso) - asOfMs <= KP_ASOF_MAX_AGE_MS ? kpShown.asOf : null;
       if (kpShown.source === "gfz-potsdam") {
         point.indices.kpSource = "gfz-potsdam";
         point.indices.kpGfzStatus = kpShown.gfzStatus ?? null;

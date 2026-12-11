@@ -1,4 +1,5 @@
-// A fetch() stand-in that answers the upstream URLs: five responses recorded on 17 Oct 2026, a synthetic
+// A fetch() stand-in that answers the upstream URLs: five responses recorded on 17 Oct 2026 (plus a synthetic
+// three-row running-Kp file, swpc-kp1m.json, in the same window), a synthetic
 // Luma calendar (luma-constellation.ics: example events only, no real names or places) and synthetic
 // opportunity feeds (opportunities.mjs).
 import { readFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { SOURCES } from "../../worker/feeds.js";
 import { PROGRAMMES_URL, newsJson, programmesCsv, ukriXml, uksaAtom } from "./opportunities.mjs";
 
 const dir = dirname(fileURLToPath(import.meta.url));
-const FILES = { launches: "ll-upcoming.json", launchesFallback: "rl-next5.json", scales: "swpc-scales.json", kp: "swpc-kp.json", wind: "swpc-wind.json", mag: "swpc-mag.json", events: "luma-constellation.ics" };
+const FILES = { launches: "ll-upcoming.json", launchesFallback: "rl-next5.json", scales: "swpc-scales.json", kp: "swpc-kp.json", kp1m: "swpc-kp1m.json", wind: "swpc-wind.json", mag: "swpc-mag.json", events: "luma-constellation.ics" };
 export const RECORDED_AT = Date.parse("2026-10-17T13:00:00Z");
 
 export const fixture = (name) => (name === "events" ? readFileSync(join(dir, FILES[name]), "utf8") : JSON.parse(readFileSync(join(dir, FILES[name]), "utf8")));

@@ -16,7 +16,7 @@
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
-import { FEEDS, configured, feedState, readFeed, refreshFeeds } from "./feeds.js";
+import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
 import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
@@ -66,8 +66,10 @@ const ATTRIBUTION = {
 
 let bootstrapping = false;
 
-async function readAll(env, ctx) {
-  const [launches, weather, events] = await Promise.all([readFeed(env, "launches"), readFeed(env, "weather"), readFeed(env, "events")]);
+async function readAll(env, ctx, request) {
+  // Space weather comes through the edge cache, at most WEATHER_EDGE_TTL_S old (GAU-293); the rest from KV.
+  const origin = new URL(request.url).origin;
+  const [launches, weather, events] = await Promise.all([readFeed(env, "launches"), liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
   // First request after a fresh deploy, before the cron has run: fetch once in the background.
   if ((!launches || !weather) && !bootstrapping) {
     bootstrapping = true;
@@ -150,7 +152,7 @@ async function api(request, url, env, ctx) {
     return handleFeedback(request, env, respond, pageFiller(request, env));
   }
   if (request.method === "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
-  const feeds = await readAll(env, ctx);
+  const feeds = await readAll(env, ctx, request);
   const now = Date.now();
   const envelope = (name) => ({ ...feedState(name, feeds[name], now), attribution: ATTRIBUTION[name] });
   switch (url.pathname) {
@@ -170,7 +172,9 @@ async function api(request, url, env, ctx) {
         "content-disposition": 'inline; filename="constellation-launches.ics"',
       });
     case "/api/space-weather":
-      return json({ ...envelope("weather"), data: feeds.weather?.data ?? null }, 200, "public, max-age=60");
+      // via: "live" (NOAA through the edge cache) or "kv" (the cron's copy, when NOAA failed just now). max-age 30 s
+      // keeps the browser hop inside GAU-293's ~90 s budget.
+      return json({ ...envelope("weather"), via: feeds.weather?.via ?? "kv", data: feeds.weather?.data ?? null }, 200, "public, max-age=30");
     case "/api/health": {
       // Pages read only the feeds they show; health reads the rest this release uses too, and says which wait on a
       // setting. source is the commit deployed (wrangler deploy --var SOURCE_SHA:...), so a URL can be matched to its code.
@@ -212,7 +216,7 @@ export default {
     if (request.method !== "GET" && request.method !== "HEAD")
       return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
     if (Object.hasOwn(LIVE_PAGES, pathname)) {
-      const feeds = NEEDS_FEEDS.has(pathname) ? await readAll(env, ctx) : {};
+      const feeds = NEEDS_FEEDS.has(pathname) ? await readAll(env, ctx, request) : {};
       const now = Date.now();
       const renders = Object.fromEntries(Object.entries(LIVE_PAGES[pathname]()).map(([k, r]) => [k, () => r(feeds, now, url, env)]));
       const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store" } : undefined;

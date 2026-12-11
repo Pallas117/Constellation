@@ -206,6 +206,8 @@ message CanonicalPoint {
     optional string kp_source = 8;
     // GFZ status of a GFZ kp: "pre" (nowcast) or "def" (definitive).
     optional string kp_gfz_status = 9;
+    // Newest running-estimate minute while it is updating: kp is current as of then (GAU-293).
+    optional string kp_as_of = 10;
   }
   Indices indices = 8;
 
