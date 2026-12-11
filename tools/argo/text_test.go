@@ -179,3 +179,52 @@ func TestAttributedTextBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestTextPumpSpool(t *testing.T) {
+	if !phoneSupported {
+		t.Skip("macOS Messages only")
+	}
+	fakeChatDB(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, ".config", "argo"), 0o700)
+	os.WriteFile(filepath.Join(home, ".config", "argo", "text-allow"), []byte("merve@example.com Merve\n"), 0o600)
+	var sent []string
+	old := textSend
+	textSend = func(to, text string) error { sent = append(sent, to+"|"+text); return nil }
+	t.Cleanup(func() { textSend = old })
+	cfg, s, spool := Config{PhoneTo: "+60123456789"}, Store{Dir: t.TempDir()}, filepath.Join(t.TempDir(), "spool")
+
+	if in, _, err := textPump(spool, cfg, s, time.Now()); err != nil || in != 0 {
+		t.Fatalf("first run must only record the cursor: in=%d err=%v", in, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(spool, "cursor")); string(b) != "17" {
+		t.Fatalf("cursor %q, want 17", b)
+	}
+	os.WriteFile(filepath.Join(spool, "cursor"), []byte("9"), 0o600) // as if 10..17 arrived since
+	in, _, err := textPump(spool, cfg, s, time.Now())
+	files, _ := filepath.Glob(filepath.Join(spool, "in", "*.json"))
+	if err != nil || in != 4 || len(files) != 4 { // Josh 10, 14, 16 and Merve 15; not SMS 11, stranger 12, own 13
+		t.Fatalf("in=%d files=%v err=%v", in, files, err)
+	}
+	var m TextIn
+	b, _ := os.ReadFile(files[0])
+	if json.Unmarshal(b, &m) != nil || m.ID != 10 || m.Text != "status of the train?" {
+		t.Fatalf("first spooled message %s", b)
+	}
+	if fi, _ := os.Stat(files[0]); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("spool file mode %v, want 600", fi.Mode().Perm())
+	}
+	os.WriteFile(filepath.Join(spool, "out", "a.json"), []byte(`{"to":"merve@example.com","text":"Gauss update"}`), 0o600)
+	os.WriteFile(filepath.Join(spool, "out", "b.json"), []byte(`{"to":"+447700900123","text":"to a stranger"}`), 0o600)
+	os.WriteFile(filepath.Join(spool, "out", "c.json"), []byte(`not json`), 0o600)
+	_, n, _ := textPump(spool, cfg, s, time.Now())
+	if n != 1 || len(sent) != 1 || sent[0] != "merve@example.com|Gauss update" {
+		t.Fatalf("sent %d %q", n, sent)
+	}
+	left, _ := filepath.Glob(filepath.Join(spool, "out", "*.json"))
+	failed, _ := filepath.Glob(filepath.Join(spool, "out", "failed", "*.json"))
+	if len(left) != 0 || len(failed) != 2 {
+		t.Fatalf("out left %v, failed %v (stranger and bad JSON go to failed, never retried)", left, failed)
+	}
+}

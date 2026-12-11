@@ -8,6 +8,11 @@ package main
 //       {"next": <rowid>} line: pass it as -since next time. Read-only; needs Full Disk Access.
 //   argo text send -to <handle> <message>
 //       One iMessage to Josh's alert handle or a handle listed in ~/.config/argo/text-allow.
+//   argo text pump -spool <dir>
+//       For a LaunchAgent whose program is argo itself: new iMessages from the allowed handles go into
+//       <dir>/in/<rowid>.json, and each <dir>/out/*.json ({"to","text"}) is sent and removed. The handler
+//       (gauss-text) only reads and writes the spool, so it never holds Full Disk Access or the Messages
+//       automation grant: macOS gives both to argo, and to any child argo starts, so argo starts none.
 //
 // Rules: SMS is never read (an SMS sender can be spoofed; an iMessage is bound to an Apple ID) and
 // never sent (carriers read it). Handles must pass handleRe, so nothing reaches SQL or AppleScript
@@ -105,8 +110,127 @@ func textCmd(args []string, cfg Config, s Store, w io.Writer, now time.Time) err
 		logEgress(s.Dir, EgressEntry{At: now, Via: "messages", Route: "imessage-gauss-text", To: maskHandle(*to), Bytes: len(text), Text: text})
 		fmt.Fprintln(w, "sent to", maskHandle(*to))
 		return nil
+	case "pump":
+		fs := flag.NewFlagSet("text pump", flag.ContinueOnError)
+		spool := fs.String("spool", "", "spool directory shared with the handler")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !filepath.IsAbs(*spool) {
+			return errors.New("usage: argo text pump -spool <absolute dir>")
+		}
+		in, sent, err := textPump(*spool, cfg, s, now)
+		if err != nil {
+			return err
+		}
+		if in+sent > 0 {
+			fmt.Fprintf(w, "text pump: %d in, %d sent\n", in, sent)
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown: argo text %s", args[0])
+}
+
+const (
+	pumpSendMax  = 10 // sends per pump; the rest wait a minute
+	pumpTriesMax = 5  // then the message moves to out/failed
+)
+
+// pumpHandles: who may reach the handler: Josh's alert handle and the allow file's handles.
+func pumpHandles(cfg Config, allow string) []string {
+	var hs []string
+	if handleRe.MatchString(cfg.PhoneTo) {
+		hs = append(hs, cfg.PhoneTo)
+	}
+	if fi, err := os.Stat(allow); err == nil && fi.Mode().Perm()&0o077 == 0 {
+		if b, err := os.ReadFile(allow); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				if f := strings.Fields(line); len(f) > 0 && handleRe.MatchString(f[0]) {
+					hs = append(hs, f[0])
+				}
+			}
+		}
+	}
+	return hs
+}
+
+func writeFile600(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// textPump moves messages between Messages and the spool. The first run only records the newest
+// rowid, so history from before the Gauss ID was wired up is never acted on.
+func textPump(dir string, cfg Config, s Store, now time.Time) (in, sent int, err error) {
+	for _, d := range []string{dir, filepath.Join(dir, "in"), filepath.Join(dir, "out"), filepath.Join(dir, "out", "failed")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return 0, 0, err
+		}
+	}
+	curPath := filepath.Join(dir, "cursor")
+	if hs := pumpHandles(cfg, textAllowPath()); len(hs) > 0 {
+		b, rerr := os.ReadFile(curPath)
+		if rerr != nil { // first run
+			top, err := sqliteJSON("SELECT max(ROWID) AS id FROM message;")
+			if err != nil {
+				return 0, 0, err
+			}
+			var n int64
+			if len(top) == 1 {
+				n = toInt(top[0]["id"])
+			}
+			if err := writeFile600(curPath, []byte(strconv.FormatInt(n, 10))); err != nil {
+				return 0, 0, err
+			}
+		} else {
+			since, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+			msgs, next, err := readInbox(hs, since)
+			if err != nil {
+				return 0, 0, err
+			}
+			for _, m := range msgs {
+				jb, _ := json.Marshal(m)
+				if err := writeFile600(filepath.Join(dir, "in", fmt.Sprintf("%012d.json", m.ID)), jb); err != nil {
+					return in, 0, err
+				}
+				in++
+			}
+			if err := writeFile600(curPath, []byte(strconv.FormatInt(next, 10))); err != nil {
+				return in, 0, err
+			}
+		}
+	}
+	outs, _ := filepath.Glob(filepath.Join(dir, "out", "*.json"))
+	for _, f := range outs {
+		if sent >= pumpSendMax {
+			break
+		}
+		var o struct {
+			To    string `json:"to"`
+			Text  string `json:"text"`
+			Tries int    `json:"tries"`
+		}
+		b, err := os.ReadFile(f)
+		if err != nil || json.Unmarshal(b, &o) != nil {
+			os.Rename(f, filepath.Join(dir, "out", "failed", filepath.Base(f)))
+			continue
+		}
+		serr := textCmd([]string{"send", "-to", o.To, "--", o.Text}, cfg, s, io.Discard, now)
+		if serr == nil {
+			os.Remove(f)
+			sent++
+			continue
+		}
+		if o.Tries++; o.Tries >= pumpTriesMax || strings.Contains(serr.Error(), "not allowed") || strings.Contains(serr.Error(), "not a phone") {
+			os.Rename(f, filepath.Join(dir, "out", "failed", filepath.Base(f)))
+		} else if nb, err := json.Marshal(o); err == nil {
+			writeFile600(f, nb)
+		}
+	}
+	return in, sent, nil
 }
 
 func parseHandles(list string) ([]string, error) {

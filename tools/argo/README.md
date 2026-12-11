@@ -610,6 +610,13 @@ When Messages on this Mac is signed into a separate "Gauss" Apple ID, texts from
   - Recipients: your alert handle (`argo phone`), or a handle listed in `~/.config/argo/text-allow`. That file
     holds one handle per line, `#` comments allowed, and must be mode 600 or nothing is sent.
   - The text is masked and recorded in `argo egress`. `argo egress off` holds it.
+- `argo text pump -spool <dir>` is for a LaunchAgent whose program is `argo` itself. Each run does two things:
+  - It writes new iMessages from your alert handle and the allow file to `<dir>/in/<rowid>.json`. The first
+    run only records where it starts, so older messages are never acted on.
+  - It sends each `<dir>/out/*.json` (`{"to","text"}`) to an allowed handle. A refused or broken file moves
+    to `out/failed`.
+- Why the split: macOS gives Full Disk Access and Messages automation to `argo`, and to any process `argo`
+  starts. So the handler only touches the spool, and Claude never runs with those grants.
 - Argo only reads and sends. Who may make Claude do what is decided by the caller (`gauss-text`, a local
   tool), and the people on the team list are never in this repo.
 
