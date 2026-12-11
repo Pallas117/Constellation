@@ -74,6 +74,7 @@ import { createEvidenceRouter } from "./trust/evidence-router.js";
 import { createFundingRouter } from "./funding/router.js";
 import { getL1Structures } from "./adapters/noaa-swpc.js";
 import { envNumber, envPort } from "./lib/env-number.js";
+import { fieldAges } from "./lib/data-flow.js";
 
 const app = express();
 const cyberTiger = new CyberTigerDaemon();
@@ -224,9 +225,9 @@ async function fetchMmsFromDb(
   return null;
 }
 
-async function currentTpms() {
+async function currentTpms(pipeline = worker.getPipelineLatency()) {
   return readTpms({
-    pipeline: worker.getPipelineLatency(),
+    pipeline,
     failedWrites: bedrock.failedWrites,
     rejectedPoints: bedrock.rejectedPoints,
     deadLettered: bedrock.deadLettered,
@@ -239,11 +240,16 @@ async function currentTpms() {
 
 app.get("/health", asyncRoute(async (_req, res) => {
   // Public: overall TPM status and the ids of red measures only, no values. GAU-122.
-  const tpms = await currentTpms();
+  // `ok` is liveness only (the guard and systemd restart on it): a NOAA outage must never flip it.
+  // `data` (GAU-301) says whether data flows and whose fault a gap is; its ages come from the same
+  // timestamps the public /api/feed/space-weather/latest point carries, so nothing new is exposed.
+  const pipeline = worker.getPipelineLatency();
+  const tpms = await currentTpms(pipeline);
   res.json({
     ok: true,
     timestamp: new Date().toISOString(),
     tpm: { status: overall(tpms), red: tpms.filter((t) => t.status === "red").map((t) => t.id) },
+    data: { verdict: pipeline.status, cause: selfHealer.dataFlow().cause, ageMs: fieldAges(worker.getLatestCanonical(), Date.now()) },
   });
 }));
 
@@ -817,6 +823,10 @@ wsMmsRecon.on("connection", (socket: AuthedSocket, _req: http.IncomingMessage, a
 
 const worker = new IngestionWorker(
   (result: IngestionTickResult) => {
+    // GAU-301: feed the watchdog (L1 ticks, L2 bedrock writes, L3 forecast) so it can tell our stall from an upstream gap.
+    selfHealer.notifyCanonicalTick({ verdict: result.pipeline?.status, upstreamFailing: result.upstreamFailing });
+    if (result.persisted) selfHealer.notifyBedrockWrite();
+    if (result.anomalyForecast) selfHealer.notifyForecast(result.anomalyForecast);
     if (result.canonicalPoint) {
       broadcast(wsSpaceWeather, "space-weather", result.canonicalPoint);
     }

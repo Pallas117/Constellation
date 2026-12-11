@@ -940,9 +940,30 @@
       },
       "Health": {
         "type": "object",
-        "required": ["ok", "timestamp", "tpm"],
+        "required": ["ok", "timestamp", "tpm", "data"],
         "properties": {
-          "ok": { "const": true, "description": "Always true when the process answers" },
+          "ok": { "const": true, "description": "Always true when the process answers (liveness only; an upstream outage never changes it)" },
+          "data": {
+            "type": "object",
+            "required": ["verdict", "cause", "ageMs"],
+            "description": "Data flow (GAU-301). Ages come from the timestamps the public latest point already carries.",
+            "properties": {
+              "verdict": { "enum": ["fresh", "degraded", "stale", "stalled"], "description": "Pipeline verdict (backend/lib/pipeline-timing.ts)" },
+              "cause": { "enum": ["ours", "upstream", null], "description": "ours: our ingest loop or bedrock writes stalled (reset, bounded, and alerted). upstream: fetches failing or upstream data old (notice only, never a restart). null: nothing to report or too early to tell." },
+              "ageMs": {
+                "type": "object",
+                "required": ["l1", "xray", "particles", "kp", "dst"],
+                "description": "Age in ms of the newest measurement behind each field; null when unknown or expired",
+                "properties": {
+                  "l1": { "type": ["integer", "null"] },
+                  "xray": { "type": ["integer", "null"] },
+                  "particles": { "type": ["integer", "null"] },
+                  "kp": { "type": ["integer", "null"] },
+                  "dst": { "type": ["integer", "null"] }
+                }
+              }
+            }
+          },
           "timestamp": { "type": "string", "format": "date-time", "description": "Server time, UTC" },
           "tpm": {
             "type": "object",

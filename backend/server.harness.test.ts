@@ -28,6 +28,26 @@ test("backend harness starts and responds to /health", async (t) => {
   });
 });
 
+test("/health stays ok:true (liveness) and adds data {verdict, cause, ageMs} with no values or paths (REQ-OPS-020)", async (t) => {
+  const { server, host, port } = await startBackend({ port: testPort });
+  const address = server.address();
+  const url = `http://${host}:${typeof address === "object" && address?.port ? address.port : port}`;
+  t.after(async () => {
+    await stopBackend();
+  });
+  const response = await fetch(`${url}/health`);
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as { ok: boolean; data: { verdict: string; cause: string | null; ageMs: Record<string, number | null> } };
+  assert.equal(body.ok, true, "liveness never depends on the data");
+  assert.deepEqual(Object.keys(body.data).sort(), ["ageMs", "cause", "verdict"]);
+  assert.ok(["fresh", "degraded", "stale", "stalled"].includes(body.data.verdict));
+  assert.ok([null, "ours", "upstream"].includes(body.data.cause));
+  assert.deepEqual(Object.keys(body.data.ageMs).sort(), ["dst", "kp", "l1", "particles", "xray"]);
+  for (const v of Object.values(body.data.ageMs)) assert.ok(v === null || (Number.isFinite(v) && v >= 0));
+  // Nothing beyond the public point's timestamps: no stage names, upstream URLs or filesystem paths.
+  assert.doesNotMatch(JSON.stringify(body.data), /https?:|\/Users|\/home|bedrock|noaa|stages/i);
+});
+
 test("backend answers a bad request body with 400 or 413, not 500, and does not count it against the IP (GAU-231)", async (t) => {
   const { server, host, port } = await startBackend({ port: testPort });
   const address = server.address();
