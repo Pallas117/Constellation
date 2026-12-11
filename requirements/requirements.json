@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -85,6 +85,38 @@
         "replay: never publishes to the live feed (GAU-138)",
         "archive: a row is served only once its interval has ended, so nothing leaks from the future (GAU-138)",
         "archive: archived GSM is rotated to GSE with the live code; RTSW fills reach the parser as null (GAU-138)"
+      ]
+    },
+    {
+      "id": "REQ-ING-007",
+      "title": "Secondary GOES fallback, labelled",
+      "statement": "When the primary SWPC GOES integral-proton, integral-electron or X-ray product has no value within its freshness bound, the system shall take that value from the secondary satellite's SWPC product and label it with the satellite and the role \"secondary\".",
+      "rationale": "GOES was read from the primary satellite only, so one satellite or product outage made the S- and R-scales unknown while the other GOES satellite was publishing (GAU-301 layer L1). One value and its checks come from one product, never a mix.",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "GOES: a missing or stale primary product falls back to the secondary satellite, labelled (GAU-301)",
+        "GOES: a current primary product is used as is, and the secondary is not fetched (GAU-301)",
+        "GOES: one value and its checks come from one product, never mixed across satellites (GAU-301)",
+        "trust record: a GOES value from the secondary satellite names it and its SWPC product (GAU-301)",
+        "GAU-301: a GOES observation from the secondary satellite says so in its platform"
+      ]
+    },
+    {
+      "id": "REQ-ING-008",
+      "title": "Independent Kp fallback, labelled",
+      "statement": "When no NOAA SWPC Kp is within its freshness bound, the system shall use the GFZ Potsdam Kp of the newest interval that started within 6 h, labelled with source gfz-potsdam, its GFZ status (nowcast or definitive) and the CC BY 4.0 attribution.",
+      "rationale": "Kp came from NOAA SWPC only; an SWPC outage made the G-scale unknown. GFZ Potsdam is the official Kp producer and runs an independent observatory network and host (GAU-301 layer L1).",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "GFZ Kp: fallback only when NOAA Kp is not current, labelled with source, status and attribution (GAU-301)",
+        "ingest: with no current NOAA Kp, GFZ Kp is used, labelled with source and nowcast status (GAU-301)",
+        "ingest: a current NOAA Kp is never replaced by GFZ (GAU-301)",
+        "GFZ Kp: parses the documented JSON, interval starts in UTC, nowcast status kept (GAU-301)",
+        "GFZ Kp: out-of-range, misaligned or malformed values are skipped, never clamped (GAU-301)"
       ]
     },
     {
@@ -285,6 +317,34 @@
       "owner": "Josh",
       "verifiedBy": [
         "SWPC feeds: only HTTPS JSON on services.swpc.noaa.gov is fetched"
+      ]
+    },
+    {
+      "id": "REQ-DI-015",
+      "title": "Independent Kp cross-check lowers confidence, never alerts",
+      "statement": "When NOAA SWPC's and GFZ Potsdam's Kp for the same completed 3-hour interval differ by more than 1 Kp unit, the system shall flag the kp-gfz-crosscheck sense check and mark the point low-confidence, without changing Kp, the G level or the storm tier.",
+      "rationale": "Two independent Kp networks should agree within about a third of a unit; more than 1 unit means one input is suspect. A cross-check may lower trust in a value but must not move an alert on its own (GAU-301).",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "GFZ Kp cross-check: more than 1 Kp unit apart on the same interval flags, within 1 passes (GAU-301)",
+        "GFZ Kp cross-check: nothing like-for-like to compare is unknown, never pass (GAU-301)",
+        "ingest: NOAA and GFZ Kp over 1 unit apart lowers confidence and never changes the G level (GAU-301)"
+      ]
+    },
+    {
+      "id": "REQ-DI-016",
+      "title": "GFZ Kp fetch is pinned to its HTTPS API",
+      "statement": "The system shall fetch GFZ Kp only as HTTPS JSON from https://kp.gfz.de/app/json/ with the parameters start, end and index=Kp, follow no redirect, and refuse a response body over 64 KB.",
+      "rationale": "Limits the new egress to one host and one product, as REQ-DI-014 does for SWPC (GAU-301).",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "GFZ fetch: pinned to kp.gfz.de's Kp API; other hosts, paths and parameters are refused before any request (GAU-301)",
+        "GFZ fetch: redirects are refused, and an oversized body is an error (GAU-301)",
+        "GFZ Kp: a fetch reports status with nowcast and licence; a failure keeps the last real time (GAU-301)"
       ]
     },
     {
@@ -770,7 +830,7 @@
         "vps bootstrap --dry-run exits 0 without root, network or a prompt",
         "vps bootstrap never prints the Tailscale auth key",
         "vps bootstrap passes the auth key to tailscale as a file, not on the command line",
-        "vps hub is exposed on the tailnet only through tailscale serve to 127.0.0.1",
+        "vps hub API, websocket and health are exposed only through tailscale serve to 127.0.0.1",
         "vps hub environment binds the backend to 127.0.0.1",
         "vps firewall denies incoming except on tailscale0",
         "vps firewall is enabled last, after the tailnet exposure works",

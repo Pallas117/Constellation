@@ -253,3 +253,15 @@ test("trust record: through the replayed 19 Jan 2026 storm, S1 is consistent and
   assert.equal(radiationStorm.verdict.value, "degraded-context");
   assert.equal(radiationStorm.environmentSource, "replay jan-2026");
 });
+
+test("trust record: a GOES value from the secondary satellite names it and its SWPC product (GAU-301)", () => {
+  const p = point(T - 30_000);
+  p.particles = { protons: { ...p.particles!.protons!, satellite: "GOES-19", role: "secondary" }, electrons: null };
+  const r = build([p]);
+  assert.equal(r.environment.particleFlux.source, "GOES-19 (secondary) integral protons");
+  assert.match(r.environment.particleFlux.sourceUrl ?? "", /\/json\/goes\/secondary\/integral-protons-6-hour\.json$/);
+  assert.match(r.environment.radiation.source, /secondary satellite/);
+  const primary = build([point(T - 30_000)]);
+  assert.match(primary.environment.particleFlux.sourceUrl ?? "", /\/json\/goes\/primary\//);
+  assert.doesNotMatch(primary.environment.radiation.source, /secondary/);
+});

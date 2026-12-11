@@ -75,7 +75,7 @@ type Tickable = {
 function quietWorker(): Tickable {
   const worker = new IngestionWorker() as unknown as Tickable;
   const now = Date.now();
-  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "gfz-kp", "esa", "jaxa", "mms", "lasp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   return worker;
 }
 
@@ -176,6 +176,8 @@ test("ingest: every point carries its sense-checks; an inconsistent newest field
         ["goes-proton-channels", "unknown"],
         ["goes-xray", "unknown"],
         ["noaa-scales", "unknown"],
+        // No GFZ Kp and no completed NOAA Kp to compare (GAU-301).
+        ["kp-gfz-crosscheck", "unknown"],
       ],
       "GOES and NOAA weren't fetched, and three minutes can't show tracking: unknown, never pass",
     );

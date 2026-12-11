@@ -1028,6 +1028,24 @@ early=$(cd "$(dirname "$SCRIPT")/../.." && for f in $(grep -rl 'pipefail' script
   grep -nE '\|[[:space:]]*grep -q|\|[[:space:]]*head -(n[[:space:]]*)?1([^0-9]|$)|\|[[:space:]]*awk [^|]*[{;][[:space:]]*exit[[:space:]]*[;}]' "$f" | sed "s|^|$f:|"
 done)
 [ -z "$early" ]; expect "pipefail scripts have no early-quitting pipe readers${early:+: $early}" $?
+# BSD-only command lint (2 Dec 2026, GAU-270): Talos (Kali, GNU tools) runs the same scripts as the Mac.
+# `stat -f`, `date -r <epoch>`, `date -v`, `sed -i ''` and `mktemp -t` are BSD forms; GNU accepts some with
+# another meaning (stat -f = filesystem info, date -r = a FILE's date) or fails (mktemp -t needs XXXXXX).
+# A line passes when it is a comment, carries a GNU form or a --version probe (a guarded fallback), or says
+# `# bsd-ok: <reason>`. Whole files that are Mac-only or probe once are allow-listed here, each with a reason.
+bsd_allow='scripts/ops/gauss-services.sh|probes GNU vs BSD once at the top (f_size, epoch_date, sed_i)
+scripts/ops/gauss-services.test.sh|holds this lint, and the ago helper probes date --version
+tools/argo/install.sh|macOS LaunchAgent installer (Mac-only by design)'
+bsd_pat='stat -f|date -r [^ ]|date -v|sed -i ?(""|'"''"')|mktemp (-d )?-t( |$)'
+bsd=$(cd "$(dirname "$SCRIPT")/../.." && for f in $(find scripts tools/argo -maxdepth 4 -name '*.sh' | sort -u); do
+  [[ "$f" == tools/argo/*/* ]] && continue
+  [ "$(printf '%s\n' "$bsd_allow" | grep -c "^$f|")" != 0 ] && continue
+  grep -nE "$bsd_pat" "$f" | grep -vE '^[0-9]+:[[:space:]]*#|stat -c|date -d|--version|bsd-ok:' | sed "s|^|$f:|"
+done)
+[ -z "$bsd" ]; expect "scripts use no unguarded BSD-only commands (stat -f, date -r/-v, sed -i '', mktemp -t)${bsd:+: $bsd}" $?
+# The lint must see a violation (guards against a pattern that silently matches nothing).
+[ "$(printf '%s\n' "x=\$(stat -f %z f)" "d=\$(mktemp -t foo)" | grep -cE "$bsd_pat")" = 2 ]
+expect "BSD-only lint pattern matches stat -f and mktemp -t" $?
 # Merge train: sync/gate behavior remains; automatic merges are held until server-side
 # current-base and tested-tree enforcement is available. GitHub is always a local stub.
 train_held() { # train_held <pr> <sha>: preserve the pass, never call the unsafe merge API
