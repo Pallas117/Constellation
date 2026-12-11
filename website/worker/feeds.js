@@ -12,6 +12,7 @@
 // short summaries and official links are kept, never article text.
 import { readCapped } from "./body.js";
 import { isFull } from "./release.js";
+import FRESHNESS from "../../shared/policy/freshness.json" with { type: "json" };
 
 // Constellation's events: the public Luma calendar. Luma publishes an iCal feed for every public calendar
 // (it says to refresh every 12 hours). Only titles, times and public event links are kept: not organisers,
@@ -121,10 +122,10 @@ export function normaliseRocketLaunch(json) {
   return items;
 }
 
-// The same bounds as the hub (shared/policy/freshness.json): a completed interval describes now for 6 h after its
-// start; a running estimate older than 15 min has stopped updating.
-const KP_3H_MAX_AGE_MS = 360 * MIN;
-const KP_1M_MAX_AGE_MS = 15 * MIN;
+// The hub's bounds, read from shared/policy/freshness.json (GAU-212): a completed interval describes now for 6 h
+// after its start; a running estimate older than 15 min has stopped updating.
+const KP_3H_MAX_AGE_MS = FRESHNESS.kp_planetary_3h.maxAgeMin * MIN;
+const KP_1M_MAX_AGE_MS = FRESHNESS.kp_estimated_1m.maxAgeMin * MIN;
 
 /** Newest valid running estimate in planetary_k_index_1m.json, or null. */
 function latestKp1m(rows) {
