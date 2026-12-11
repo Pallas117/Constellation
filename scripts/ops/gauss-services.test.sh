@@ -667,6 +667,14 @@ expect "gates record: a failed dependency install leaves no partial node_modules
 out=$(run gates record "$GW" 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$out" == *"No node_modules in $GW: installing"* ]] && grep -qx "npm ci --prefer-offline --no-audit --no-fund" "$T/actions" && [ -d "$GW/node_modules" ]
 expect "gates record: a checkout without node_modules is installed from the npm cache, then gated" $?
+BOR="$T/borrowed"; mkdir -p "$BOR/node_modules"; echo other-lock >"$BOR/package-lock.json"; touch "$BOR/node_modules/keep"
+rm -rf "$GW/node_modules"; ln -s "$BOR/node_modules" "$GW/node_modules"; out=$(run gates record "$GW" 2>&1); rc=$?
+[ $rc = 0 ] && [[ "$out" == *"borrowed from a checkout with another package-lock.json"* ]] && [ ! -L "$GW/node_modules" ] && [ -d "$GW/node_modules" ] && [ -f "$BOR/node_modules/keep" ]
+expect "gates record: a borrowed node_modules with another lockfile is unlinked (source untouched) and installed here" $?
+cp "$GW/package-lock.json" "$BOR/package-lock.json"; rm -rf "$GW/node_modules"; ln -s "$BOR/node_modules" "$GW/node_modules"
+out=$(run gates record "$GW" 2>&1); [ -L "$GW/node_modules" ] && ! grep -q '^npm ci' "$T/actions"
+expect "gates record: a borrowed node_modules with the same lockfile is kept" $?
+rm -f "$GW/node_modules"; mkdir -p "$GW/node_modules"
 # UI gate (hermetic Playwright subset): runs after quality:full and before verify (verify merges its JUnit
 # report), installs Chromium once when the pinned build is missing, and a UI failure fails the record.
 GATEORDER="$T/gate-order"; rm -f "$GATEORDER"; export GATEORDER

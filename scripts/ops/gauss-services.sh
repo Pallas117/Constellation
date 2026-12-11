@@ -1172,6 +1172,12 @@ gates_record() { # gates_record <checkout-dir>: run the gates on a clean checkou
   [ -f "$dir/backend/server.ts" ] || { echo "$dir is not a Gauss checkout" >&2; return 1; }
   # A fresh worktree has no node_modules: refusing here was the most repeated agent stall (14 lessons,
   # Nov-Dec 2026). Install from the local npm cache instead, as switch_live does; say what else works.
+  # A node_modules borrowed (symlinked) from another checkout lacks deps the branch added when the two
+  # lockfiles differ (12 fixer lessons): drop only the link, never install through it, and install here.
+  if [ -L "$dir/node_modules" ] && ! cmp -s "$dir/package-lock.json" "$(cd -P "$dir/node_modules/.." 2>/dev/null && pwd)/package-lock.json"; then
+    echo "node_modules in $dir is borrowed from a checkout with another package-lock.json: removing the link" >&2
+    rm -f "$dir/node_modules"
+  fi
   if [ ! -d "$dir/node_modules" ]; then
     echo "No node_modules in $dir: installing (npm ci --prefer-offline) before the gates ..." >&2
     (cd "$dir" && PATH="$(dirname "$NODE"):$PATH" npm ci --prefer-offline --no-audit --no-fund >/dev/null) \
