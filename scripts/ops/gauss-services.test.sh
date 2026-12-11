@@ -79,7 +79,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" GAUSS_BACKUP_CONF="${GAUSS_BACKUP_CONF:-$T/no-backup.conf}" GAUSS_BACKUP_DIR="$T/backups" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" GAUSS_BACKUP_CONF="${GAUSS_BACKUP_CONF:-$T/no-backup.conf}" GAUSS_BACKUP_DIR="$T/backups" GAUSS_BACKUP_ALL="${GAUSS_BACKUP_ALL:-}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -1817,6 +1817,43 @@ out=$(bk); run awake guard
 [[ "$out" == *"✗ backup overdue: shipping failed 2 times in a row"* ]] && grep -q -- '-key backup .*shipping failed 2 times in a row' "$T/log"; expect "backup guard: texts when shipping off-host failed twice in a row" $?
 echo 'AGE-SECRET-KEY-1QQQQ' >"$T/bkconf/oops.txt"
 out=$(bk); [[ "$out" == *"✗ backup refuses to run: an age private key is in"* ]]; expect "backup check: a private key beside the config fails the check" $?
+rm -f "$T/bkconf/oops.txt"; echo 0 >"$T/backups/.state/ship-failures"
+# B2 / FM-32: another backup host (the hub after GAU-282), seen through Talos's watch key; cached hourly.
+: >"$T/bkconf/watch_key"
+printf 'recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\nship_target=backup@talos.example\nwatch=hub\nwatch_key=%s\n' "$T/bkconf/watch_key" >"$T/bkconf/backup.conf"
+echo "$now gauss-20261209T023000Z-full.tar.age $((now - 31 * 3600)) $now" >"$T/backups/.state/watch-hub"
+out=$(bk); run awake guard
+[[ "$out" == *"✗ backup overdue: hub newest off-host backup 31 h ago"* ]] && grep -q -- '-key backup .*hub newest off-host backup 31 h ago' "$T/log"
+expect "[REQ-OPS-022] backup check: a stale hub backup fails the check and the guard texts" $?
+echo "$now gauss-20261210T023000Z-full.tar.age $((now - 3600)) $now" >"$T/backups/.state/watch-hub"
+out=$(bk); [[ "$out" == *"✓ encrypted backup 0 h ago, shipped off-host 0 h ago; hub newest off-host 1 h ago"* ]]
+expect "[REQ-OPS-022] backup check: fresh backups on this host and the hub pass, each with its age" $?
+echo 1 >"$T/backups/.state/evicted"
+out=$(bk); [[ "$out" == *"✗ backup overdue: 1 archive(s) evicted from the off-host copy"* ]]; expect "[REQ-OPS-022] backup check: an archive evicted from the off-host copy fails the check" $?
+echo 0 >"$T/backups/.state/evicted"
+printf 'recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n' >"$T/bkconf/backup.conf.t"; cp "$T/bkconf/backup.conf" "$T/bkconf/keep.conf"; mv "$T/bkconf/backup.conf.t" "$T/bkconf/backup.conf"
+out=$(bk); [[ "$out" == *"✗ backup overdue: no off-host target set"* ]]; expect "backup check: no off-host target is a failure, not a tick" $?
+mv "$T/bkconf/keep.conf" "$T/bkconf/backup.conf"
+touch "$WD/services-stopped"; echo $((now - 50 * 3600)) >"$T/backups/.state/last-run"
+out=$(run status | plain | grep '^backup'); [[ "$out" == *"live stopped here: final backup kept, last run 50 h ago; hub newest off-host 1 h ago"* ]]
+expect "backup status: with live stopped here, status shows the hub's freshness instead of this host's" $?
+rm -f "$WD/services-stopped"; echo "$now" >"$T/backups/.state/last-run"
+# backup nightly: claude-heavy admission, events, a text at once on failure
+printf '#!/bin/bash\necho "$*" >>"%s/bk-args"; [ -f "%s/bk-fail" ] && { echo "backup-all: FAILED: no sign-in database at /x"; exit 1; }; echo "backup-all: ok gauss-x-full.tar.age (9 bytes)"\n' "$T" "$T" >"$T/bk-stub"
+printf '#!/bin/bash\necho "heavy $*" >>"%s/heavy.log"; while [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' "$T" >"$T/home/.local/bin/claude-heavy"; chmod +x "$T/home/.local/bin/claude-heavy"
+: >"$EV"; : >"$T/bk-args"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rc=$?
+[ $rc = 0 ] && grep -q -- '--name backup' "$T/heavy.log" && grep -q '"event":"backup_run".*ok gauss-x-full.tar.age' "$EV" && [ "$(cat "$T/bk-args")" = nightly ]
+expect "backup nightly: runs backup-all.sh under claude-heavy and records a backup_run event" $?
+printf '#!/bin/bash\nexit 75\n' >"$T/home/.local/bin/claude-heavy"
+: >"$EV"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rc=$?
+[ $rc = 0 ] && grep -q 'ran without claude-heavy admission' "$EV" && grep -q '"event":"backup_run".*ok gauss-x' "$EV"
+expect "backup nightly: when claude-heavy gives up it runs anyway and says so" $?
+rm -f "$T/home/.local/bin/claude-heavy"
+: >"$EV"; touch "$T/bk-fail"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rc=$?; rm -f "$T/bk-fail"
+[ $rc = 1 ] && grep -q '"event":"backup_failed".*no sign-in database' "$EV" && grep -q -- '-key backup-fail -every 6h Gauss: backup failed no sign-in database' "$T/log"
+expect "[REQ-OPS-022] backup nightly: a failure is an event and texts at once" $?
+touch "$WD/services-stopped"; : >"$T/bk-args"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rm -f "$WD/services-stopped"
+[ "$(cat "$T/bk-args")" = "nightly --final" ]; expect "backup nightly: with live stopped here it asks for the final archive" $?
 unset GAUSS_BACKUP_CONF
 
 [ -z "$JUNIT" ] || junit_write gauss-services "$JUNIT"

@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2509,6 +2509,28 @@
         "backup guard: texts when shipping off-host failed twice in a row",
         "schedule: the hub's systemd timer runs the backup nightly as gauss, sandboxed, without the hub's secrets",
         "schedule: install writes a nightly backup agent on the Mac and the guard watches it"
+      ]
+    },
+    {
+      "id": "REQ-OPS-022",
+      "title": "Backup staleness and eviction are detected for every host holding live data",
+      "statement": "`gauss-services.sh check` shall fail and the awake guard shall text when any configured backup host's newest off-host archive (the hub after GAU-282, asked through Talos's read-only watch key) is older than 30 h, when an archive a host shipped is gone from the off-host copy, or when no off-host target is set; a failed nightly run shall be an event and an immediate text (Judith: gauss-services.sh backup nightly; hub: OnFailure=gauss-backup-alert.service). The receiver shall refuse archive names stamped more than 1 h ahead of its clock and shall prune only by its own arrival order, keeping everything received in the last N days, so no sequence of puts can evict the recent history.",
+      "rationale": "Review of #411 (2026-12-10): B1, the receiver pruned by sender-chosen names, so a stolen ship key or a clock years ahead evicted every real archive silently; B2, after the GAU-282 cutover the hub's nightly backup could fail every night with no alert while Judith's check stayed green.",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-OPS-022] receiver: 14 future-dated junk archives are refused and the real archives survive",
+        "[REQ-OPS-022] receiver: a burst of 14 valid-looking archives cannot evict archives received in the last N days",
+        "[REQ-OPS-022] ship: an archive gone from the target fails the ship and the age check",
+        "[REQ-OPS-022] age: a watched host whose newest off-host archive is over 30 h old fails",
+        "[REQ-OPS-022] age: fresh archives on this host and the watched host pass (asked at most hourly)",
+        "[REQ-OPS-022] notify-failed: a failed nightly run is sent at once with argo notify -key backup-fail",
+        "[REQ-OPS-022] backup check: a stale hub backup fails the check and the guard texts",
+        "[REQ-OPS-022] backup check: fresh backups on this host and the hub pass, each with its age",
+        "[REQ-OPS-022] backup check: an archive evicted from the off-host copy fails the check",
+        "[REQ-OPS-022] backup nightly: a failure is an event and texts at once",
+        "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once"
       ]
     }
   ]

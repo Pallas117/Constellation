@@ -250,7 +250,7 @@ expect "receiver: refuses an archive below the size floor" $?
 real=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
 for i in $(seq -w 0 13); do recv "put gauss-20991231T0000${i}Z-full.tar.age" 14 "$T/a1.bak"; done
 got=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
-[ "$got" = "$real" ] && ! ls "$T/remote" | grep -q "^gauss-2099" && grep -q 'stamped in the future' "$T/out"
+[ "$got" = "$real" ] && [ -z "$(ls "$T/remote" | grep "^gauss-2099")" ] && grep -q 'stamped in the future' "$T/out"
 expect "[REQ-OPS-022] receiver: 14 future-dated junk archives are refused and the real archives survive" $?
 tsf() { date -u -r "$1" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
 nowe=$(date +%s)
@@ -314,7 +314,7 @@ grep -q '^OnCalendar=.*02:30' "$U/gauss-backup.timer" && grep -q '^Persistent=tr
   && ! grep -q 'EnvironmentFile=/etc/gauss/hub.env' "$U/gauss-backup.service"
 expect "schedule: the hub's systemd timer runs the backup nightly as gauss, sandboxed, without the hub's secrets" $?
 G="$D/gauss-services.sh"
-grep -q 'uk.lightbound.gauss-backup' "$G" && grep -q 'backup-all.sh" nightly' "$G" && grep -q 'backup_watch' "$G"
+grep -q 'uk.lightbound.gauss-backup' "$G" && grep -q 'gauss-services.sh" backup nightly' "$G" && grep -q 'backup_watch' "$G"
 expect "schedule: install writes a nightly backup agent on the Mac and the guard watches it" $?
 
 # --- static ---

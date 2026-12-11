@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "rows": [
     {
       "id": "FM-01",
@@ -401,7 +401,7 @@
         "users without a stored role are viewers, not admins",
         "a user cannot satisfy an operator gate",
         "email sign-up cannot choose its own role: a new account is a plain user",
-        "the admin-for-everyone dev bypass fails closed: honoured only when NODE_ENV is development or test (FM-25)"
+      "the admin-for-everyone dev bypass fails closed: honoured only when NODE_ENV is development or test (FM-25)"
       ],
       "gap": "A developer machine run with NODE_ENV=development and AUTH_REQUIRED=false is still open as admin to anyone who can reach it (scripts/tailscale/dev-mobile.sh refuses that on the tailnet; a plain npm run dev:proxy does not). Closed for live 2026-11-24: the bypass now needs an explicit development or test NODE_ENV, pinned by a test."
     },
@@ -489,7 +489,7 @@
       "failureMode": "Host lost, stolen, disk dead or ransomed",
       "effect": "Live stores and every local backup copy go together: without an off-host copy all accounts, commerce records, mesh devices and telemetry are gone",
       "detection": "backup-all.sh ship fails (counted); verify --remote compares the off-host copy's sha256 with the manifest; check and the awake guard flag a ship over 30 h old or two failed ships in a row",
-      "mitigation": "backup-all.sh ship copies each new archive (ciphertext only) over ssh with StrictHostKeyChecking=yes to Talos, where a forced-command key runs backup-receive.sh: only 'put <valid name>' of age ciphertext into one directory, atomic, never overwriting, newest 14 kept with their chain. The private age key is on neither host (offline, or gauss-keys on Judith), so a thief of Talos or the backup host reads nothing; restore is decrypt with that key, then auth-backup.sh restore and the INSTALL §8 steps",
+      "mitigation": "backup-all.sh ship copies each new archive (ciphertext only) over ssh with StrictHostKeyChecking=yes to Talos, where a forced-command key per backup host runs backup-receive.sh into that host's own folder: only 'put <valid name>' of age ciphertext (no future stamps, a size floor), atomic, never overwriting different bytes; retention by Talos's own arrival order, never by the sender's names (newest 14 received, everything received in the last 14 days, and their chains), so a stolen ship key cannot evict the recent history. Each archive carries its manifest inside. The private age key is on neither host nor Talos (kept offline, two copies), so a thief of Talos or the backup host reads nothing; restore is decrypt with that key, then auth-backup.sh restore and the INSTALL §8 steps (BETTER_AUTH_SECRET and DEVICE_AUTH_SECRET are not in the backup: kept offline with the key)",
       "severity": 5,
       "likelihood": 2,
       "residualLikelihood": 1,
@@ -500,10 +500,36 @@
         "receiver: rejects bad names, paths and commands and writes nothing",
         "receiver: refuses anything that is not age ciphertext and leaves no partial file",
         "receiver: never overwrites an archive it already holds",
+        "receiver: the same archive sent again (a ship cut off before ok) answers ok and changes nothing",
+        "[REQ-OPS-022] receiver: 14 future-dated junk archives are refused and the real archives survive",
+        "[REQ-OPS-022] receiver: a burst of 14 valid-looking archives cannot evict archives received in the last N days",
+        "backup: the manifest travels inside the archive, so an off-host copy restores without this host",
         "backup: refuses to run when an age private key is in its config",
         "backup guard: texts when shipping off-host failed twice in a row"
       ],
       "gap": "One off-host copy (Talos, in the same room as Judith most days): a fire or theft of both loses it. A second target (another site or object storage, still ciphertext only) is a person's decision. If the offline age key is lost, every archive is unreadable: Josh keeps two offline copies."
+    },
+    {
+      "id": "FM-32",
+      "item": "Nightly backup job or its off-host copy (Judith, the hub after GAU-282)",
+      "failureMode": "Missing, stale or evicted without notice",
+      "effect": "A restore finds nothing newer than the last good night (after the cutover: nothing newer than the cutover) or finds the off-host history gone, and nobody knew",
+      "detection": "Judith's check and awake guard ask Talos's read-only watch key for each watched host's newest arrival (backup-all.sh age, watch=hub) and fail/text when it is over 30 h old; ship lists the target and fails when an archive it shipped is gone (evicted); a failed nightly run is a backup_failed event and an immediate text (gauss-services.sh backup nightly on Judith, OnFailure=gauss-backup-alert.service on the hub); no ship_target is a failure, not a tick",
+      "mitigation": "backup-receive.sh refuses future-dated names and prunes only by its own arrival order with a minimum age; backup-all.sh records evictions and watched-host ages; check/status show each host's last-success age; while live is stopped on Judith it takes one final archive and its status shows the hub's freshness instead",
+      "severity": 4,
+      "likelihood": 3,
+      "residualLikelihood": 1,
+      "verifiedBy": [
+        "[REQ-OPS-022] age: a watched host whose newest off-host archive is over 30 h old fails",
+        "[REQ-OPS-022] age: fresh archives on this host and the watched host pass (asked at most hourly)",
+        "[REQ-OPS-022] ship: an archive gone from the target fails the ship and the age check",
+        "[REQ-OPS-022] notify-failed: a failed nightly run is sent at once with argo notify -key backup-fail",
+        "[REQ-OPS-022] backup check: a stale hub backup fails the check and the guard texts",
+        "[REQ-OPS-022] backup check: an archive evicted from the off-host copy fails the check",
+        "[REQ-OPS-022] backup nightly: a failure is an event and texts at once",
+        "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once"
+      ],
+      "gap": "Whether argo notify on the hub reaches the phone is not tested end to end (the hub's argo is a relay peer); Judith's watch check is the tested net and alerts within 30 h. After Judith is retired as a host, the watch must move to another machine with a phone channel."
     }
   ]
 }
