@@ -1,0 +1,30 @@
+# Sends the hub's last backup failure at once (OnFailure= of gauss-backup.service; GAU-301 L4, FM-32).
+# backup-all.sh notify-failed reads only /var/lib/gauss-backup/.state/last-error (paths and counts, never
+# store contents) and runs `argo notify -key backup-fail -every 6h` where argo is installed. No hub secrets.
+[Unit]
+Description=Gauss backup failure alert
+
+[Service]
+Type=oneshot
+User=gauss
+Group=gauss
+WorkingDirectory=/opt/gauss/src
+Environment=HOME=/var/lib/gauss
+Environment=ARGO_NO_DESKTOP=1
+Environment=GAUSS_BACKUP_CONF=/etc/gauss/backup/backup.conf
+Environment=GAUSS_BACKUP_DIR=/var/lib/gauss-backup
+ExecStart=/bin/bash /opt/gauss/src/scripts/ops/backup-all.sh notify-failed
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gauss
+ReadOnlyPaths=/var/lib/gauss-backup
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=128M

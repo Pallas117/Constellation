@@ -3,10 +3,15 @@
 # backup config, never /etc/gauss/hub.env (the hub's secrets have no business in a backup job).
 # /etc/gauss/backup/backup.conf holds PUBLIC age recipients only; backup-all.sh refuses to run if an
 # age private key is in that directory. known_hosts there pins Talos's host key (StrictHostKeyChecking=yes).
+# A failure runs gauss-backup-alert.service (backup-all.sh notify-failed: argo notify -key backup-fail) at once;
+# judith's watch=hub check (backup-all.sh age through Talos) is the net if that text never arrives.
+# Not configured yet: the unit is skipped ("condition failed"), not failed.
 [Unit]
 Description=Gauss nightly encrypted backup (run + ship)
 After=network-online.target tailscaled.service
 Wants=network-online.target
+ConditionPathExists=/etc/gauss/backup/backup.conf
+OnFailure=gauss-backup-alert.service
 
 [Service]
 Type=oneshot
