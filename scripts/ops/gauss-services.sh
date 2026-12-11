@@ -2646,6 +2646,26 @@ else:
 # its own share back). Only a URL counts: the Mesh page's code names the ".ts.net" suffix itself
 # (lib/mesh-onboarding.ts), and a bare 'ts.net' match failed every deploy of main on 2026-10-31.
 tailnet_api_in() { grep -rEqs 'https?://[A-Za-z0-9.-]+\.ts\.net' "$1"; }
+# learning_line <checkout>: "ok|no <text>" for check. The nightly run records candidates in
+# $GAUSS_ML_MODELS_DIR or <checkout>/data/ml (untracked, GAU-302); the git-tracked ml/models/registry.json
+# holds promoted models only and is read as a fallback before the first run under this layout.
+# checked_at = the last run (an unchanged night skips retraining); trained_at = the last retrain.
+learning_line() {
+  local reg="${GAUSS_ML_MODELS_DIR:-$1/data/ml}/registry.json"
+  [ -f "$reg" ] || reg="$1/ml/models/registry.json"
+  python3 -Ic '
+import json, sys
+try:
+    m = json.load(open(sys.argv[1]))["models"][-1]
+    gate = "gate passed" if (m.get("gate") or {}).get("passed") else "gate FAILED" if m.get("gate") else "no gate"
+    when = lambda t: t[:16].replace("T", " ")
+    ran, trained = m.get("checked_at") or m["trained_at"], m["trained_at"]
+    extra = "" if ran == trained else ", trained %s UTC" % when(trained)
+    print("ok last learning run %s UTC (%s, %s, %s%s)" % (when(ran), m["version"], gate, m.get("status", "?"), extra))
+except Exception:
+    print("no no learning run recorded yet (runs nightly at 03:00)")
+' "$reg" 2>/dev/null || echo "no no learning run recorded yet"
+}
 
 deploy_ready() { # deploy_ready <dir> <seconds>: poll until the services answer, or give up
   local dir=$1 waited=0
@@ -3187,15 +3207,7 @@ except Exception:
     print("no Argo has not reported to Gauss")
 ' "$dir/data/mesh/devices.json" 2>/dev/null || echo "no Argo has not reported to Gauss")
   item "${report%% *}" "${report#* }"
-  local learned; learned=$(python3 -Ic '
-import json, sys
-try:
-    m = json.load(open(sys.argv[1]))["models"][-1]
-    gate = "gate passed" if (m.get("gate") or {}).get("passed") else "gate FAILED" if m.get("gate") else "no gate"
-    print("ok last learning run %s UTC (%s, %s, %s)" % (m["trained_at"][:16].replace("T", " "), m["version"], gate, m.get("status", "?")))
-except Exception:
-    print("no no learning run recorded yet (runs nightly at 03:00)")
-' "$dir/ml/models/registry.json" 2>/dev/null || echo "no no learning run recorded yet")
+  local learned; learned=$(learning_line "$dir")
   item "${learned%% *}" "${learned#* }"
   # Memory service (gauss-brain, LaunchAgents from its scripts/memory-services.sh).
   # The backend reads GAUSS_MEMORY_URL from its checkout's .env (e.g. :3022 for the operator instance);
