@@ -448,5 +448,9 @@ export interface IngestionTickResult {
   } | null;
   anomalyForecast?: AnomalyForecastResponse | null;
   pipeline?: PipelineLatencySnapshot;
+  /** The point reached bedrock this tick (false: write failed, or a replay that never persists). GAU-301. */
+  persisted?: boolean;
+  /** Some upstream fetch is in a failure run (backoff) at the end of this tick. GAU-301. */
+  upstreamFailing?: boolean;
 }
 

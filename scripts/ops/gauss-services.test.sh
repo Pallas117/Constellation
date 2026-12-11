@@ -43,6 +43,7 @@ stub df 'printf "Filesystem 1G-blocks Used Available\n/dev/disk3s1s1 228 13 %s\n
 stub curl 'case "$*" in
   *space-weather/latest*) [ -z "${SWLATEST:-}" ] || printf "%s" "$SWLATEST" ;;
   *rtsw_wind_1m*) [ -z "${RTSW:-}" ] || { echo "curl $*" >>"$ACTIONS"; printf "%s" "$RTSW"; } ;;
+  *3001/health*) if [ -n "${HEALTHJSON:-}" ] && [[ "$*" != *http_code* ]]; then printf "%s" "$HEALTHJSON"; else printf "%s" "$(cat "$HEALTH_FILE" 2>/dev/null || echo "${HEALTH:-200}")"; fi ;;
   *) printf "%s" "$(cat "$HEALTH_FILE" 2>/dev/null || echo "${HEALTH:-200}")" ;; esac' # code() reads only the HTTP status
 stub sudo 'exit 1'
 stub argo 'case "$1" in
@@ -83,7 +84,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
-    SWLATEST="${SWLATEST:-}" RTSW="${RTSW:-}" ARGOSTATUS="${ARGOSTATUS:-}" LEVEL="${LEVEL:-1}" FREE="${FREE:-50}" SWAPUSED="${SWAPUSED:-1000}" OLD_ARGO="${OLD_ARGO:-}" ARGOVER="${ARGOVER:-}" bash "$SCRIPT" "$@"
+    HEALTHJSON="${HEALTHJSON:-}" SWLATEST="${SWLATEST:-}" RTSW="${RTSW:-}" ARGOSTATUS="${ARGOSTATUS:-}" LEVEL="${LEVEL:-1}" FREE="${FREE:-50}" SWAPUSED="${SWAPUSED:-1000}" OLD_ARGO="${OLD_ARGO:-}" ARGOVER="${ARGOVER:-}" bash "$SCRIPT" "$@"
 }
 expect() { # expect <name> <condition-exit-code>
   if [ "$2" = 0 ]; then pass=$((pass + 1)); else failed=$((failed + 1)); echo "FAIL: $1"; sed 's/^/    alerts: /' "$T/log"; fi
@@ -1873,6 +1874,32 @@ expect "[REQ-OPS-022] backup nightly: a failure is an event and texts at once" $
 touch "$WD/services-stopped"; : >"$T/bk-args"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rm -f "$WD/services-stopped"
 [ "$(cat "$T/bk-args")" = "nightly --final" ]; expect "backup nightly: with live stopped here it asks for the final archive" $?
 unset GAUSS_BACKUP_CONF
+# GAU-301 L2: the guard reads /health `data`. Our own stall on 2 checks in a row texts the phone; an upstream
+# gap is logged (event, once per 30 min) and never texted, restarted or failed over.
+rm -f "$T/kicks.state" "$WD/watch-kicks" "$WD"/*.strikes "$WD/alerts/data-ours" "$WD/alerts/data-upstream"
+hj() { printf '{"ok":true,"data":{"verdict":"%s","cause":%s,"ageMs":{"l1":1000,"xray":null,"particles":null,"kp":null,"dst":null}}}' "$1" "$2"; }
+BK=uk.lightbound.gauss-backend
+HEALTHJSON="$(hj stalled '"ours"')" LOADED="$BK" run awake guard >/dev/null
+[[ " $(alerts) " != *" data-ours "* ]]; expect "guard: one check with cause=ours does not text yet" $?
+HEALTHJSON="$(hj stalled '"ours"')" LOADED="$BK" run awake guard >/dev/null
+[[ " $(alerts) " == *" data-ours "* ]] && [ -z "$(kicked)" ] && grep -q '"event":"alert","label":"data-ours"' "$EV"
+expect "guard: cause=ours on 2 consecutive checks texts the phone (rate-limited key, events line) and restarts nothing (REQ-OPS-019)" $?
+HEALTHJSON="$(hj fresh null)" LOADED="$BK" run awake guard >/dev/null
+HEALTHJSON="$(hj stalled '"ours"')" LOADED="$BK" run awake guard >/dev/null
+[[ " $(alerts) " != *" data-ours "* ]]; expect "guard: a recovery in between resets the count of our-stall checks" $?
+up_before=$(grep -c '"event":"data_upstream_gap"' "$EV" || true)
+for _ in 1 2 3; do HEALTHJSON="$(hj stale '"upstream"')" LOADED="$BK" run awake guard >/dev/null; done
+[[ " $(alerts) " != *" data-"* ]] && [ -z "$(kicked)" ] && [ ! -e "$FB/active" ] \
+  && [ "$(grep -c '"event":"data_upstream_gap"' "$EV")" = $((up_before + 1)) ]
+expect "guard: an upstream gap is logged once, never texted, restarted or failed over (REQ-OPS-020)" $?
+HEALTHJSON='{"ok":true,"data":{"verdict":"stalled","cause":"rm -rf"}}' LOADED="$BK" run awake guard >/dev/null
+HEALTHJSON='{"ok":true,"data":{"verdict":"stalled","cause":"rm -rf"}}' LOADED="$BK" run awake guard >/dev/null
+[ -z "$(kicked)" ] && [[ " $(alerts) " != *" data-"* ]]; expect "guard: a /health data cause outside the enum is ignored" $?
+df_line() { HEALTHJSON="$1" run check | plain | grep "data flow"; }
+out=$(df_line "$(hj stalled '"ours"')"); [[ "$out" == *"✗ data flow: our ingest stalled (pipeline stalled"* ]]; expect "check: data flow ✗ when our ingest stalled" $?
+out=$(df_line "$(hj stale '"upstream"')"); [[ "$out" == *"✓ data flow: upstream gap (pipeline stale; notice only, no restart)"* ]]; expect "check: data flow upstream gap is a ✓ notice" $?
+out=$(df_line "$(hj fresh null)"); [[ "$out" == *"✓ data flow: fresh"* ]]; expect "check: data flow fresh" $?
+out=$(HEALTHJSON="" run check | plain | grep "data flow"); [[ "$out" == *"✗ data flow: /health has no data section"* ]]; expect "check: data flow ✗ when /health has no data section" $?
 
 [ -z "$JUNIT" ] || junit_write gauss-services "$JUNIT"
 echo "gauss-services: $pass passed, $failed failed"

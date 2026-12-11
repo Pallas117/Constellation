@@ -449,7 +449,7 @@ export class IngestionWorker {
     mmsVector: MMSReconVectorPoint | null,
     status: SourceStatus[],
     linkMode: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     pushCanonical(point);
     if (auroraMap) setAuroraMap(auroraMap);
     if (mmsVector) pushMms(mmsVector);
@@ -471,10 +471,12 @@ export class IngestionWorker {
         this.loggedCloudDisabled = true; // once, not every 5 s tick
         console.log("[IngestionWorker] Cloud persistence disabled; local bedrock buffering remains active.");
       }
+      return true;
     } catch (error) {
       // The local write itself failed (disk full, permissions): the point is served from memory but
       // NOT persisted. The persist stage counts the error in /api/system/pipeline. GAU-121.
       console.error(`[IngestionWorker] Bedrock write failed; point not persisted (${bedrock.failedWrites} failed writes).`, error);
+      return false;
     }
   }
 
@@ -759,7 +761,7 @@ export class IngestionWorker {
     if (mmsVector) this.latestMms = mmsVector;
     this.latestCanonical = point;
     const status = this.sourceStatus();
-    if (this.options.publish !== false) await this.publish(point, auroraMap, mmsVector, status, link.mode);
+    const persisted = this.options.publish !== false ? await this.publish(point, auroraMap, mmsVector, status, link.mode) : false;
 
     const result: IngestionTickResult = {
       canonicalPoint: point,
@@ -767,6 +769,8 @@ export class IngestionWorker {
       sourceStatus: status,
       auroraMap,
       anomalyForecast: this.latestForecast,
+      persisted,
+      upstreamFailing: this.failures.size > 0,
     };
 
     return result;
