@@ -353,6 +353,8 @@ func main() {
 		err = notifyCmd(os.Args[2:], phone, store, time.Now())
 	case "phone":
 		err = phoneSetup(os.Args[2:], cfg)
+	case "text": // Gauss ID texting (text.go, GAU-306): read replies, send to allow-listed handles
+		err = textCmd(os.Args[2:], cfg, store, os.Stdout, time.Now())
 	case "egress": // what Argo sent off this Mac and where; `off|on` holds or releases third-party sends
 		err = egressCmd(os.Args[2:], store, phone, os.Stdout, time.Now())
 	case "dns": // DNS guard (dns.go): desired state vs public DNS; `plan` lists the API requests; `apply` is gated
@@ -377,7 +379,7 @@ func main() {
 	case "version":
 		fmt.Println("argo", version, commit)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: argo [status|doctor|fix|report|on|off|preflight|run -- cmd|phone <handle>|test|off|imessage|sms|notify TITLE MSG|attention [replay]|egress [off|on]|dns check|plan [--zone Z] [--json] [--alert]|thirdparty [list|check|accept|seen]|guard [admit|run]|heal [--json]|scale [--json]|watch|summary [--send]|enroll URL DEVICE|install|uninstall|version]\n       argo [send [-ttl D] DEVICE FILE|outbox|inbox|sync|keys [list|publish|trust DEVICE]|mule export|import DIR|link]")
+		fmt.Fprintln(os.Stderr, "usage: argo [status|doctor|fix|report|on|off|preflight|run -- cmd|phone <handle>|test|off|imessage|sms|notify TITLE MSG|text inbox|send|attention [replay]|egress [off|on]|dns check|plan [--zone Z] [--json] [--alert]|thirdparty [list|check|accept|seen]|guard [admit|run]|heal [--json]|scale [--json]|watch|summary [--send]|enroll URL DEVICE|install|uninstall|version]\n       argo [send [-ttl D] DEVICE FILE|outbox|inbox|sync|keys [list|publish|trust DEVICE]|mule export|import DIR|link]")
 		os.Exit(2)
 	}
 	if err != nil {
