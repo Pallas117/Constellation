@@ -1887,6 +1887,20 @@ out=$(df_line "$(hj stale '"upstream"')"); [[ "$out" == *"✓ data flow: upstrea
 out=$(df_line "$(hj fresh null)"); [[ "$out" == *"✓ data flow: fresh"* ]]; expect "check: data flow fresh" $?
 out=$(HEALTHJSON="" run check | plain | grep "data flow"); [[ "$out" == *"✗ data flow: /health has no data section"* ]]; expect "check: data flow ✗ when /health has no data section" $?
 
+# GAU-302: check's learning line reads the untracked candidate registry, falling back to ml/models/
+eval "$(sed -n '/^learning_line() {/,/^}/p' "$SCRIPT")"
+LC="$T/learn-co"; mkdir -p "$LC/ml/models" "$LC/data/ml"
+printf '{"models":[{"version":"kp-old","trained_at":"2026-10-12T04:41:00+00:00","status":"promoted","gate":{"passed":true}}]}' >"$LC/ml/models/registry.json"
+out=$(learning_line "$LC"); [[ "$out" == "ok last learning run 2026-10-12 04:41 UTC (kp-old, gate passed, promoted)" ]]
+expect "check: learning line falls back to ml/models/registry.json before the first run under data/ml (GAU-302)" $?
+printf '{"models":[{"version":"kp-new","trained_at":"2026-12-03T19:00:22+00:00","checked_at":"2026-12-10T19:00:05+00:00","status":"candidate","gate":{"passed":true}}]}' >"$LC/data/ml/registry.json"
+out=$(learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-10 19:00 UTC (kp-new, gate passed, candidate, trained 2026-12-03 19:00 UTC)" ]]
+expect "check: learning line reads data/ml and shows the last run, not only the last retrain (GAU-302)" $?
+mkdir -p "$T/learn-env"; printf '{"models":[{"version":"kp-env","trained_at":"2026-12-11T01:00:00+00:00","gate":{"passed":false}}]}' >"$T/learn-env/registry.json"
+out=$(GAUSS_ML_MODELS_DIR="$T/learn-env" learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-11 01:00 UTC (kp-env, gate FAILED, ?)" ]]
+expect "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)" $?
+out=$(learning_line "$T/learn-none"); [[ "$out" == "no no learning run recorded yet"* ]]; expect "check: learning line says no run when no registry exists" $?
+
 [ -z "$JUNIT" ] || junit_write gauss-services "$JUNIT"
 echo "gauss-services: $pass passed, $failed failed"
 [ "$failed" = 0 ]
