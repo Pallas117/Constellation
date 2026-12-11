@@ -660,6 +660,13 @@ out=$(run gates record "$GW" 2>&1); rc=$?
   && python3 -Ic 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["passed"] and r["sha"]==sys.argv[2] and r["by"]=="test-user" and r["test_ops"]["go_ok"]==1 else 1)' "$rec" "$D"
 expect "gates record: runs the gates (test and build inside verify) and records the counts by tree" $?
 [ ! -d "$T/home/.local/state/gauss-gate.lock" ]; expect "gates record releases the shared gate lock" $?
+# 11 Dec: a fresh worktree has no node_modules; refusing was the most repeated agent stall (14 lessons).
+rm -rf "$GW/node_modules"; out=$(NPMNET=1 run gates record "$GW" 2>&1); rc=$?
+[ $rc != 0 ] && [[ "$out" == *"npm ci failed in $GW"*"gates enqueue $GW"* ]] && [ ! -d "$GW/node_modules" ]
+expect "gates record: a failed dependency install leaves no partial node_modules and names gates enqueue" $?
+out=$(run gates record "$GW" 2>&1); rc=$?
+[ $rc = 0 ] && [[ "$out" == *"No node_modules in $GW: installing"* ]] && grep -qx "npm ci --prefer-offline --no-audit --no-fund" "$T/actions" && [ -d "$GW/node_modules" ]
+expect "gates record: a checkout without node_modules is installed from the npm cache, then gated" $?
 # UI gate (hermetic Playwright subset): runs after quality:full and before verify (verify merges its JUnit
 # report), installs Chromium once when the pinned build is missing, and a UI failure fails the record.
 GATEORDER="$T/gate-order"; rm -f "$GATEORDER"; export GATEORDER
@@ -1063,6 +1070,7 @@ case "\$1 \$2" in
   "pr view") if [[ " \$* " == *" author,isCrossRepository "* ]]; then # VC-003: the caller's own -q runs on pr<N>.who (JSON), else an own non-fork PR
       q=; prev=; for x in "\$@"; do case "\$prev" in -q|--jq) q=\$x ;; esac; prev=\$x; done
       f="$GHD/pr\$3.who"; [ -f "\$f" ] || f="$GHD/who-default"; jq -r "\$q" "\$f"; exit; fi
+    if [[ " \$* " == *" --json headRefOid "* ]]; then read -r st br _ <"$GHD/pr\$3" || exit 1; git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br"; exit; fi # 11 Dec: enqueue --pr N
     read -r st br base dr ms <"$GHD/pr\$3" || exit 1
     echo "\$st \$(git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br") \$br \$base \$dr \$ms" ;;
   "pr merge") echo "gh merge \$3 \${@: -1}" >>"\$ACTIONS"; echo "gh merge-args \$*" >>"\$ACTIONS"
@@ -1156,6 +1164,22 @@ expect "train: an already-passed head that main moved past is queued to sync, no
 out=$(cd "$LIVE" && run gates result "$P5" 2>&1); rc=$?
 [ $rc = 3 ] && [[ "$(sed -n 1p <<<"$out")" =~ ^earlier:\ [^\ ]+\ $P5\ [^\ ]+\ (PASSED|HELD|MERGED|SKIPPED) ]] && [[ "$(tail -1 <<<"$out")" == QUEUED* ]]
 expect "gates result: a re-queued commit shows its earlier verdict first, QUEUED last" $?
+# 11 Dec: no hand-typed shas (five 'Unknown commit' stalls on 9-10 Dec, typed in the wrong directory or
+# from memory): --pr N alone queues the PR's head from GitHub; a typed sha that isn't the head is warned
+# about; a shell outside the repo still finds the commit; an unknown one says what to run instead.
+qsave=$(mktemp -d); mv "$GQ"/*.req "$qsave"/ 2>/dev/null
+out=$(cd "$LIVE" && run gates enqueue --pr 13 2>&1)
+[[ "$out" == *"PR #13 head on GitHub: ${P5:0:12}"* ]] && grep -qx "sha=$P5" "$GQ"/*.req
+expect "gates enqueue --pr N with no commit queues the PR's head from GitHub" $?
+rm -f "$GQ"/*.req; out=$(cd "$LIVE" && run gates enqueue "$N1" --pr 13 2>&1)
+[[ "$out" == *"warning: ${N1:0:7} is not PR #13's head on GitHub (${P5:0:7})"* ]]
+expect "gates enqueue warns when the typed commit is not the PR's head" $?
+rm -f "$GQ"/*.req; out=$(cd "$T/home" && run gates enqueue "${P5:0:9}" --pr 13 2>&1)
+grep -qx "sha=$P5" "$GQ"/*.req; expect "gates enqueue finds a short sha from outside the repo (live checkout)" $?
+out=$(cd "$LIVE" && run gates enqueue 0123456789abcdef --pr 13 2>&1); rc=$?
+[ $rc != 0 ] && [[ "$out" == *"Unknown commit '0123456789abcdef'"* ]] && [[ "$out" == *"gates enqueue --pr N"* ]]
+expect "gates enqueue: an unknown commit says to pass the checkout or --pr N" $?
+rm -f "$GQ"/*.req; mv "$qsave"/*.req "$GQ"/ 2>/dev/null; rmdir "$qsave" 2>/dev/null
 # 12 Nov: the runner dropped such a request as SKIPPED (its tree had passed) before the train step,
 # so the PR never landed. It must merge main in, gate the new head and merge it.
 : >"$T/actions"; run gates run >/dev/null 2>&1; N5=$(git --git-dir="$ORIGIN" rev-parse refs/heads/train)
@@ -1642,6 +1666,10 @@ hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); b
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }
 done; [ "$bad" = 0 ]; expect "train (VC-002): the default hold covers the train, gatebox, sudoers and Argo crypto files" $?
+bad=0; for f in scripts/ops/vps/bootstrap.sh scripts/ops/vps/migrate-data.sh website/wrangler.jsonc backend/funding/router.ts; do
+  grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }
+done; grep -qiE -- "$hold" <<<"website/src/pages/index.html" && bad=1; [ "$bad" = 0 ]
+expect "train (11 Dec sweep): the default hold covers the VPS kit, website routes and funding data, not website pages" $?
 rm -f "$GHD/rules.json" "$GHD/ruleset.json" "$GHD/merge-refused" "$GQ"/*.req
 g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$T/home/.gitconfig"
 

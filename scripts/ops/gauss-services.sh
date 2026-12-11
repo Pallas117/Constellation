@@ -19,7 +19,7 @@
 #   scripts/ops/gauss-services.sh deploy <commit> [fallback-dir] [--emergency <reason>] [--no-fallback]   switch live to <commit>; rolls back by itself if it doesn't come up
 #   scripts/ops/gauss-services.sh gates record <checkout-dir>|list   run the five gates on a clean checkout; deploy needs a passing record
 #   scripts/ops/gauss-services.sh gates record --from-box <commit>   queue a deploy record from the gatebox's full gate (a commit on origin/main; nothing heavy runs here)
-#   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit> [--from-box]   hand a gate run to the queue; the session can then be archived
+#   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit>|--pr N [--from-box]   hand a gate run to the queue; the session can then be archived
 #   scripts/ops/gauss-services.sh gates queue | priority <pr|sha> front|back | waiting   see/reorder the train, list passes waiting for a person
 #   scripts/ops/gauss-services.sh gates result <checkout-dir>|<commit>|status   the queue's one-line result (exit 0 passed, 1 failed, 3 queued)
 #   scripts/ops/gauss-services.sh gates why <commit>       why that commit's gate failed: what failed by name, the known cause and its fix
@@ -1169,7 +1169,15 @@ gates_timeout_line() { echo "gate step $1: timeout after $(gates_step_s "$1") s 
 gates_record() { # gates_record <checkout-dir>: run the gates on a clean checkout and record the result by tree
   local dir sha tree g rc
   dir=$(cd "${1:?usage: $0 gates record <checkout-dir>}" && pwd) || return 1
-  [ -f "$dir/backend/server.ts" ] && [ -d "$dir/node_modules" ] || { echo "$dir is not a Gauss checkout with node_modules" >&2; return 1; }
+  [ -f "$dir/backend/server.ts" ] || { echo "$dir is not a Gauss checkout" >&2; return 1; }
+  # A fresh worktree has no node_modules: refusing here was the most repeated agent stall (14 lessons,
+  # Nov-Dec 2026). Install from the local npm cache instead, as switch_live does; say what else works.
+  if [ ! -d "$dir/node_modules" ]; then
+    echo "No node_modules in $dir: installing (npm ci --prefer-offline) before the gates ..." >&2
+    (cd "$dir" && PATH="$(dirname "$NODE"):$PATH" npm ci --prefer-offline --no-audit --no-fund >/dev/null) \
+      || { rm -rf "$dir/node_modules"; echo "npm ci failed in $dir. Or let the runner gate it in its own checkout: $0 gates enqueue $dir" >&2; return 1; }
+    { "$NODE" -v 2>/dev/null || echo none; } >"$dir/node_modules/.gauss-node"
+  fi
   # A record vouches for a tree, so nothing uncommitted may be in it.
   [ -z "$(git -C "$dir" status --porcelain)" ] || { echo "$dir has uncommitted or untracked files: commit or stash them first." >&2; return 1; }
   sha=$(git -C "$dir" rev-parse HEAD) && tree=$(git -C "$dir" rev-parse 'HEAD^{tree}') || return 1
@@ -1363,8 +1371,21 @@ gates_resolve() { # gates_resolve <checkout-dir>|<commit>: sets G_SRC G_SHA G_TR
       || { echo "$G_SRC has uncommitted or untracked files: commit them first (the queue gates commits)." >&2; return 1; }
     G_SHA=$(git -C "$G_SRC" rev-parse --verify HEAD) || return 1
   else
-    G_SRC=$PWD
-    G_SHA=$(git -C "$G_SRC" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || { echo "Unknown commit '$1' in $G_SRC." >&2; return 1; }
+    # A commit is looked up in the current repo, then in this script's own repo (a fresh shell starts in
+    # $HOME), then once more after a fetch (another session just pushed it). 9-10 Dec 2026: five
+    # 'Unknown commit' stalls from shas typed in the wrong directory or from memory.
+    local c tried="" fetched=""
+    G_SHA=""
+    for c in "$(git rev-parse --show-toplevel 2>/dev/null)" "$(live_dir 2>/dev/null)" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)"; do
+      [ -n "$c" ] && [ -d "$c" ] && git -C "$c" rev-parse -q --git-dir >/dev/null 2>&1 || continue
+      tried="$tried $c"
+      G_SHA=$(git -C "$c" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && { G_SRC=$c; break; }
+      if [ -z "$fetched" ]; then # once: another session may have just pushed it (30 s cap: hotspot)
+        fetched=1; limited 30 git -C "$c" fetch -q origin >/dev/null 2>&1
+        G_SHA=$(git -C "$c" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && { G_SRC=$c; break; }
+      fi
+    done
+    [ -n "$G_SHA" ] || { echo "Unknown commit '$1' (looked in${tried:- no repo} and origin). Don't type shas: pass the checkout dir, or 'gates enqueue --pr N' to queue the PR's head." >&2; return 1; }
   fi
   G_TREE=$(git -C "$G_SRC" rev-parse "$G_SHA^{tree}") && G_REPO=$(git -C "$G_SRC" rev-parse --path-format=absolute --git-common-dir)
 }
@@ -1410,7 +1431,17 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
   # and the PR is merged after a pass, when the standing approval's conditions hold.
   # --final: the PR can merge now (Josh approved it, or its conflict was resolved), so gate it even if
   # it already passed and was held for a person with nothing of its own changed since (train_waits).
-  gates_resolve "${1:?usage: $0 gates enqueue <checkout-dir>|<commit> [--pr N [--final]]}" || return 1
+  # 'gates enqueue --pr N [--final]' with no commit queues the PR's head as GitHub has it, so no sha
+  # is ever typed by hand (9-10 Dec 2026: five stalls from mistyped or guessed shas).
+  local prhead=""
+  if [ "${1:-}" = --pr ]; then
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "usage: $0 gates enqueue --pr <number> [--final]" >&2; return 2; }
+    prhead=$(gh pr view "$2" --repo "$TRAIN_REPO" --json headRefOid -q .headRefOid 2>/dev/null) && [[ "$prhead" =~ ^[0-9a-f]{40}$ ]] \
+      || { echo "Could not read PR #$2's head from GitHub (gh auth or network)." >&2; return 1; }
+    echo "PR #$2 head on GitHub: ${prhead:0:12}"
+    set -- "$prhead" "$@"
+  fi
+  gates_resolve "${1:?usage: $0 gates enqueue <checkout-dir>|<commit>|--pr N [--pr N [--final]]}" || return 1
   local sha=$G_SHA tree=$G_TREE f pr="" final="" frombox=""
   shift
   while [ $# -gt 0 ]; do
@@ -1423,6 +1454,11 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     esac
   done
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
+  if [ -n "$pr" ] && [ -z "$prhead" ] && [ "${GAUSS_GATES_OFFLINE:-0}" != 1 ]; then # a typed sha that isn't the PR's head gates the wrong code
+    prhead=$(gh pr view "$pr" --repo "$TRAIN_REPO" --json headRefOid -q .headRefOid 2>/dev/null) || prhead=""
+    [ -z "$prhead" ] || [ "$prhead" = "$sha" ] \
+      || echo "warning: ${sha:0:7} is not PR #$pr's head on GitHub (${prhead:0:7}); 'gates enqueue --pr $pr' queues the head." >&2
+  fi
   if [ -n "$frombox" ]; then # a deploy record from the gatebox: merged code only (checked again before the record is written)
     [ -z "$pr" ] || { echo "--from-box is for deploy records of commits on origin/main, not for PRs (--pr)" >&2; return 2; }
     gatebox_ops || { echo "Refused: --from-box needs the gatebox file's merge and ops trust lines (lines 2 and 3 of $WATCH_DIR/gatebox, or GAUSS_GATEBOX_TRUST=merge and GAUSS_GATEBOX_OPS=ops); a deploy record is more trust than a merge. To gate it on this Mac: gates enqueue ${sha:0:7}" >&2; return 1; }
@@ -2236,8 +2272,9 @@ TRAIN_REPO="${GAUSS_TRAIN_REPO:-Pallas117/Constellation}"
 TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's merge hold: while it exists the train never merges
 # VC-002 (3 Dec 2026 catalogue): also Argo's crypto and trust code (relay*, aeskw, update, hub, linkkeys),
 # the gatebox forced command, sudoers rules, authorized_keys, the fleet installer, CI workflows and this
-# script (the train itself), so an agent can never auto-merge a change to what decides merges.
-TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
+# script (the train itself), so an agent can never auto-merge a change to what decides merges. 11 Dec 2026
+# sweep: also the VPS kit (bootstrap, auth-DB migration), the website routes (public exposure) and funding data.
+TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/vps/|website/wrangler\.jsonc|backend/funding/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
 # VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
 TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
 
