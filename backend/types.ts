@@ -162,6 +162,11 @@ export interface CanonicalSpaceWeatherPoint {
     kpSource?: "noaa-swpc" | "gfz-potsdam";
     /** GFZ status of a GFZ kp: "pre" (nowcast) or "def" (definitive). */
     kpGfzStatus?: "pre" | "def" | null;
+    /**
+     * Newest NOAA running-estimate minute while it is updating: the Kp value is current as of then (GAU-293).
+     * kpObservedAt stays the interval start for a completed Kp; judge "is Kp current" by this when present.
+     */
+    kpAsOf?: string | null;
     /** Hour of the measured Kyoto Dst; absent when dst is modelled. */
     dstObservedAt?: string | null;
   };

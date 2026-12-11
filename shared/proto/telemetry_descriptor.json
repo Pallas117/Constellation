@@ -1389,6 +1389,11 @@
                       "oneof": [
                         "kpGfzStatus"
                       ]
+                    },
+                    "_kpAsOf": {
+                      "oneof": [
+                        "kpAsOf"
+                      ]
                     }
                   },
                   "fields": {
@@ -1449,6 +1454,13 @@
                     "kpGfzStatus": {
                       "type": "string",
                       "id": 9,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpAsOf": {
+                      "type": "string",
+                      "id": 10,
                       "options": {
                         "proto3_optional": true
                       }

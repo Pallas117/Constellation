@@ -1,7 +1,7 @@
 import { checkChannelRows, checkProtonSpectrum } from "../lib/sense-checks.js";
 import { XRAY_BAND, flareClass } from "../physics/noaa-scales.js";
 import type { DataSource, GoesRole, ParticleReading, SenseCheck, SourceStatus, XrayReading } from "../types.js";
-import { SWPC_ORIGIN, fetchSwpcJson } from "./swpc-fetch.js";
+import { SWPC_ORIGIN, fetchSwpcJsonConditional } from "./swpc-fetch.js";
 import { freshnessMs } from "../../shared/policy/freshness.js";
 
 const SOURCE: DataSource = "goes-swpc";
@@ -145,9 +145,12 @@ export function freshXray(reading: XrayReading | null, nowMs: number): XrayReadi
 const PRIMARY_TIMEOUT_MS = 5000;
 const SECONDARY_TIMEOUT_MS = 3000;
 
-/** One SWPC GOES product: undefined when it could not be fetched (HTTP error, timeout, bad JSON). */
+/**
+ * One SWPC GOES product: undefined when it could not be fetched (HTTP error, timeout, bad JSON).
+ * Conditional GET (GAU-293): polled every 20 s; GOES files change every 1-5 min, so most polls are 304s.
+ */
 async function fetchProduct(url: string, timeoutMs: number): Promise<unknown> {
-  return fetchSwpcJson(url, timeoutMs).catch(() => undefined);
+  return fetchSwpcJsonConditional(url, `GOES ${url.slice(url.lastIndexOf("/") + 1)} feed`, timeoutMs).catch(() => undefined);
 }
 
 const tag = (role: GoesRole, satellite: string | null) => `${role} ${satellite ?? "GOES"}`;
