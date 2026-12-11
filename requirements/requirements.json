@@ -772,7 +772,7 @@
         "vps bootstrap --dry-run exits 0 without root, network or a prompt",
         "vps bootstrap never prints the Tailscale auth key",
         "vps bootstrap passes the auth key to tailscale as a file, not on the command line",
-        "vps hub is exposed on the tailnet only through tailscale serve to 127.0.0.1",
+        "vps hub API, websocket and health are exposed only through tailscale serve to 127.0.0.1",
         "vps hub environment binds the backend to 127.0.0.1",
         "vps firewall denies incoming except on tailscale0",
         "vps firewall is enabled last, after the tailnet exposure works",
