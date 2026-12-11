@@ -36,11 +36,15 @@ export const VARIABLE_MAX_AGE_MS: Record<string, number> = {
 };
 
 /** Observation platforms for the two NOAA Kp products the `kp` variable can carry. */
-const KP_PLATFORM = { "planetary-3h": "NOAA planetary Kp", "estimated-1m": "NOAA estimated Kp" } as const;
+const KP_PLATFORM = { "planetary-3h": "NOAA planetary Kp", "estimated-1m": "NOAA estimated Kp", gfz: "GFZ Potsdam Kp" } as const;
+
+/** GOES platform with the SWPC product role, so a secondary-satellite fallback is visible (GAU-301). */
+const goesPlatform = (r: { satellite: string | null; role?: string }) =>
+  `${r.satellite ?? "GOES"}${r.role === "secondary" ? " (secondary)" : ""}`;
 
 /** How long an observation stays usable: its variable's window, and for Kp its product's. */
 function windowMs(o: Observation, defaultMs: number): number {
-  if (o.variable === "kp") return kpMaxAgeMs(o.platform === KP_PLATFORM["planetary-3h"] ? "planetary-3h" : "estimated-1m");
+  if (o.variable === "kp") return kpMaxAgeMs(o.platform === KP_PLATFORM["planetary-3h"] || o.platform.startsWith(KP_PLATFORM.gfz) ? "planetary-3h" : "estimated-1m");
   return VARIABLE_MAX_AGE_MS[o.variable] ?? defaultMs;
 }
 
@@ -87,14 +91,16 @@ export function observationsFromCanonical(point: CanonicalSpaceWeatherPoint): Ob
     { variable: "imf.bz", value: point.magneticField?.z, observedAt: l1At, source: "noaa-swpc", platform: point.spacecraft ?? "L1", uncertainty: env(point.uncertainty?.bz) },
     { variable: "solar_wind.speed", value: point.solarWind?.speed, observedAt: l1At, source: "noaa-swpc", platform: point.spacecraft ?? "L1", uncertainty: env(point.uncertainty?.speed) },
     { variable: "solar_wind.density", value: point.solarWind?.density, observedAt: l1At, source: "noaa-swpc", platform: point.spacecraft ?? "L1", uncertainty: env(point.uncertainty?.density) },
-    { variable: "kp", value: point.indices?.kp, observedAt: iso(point.indices?.kpObservedAt), source: "noaa-swpc", platform: point.indices?.kpKind === "planetary-3h" ? KP_PLATFORM["planetary-3h"] : KP_PLATFORM["estimated-1m"], uncertainty: null },
+    point.indices?.kpSource === "gfz-potsdam"
+      ? { variable: "kp", value: point.indices.kp, observedAt: iso(point.indices.kpObservedAt), source: "gfz-kp", platform: `${KP_PLATFORM.gfz} (${point.indices.kpGfzStatus === "def" ? "definitive" : "nowcast"})`, uncertainty: null }
+      : { variable: "kp", value: point.indices?.kp, observedAt: iso(point.indices?.kpObservedAt), source: "noaa-swpc", platform: point.indices?.kpKind === "planetary-3h" ? KP_PLATFORM["planetary-3h"] : KP_PLATFORM["estimated-1m"], uncertainty: null },
   ];
   // Dst is an observation only when measured (Kyoto, GAU-116); a modelled Dst is derived state.
   if (point.indices?.dstMethod === "measured") {
     raw.push({ variable: "dst", value: point.indices.dst, observedAt: iso(point.indices.dstObservedAt), source: "kyoto-dst", platform: "Kyoto WDC", uncertainty: null });
   }
   for (const [variable, reading] of [["protons_10mev", point.particles?.protons], ["electrons_2mev", point.particles?.electrons]] as const) {
-    if (reading) raw.push({ variable, value: reading.value, observedAt: iso(reading.timestamp), source: "goes-swpc", platform: reading.satellite ?? "GOES", uncertainty: null });
+    if (reading) raw.push({ variable, value: reading.value, observedAt: iso(reading.timestamp), source: "goes-swpc", platform: goesPlatform(reading), uncertainty: null });
   }
 
   const out: Observation[] = [];

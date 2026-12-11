@@ -37,6 +37,7 @@ const (
 var defaultReachHosts = []string{
 	"api.anthropic.com",
 	"services.swpc.noaa.gov",
+	"kp.gfz.de", // GFZ Potsdam Kp: NOAA Kp fallback and cross-check (GAU-301)
 	"iswa.gsfc.nasa.gov",
 	"cdaweb.gsfc.nasa.gov",
 }
