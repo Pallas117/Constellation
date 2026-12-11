@@ -16,6 +16,7 @@ const KEYS = [
   "l1_solar_wind",
   "kp_estimated_1m",
   "kp_planetary_3h",
+  "kp_gfz_3h",
   "dst_kyoto",
   "goes_particles",
   "goes_xray",

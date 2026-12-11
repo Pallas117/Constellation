@@ -13,6 +13,7 @@ import type { CanonicalSpaceWeatherPoint, ScaleReading, SenseCheck } from "../ty
 import { MAX_READING_LAG_MS, type EnvironmentHistory } from "./environment.js";
 import { IGRF_LABEL } from "../physics/igrf.js";
 import { kpMaxAgeMs } from "../physics/noaa-scales.js";
+import { GFZ_KP_ATTRIBUTION } from "../adapters/gfz-fetch.js";
 import { freshnessMs } from "../../shared/policy/freshness.js";
 import { SAA_CORE_NT, SAA_EXTENDED_NT, saaContext, type SaaTier } from "./saa.js";
 import { dipoleLShell, distanceKm, EPHEMERIS_TLE_CONFLICT_KM, ephemerisProblem, propagateTle, tleProblem, type Ephemeris } from "./orbit.js";
@@ -24,9 +25,13 @@ export const TRUST_RECORD_SCHEMA = "gauss.trust-record/0.1";
 const SOURCE_URL = {
   protons: "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
   xrays: "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json",
+  protonsSecondary: "https://services.swpc.noaa.gov/json/goes/secondary/integral-protons-6-hour.json",
+  xraysSecondary: "https://services.swpc.noaa.gov/json/goes/secondary/xrays-6-hour.json",
   kp3h: "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
   kp1m: "https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",
   dst: "https://services.swpc.noaa.gov/products/kyoto-dst.json",
+  // GFZ Potsdam Kp API (GAU-301); the request adds start, end and index=Kp.
+  kpGfz: "https://kp.gfz.de/app/json/",
 } as const;
 
 /**
@@ -315,27 +320,35 @@ function scaleField(
 function environmentFields(p: CanonicalSpaceWeatherPoint, atMs: number, fetchedAt: string): TrustRecord["environment"] {
   const checks = p.senseChecks ?? [];
   const spectrum = flagged(checks, "goes-proton-spectrum");
+  // The SWPC product each GOES value came from: the secondary satellite's when the primary was
+  // missing or stale (GAU-301).
+  const protonSecondary = p.particles?.protons?.role === "secondary";
+  const protonUrl = protonSecondary ? SOURCE_URL.protonsSecondary : SOURCE_URL.protons;
+  const xrayUrl = p.xray?.role === "secondary" ? SOURCE_URL.xraysSecondary : SOURCE_URL.xrays;
   const radiation = scaleField(p.alerts.radiation, atMs, fetchedAt, {
-    source: "NOAA S-scale from GOES ≥10 MeV integral protons",
-    sourceUrl: SOURCE_URL.protons,
+    source: `NOAA S-scale from GOES ≥10 MeV integral protons${protonSecondary ? " (secondary satellite)" : ""}`,
+    sourceUrl: protonUrl,
     maxAgeMs: MAX_AGE_MS.particles,
     conflict: spectrum ? spectrum.reason : noaaDisagrees(checks, "S"),
     caution: flagged(checks, "goes-proton-channels"),
     limitations: [GEO_LIMITATION],
   });
-  const kpUrl = p.indices.kpKind === "estimated-1m" ? SOURCE_URL.kp1m : SOURCE_URL.kp3h;
+  const gfzKp = p.indices.kpSource === "gfz-potsdam";
+  const kpUrl = gfzKp ? SOURCE_URL.kpGfz : p.indices.kpKind === "estimated-1m" ? SOURCE_URL.kp1m : SOURCE_URL.kp3h;
+  // NOAA and GFZ disagreed by more than 1 Kp unit on the same interval: lower confidence, never the level.
+  const kpDisagrees = flagged(checks, "kp-gfz-crosscheck");
   const kpMaxAge = kpMaxAgeMs(p.indices.kpKind);
   const geomagnetic = scaleField(p.alerts.geomagnetic, atMs, fetchedAt, {
-    source: "NOAA G-scale from planetary Kp",
+    source: gfzKp ? "NOAA G-scale from planetary Kp (GFZ Potsdam, CC BY 4.0)" : "NOAA G-scale from planetary Kp",
     sourceUrl: kpUrl,
     maxAgeMs: kpMaxAge,
     conflict: noaaDisagrees(checks, "G"),
-    caution: null,
+    caution: kpDisagrees,
     limitations: p.indices.kpKind === "planetary-3h" ? ["Last completed 3-hour Kp: can lag a rising storm by up to 3 h."] : ["Running Kp estimate for the current 3-hour interval."],
   });
   const radioBlackout = scaleField(p.alerts.radioBlackout, atMs, fetchedAt, {
-    source: "NOAA R-scale from GOES 0.1–0.8 nm X-rays",
-    sourceUrl: SOURCE_URL.xrays,
+    source: `NOAA R-scale from GOES 0.1–0.8 nm X-rays${p.xray?.role === "secondary" ? " (secondary satellite)" : ""}`,
+    sourceUrl: xrayUrl,
     maxAgeMs: MAX_AGE_MS.xrays,
     conflict: noaaDisagrees(checks, "R"),
     caution: flagged(checks, "goes-xray"),
@@ -348,8 +361,8 @@ function environmentFields(p: CanonicalSpaceWeatherPoint, atMs: number, fetchedA
     protons && protonAge !== null && protonAge * 1000 <= MAX_AGE_MS.particles && !spectrum
       ? {
           value: { value: protons.value, unit: "pfu", channel: protons.energy, satellite: protons.satellite },
-          source: `${protons.satellite ?? "GOES"} integral protons`,
-          sourceUrl: SOURCE_URL.protons,
+          source: `${protons.satellite ?? "GOES"}${protonSecondary ? " (secondary)" : ""} integral protons`,
+          sourceUrl: protonUrl,
           observedAt: protons.timestamp,
           fetchedAt,
           ageSeconds: protonAge,
@@ -357,7 +370,7 @@ function environmentFields(p: CanonicalSpaceWeatherPoint, atMs: number, fetchedA
           method: "measured",
           limitations: [GEO_LIMITATION, "Integral flux above 10 MeV; not a spectrum at this spacecraft."],
         }
-      : unknownField("GOES integral protons", spectrum ? `Conflicting inputs: ${spectrum.reason}` : "No current GOES proton reading", { sourceUrl: SOURCE_URL.protons, fetchedAt });
+      : unknownField("GOES integral protons", spectrum ? `Conflicting inputs: ${spectrum.reason}` : "No current GOES proton reading", { sourceUrl: protonUrl, fetchedAt });
 
   const kpAge = ageSeconds(atMs, p.indices.kpObservedAt);
   // null = no Kp from any source: unknown with that reason, never a default value (GAU-230).
@@ -366,12 +379,12 @@ function environmentFields(p: CanonicalSpaceWeatherPoint, atMs: number, fetchedA
     kpValue !== null && Number.isFinite(kpValue) && p.indices.kpKind && kpAge !== null && kpAge * 1000 <= kpMaxAge
       ? {
           value: { value: kpValue, kind: p.indices.kpKind },
-          source: "NOAA planetary Kp",
+          source: gfzKp ? `${GFZ_KP_ATTRIBUTION}; ${p.indices.kpGfzStatus === "def" ? "definitive" : "nowcast"}` : "NOAA planetary Kp",
           sourceUrl: kpUrl,
           observedAt: p.indices.kpObservedAt ?? null,
           fetchedAt,
           ageSeconds: kpAge,
-          confidence: p.indices.kpKind === "planetary-3h" ? "high" : "medium",
+          confidence: !kpDisagrees && p.indices.kpKind === "planetary-3h" ? "high" : "medium",
           method: "measured",
           limitations: geomagnetic.limitations.filter((l) => l.startsWith("Last completed") || l.startsWith("Running")),
         }
