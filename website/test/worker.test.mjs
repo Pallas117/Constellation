@@ -183,7 +183,7 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const pub = makeFetch();
   const open = await refreshFeeds({ LIVE: memoryKV() }, { fetchImpl: pub, now: RECORDED_AT });
   assert.deepEqual([open.news, open.ukri, open.uksa, open.programmes], ["not configured", "not configured", "not configured", "not configured"], "a public release fetches no members' feeds");
-  assert.equal(pub.calls.length, 6);
+  assert.equal(pub.calls.length, 7, "launches, events and five NOAA (running Kp, GAU-293)");
 });
 
 test("events: Luma's calendar becomes titles, times and public links only; cancelled events dropped", () => {
@@ -257,7 +257,7 @@ test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and n
   assert.equal(ll2.headers.authorization, `Token ${key}`, "trimmed, with LL2's required prefix");
   assert.equal(ll2.redirect, "manual");
   const others = f.requests.filter((r) => !isLl2(r));
-  assert.equal(others.length, 5, "NOAA x4 and Luma");
+  assert.equal(others.length, 6, "NOAA x5 (running Kp, GAU-293) and Luma");
   assert.ok(others.every((r) => !("authorization" in r.headers) && r.redirect === "follow"), "no other upstream sees the key");
 
   // No key, or anything that isn't a plain token: LL2 is called anonymously, as before.
@@ -475,7 +475,7 @@ test("routes: a fresh deploy fetches once in the background, before the first cr
   const res = await worker.fetch(new Request("https://lightbound.space/gauss/"), fresh, ctx); // the landing page reads no feeds
   assert.equal(res.status, 200, "page still serves while data loads");
   await settle();
-  assert.equal(f.calls.length, 6, "a public release: launches, events and four for space weather");
+  assert.equal(f.calls.length, 7, "a public release: launches, events and five for space weather (running Kp, GAU-293)");
   assert.ok(await readFeed(fresh, "launches"));
 });
 
