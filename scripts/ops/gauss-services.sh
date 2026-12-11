@@ -2190,15 +2190,67 @@ gates_run_one() { # gates_run_one <request>: check out, install if the lockfile 
   [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true # a pass stands whether or not it merged
 }
 
+# Merge-only passes and the VCRM (11 Dec 2026, Josh: "Yes do both"). A merge-only pass never ran `npm run verify`, so a
+# renamed test broke main at b67db2e: REQ-OPS-011 named a vps test that no longer existed (fixed by #414). verify itself is
+# the whole suite, the build and Playwright, and a candidate's code never runs here (GAU-258), so the runner checks the part
+# merge-only evidence lacks: every verifiedBy entry in requirements/requirements.json and requirements/fmea.json must name a
+# test in the commit's own test files (or a "[REQ-ID]" tag they carry), read from git as data. Test outcomes are the gatebox's
+# npm test and the ops tests. A name built at run time matches its template (`${x} lost pings`, "... $var ..."); Go names
+# match "func TestX("; Playwright's "describe › test" matches each part. On the last 60 main commits it flagged exactly
+# 27fcb45e and b67db2e. A head without the baseline fails only when main has one (a test repo has none).
+gates_vcrm() { # gates_vcrm <git dir> <sha>: 0 and "VCRM n/n" when every verifiedBy entry names a test at <sha>; else prints what is missing
+  if ! git --git-dir="$1" cat-file -e "$2:requirements/requirements.json" 2>/dev/null; then
+    git --git-dir="$1" cat-file -e "refs/remotes/origin/main:requirements/requirements.json" 2>/dev/null \
+      && { echo "requirements/requirements.json is missing at ${2:0:7}"; return 1; }
+    echo "VCRM n/a (no requirements baseline)"; return 0
+  fi
+  python3 -Ic '
+import json, re, subprocess, sys
+gd, sha = sys.argv[1:3]
+def show(path, need=True):
+    p = subprocess.run(["git", "--git-dir=" + gd, "show", sha + ":" + path], capture_output=True)
+    if p.returncode and need: sys.exit(path + " is unreadable at " + sha[:7])
+    return p.stdout if not p.returncode else None
+try:
+    reqs = json.loads(show("requirements/requirements.json"))["requirements"]
+    fm = show("requirements/fmea.json", False); fmea = json.loads(fm)["rows"] if fm else []
+except (ValueError, KeyError, TypeError) as e:
+    sys.exit("requirements baseline does not parse at %s (%s)" % (sha[:7], e))
+names = subprocess.run(["git", "--git-dir=" + gd, "ls-tree", "-r", "--name-only", sha], capture_output=True, check=True).stdout.decode().splitlines()
+files = [f for f in names if re.search(r"(\.test\.(ts|tsx|mjs|js|sh)|_test\.go|\.spec\.ts)$", f)]
+text = subprocess.run(["git", "--git-dir=" + gd, "cat-file", "--batch"], input="".join("%s:%s\n" % (sha, f) for f in files).encode(),
+                      capture_output=True, check=True).stdout.decode("utf-8", "replace")
+text += "\n" + re.sub(r"\\(.)", r"\1", text) # escaped quotes in the source
+pats = []
+for a, b in re.findall(r"`([^`\n]*\$\{[^`\n]*)`|\"([^\"\n]*\$[{A-Za-z_][^\"\n]*)\"", text):
+    parts = re.split(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*", a or b)
+    if sum(len(p) for p in parts) >= 8: pats.append(re.compile(".+".join(map(re.escape, parts)), re.S))
+def found(n):
+    if n in text: return True
+    if re.fullmatch(r"Test\w+(/.*)?", n) and ("func " + n.split("/")[0] + "(") in text: return True
+    if " \u203a " in n: return all(found(p) for p in n.split(" \u203a "))
+    return any(p.fullmatch(n) for p in pats)
+rows = [(r.get("id", "?"), r.get("verifiedBy") or []) for r in reqs if r.get("method") == "T"] + [(r.get("id", "?"), r.get("verifiedBy") or []) for r in fmea]
+miss = [(i, n) for i, ns in rows for n in ns if not found(n)]
+if miss:
+    i, n = miss[0]
+    sys.exit("%s: test not found (renamed or removed?): \"%s\"%s" % (i, n, " (and %d more)" % (len(miss) - 1) if len(miss) > 1 else ""))
+t = sum(1 for r in reqs if r.get("method") == "T")
+print("VCRM %d/%d" % (t, t))
+' "$1" "$2" 2>&1 | tail -1
+  return "${PIPESTATUS[0]}"
+}
+
 gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo>: the part of a gate only this Mac can run
   # After a gatebox pass on this exact commit (GAU-239). No install: the ops tests are bash and Go.
   # The result is for merging only; no deploy record ($GATES_DIR/<tree>.json) is written.
-  local req=$1 co=$2 sha=$3 tree=$4 pr=$5 repo=$6 rc=0 hold=0 log counts
+  local req=$1 co=$2 sha=$3 tree=$4 pr=$5 repo=$6 rc=0 hold=0 log counts vcrm
   if [ "${7:-}" = box ]; then # the gatebox ran test:ops too: use it only if its log still says so for this commit
     log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"
     if counts=$(gatebox_ops_ok "$sha" "$log"); then
       rm -f "$req"
-      gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build, test:ops $counts); nothing ran here"
+      vcrm=$(gates_vcrm "$repo" "$sha") || { gates_result "$sha" "$tree" FAILED "verify (VCRM) on ${sha:0:7}: $vcrm; the gatebox and its ops tests passed"; return 1; }
+      gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build, test:ops $counts); nothing ran here; $vcrm"
       [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true
       return
     fi
@@ -2221,7 +2273,8 @@ gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo
     gates_result "$sha" "$tree" FAILED "test:ops here (exit $rc${counts:+; $counts}) after a gatebox pass; log $log"
     return 1
   fi
-  gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build); here test:ops ${counts#gauss-services: }"
+  vcrm=$(gates_vcrm "$repo" "$sha") || { gates_result "$sha" "$tree" FAILED "verify (VCRM) on ${sha:0:7}: $vcrm; the gatebox and test:ops here passed"; return 1; }
+  gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build); here test:ops ${counts#gauss-services: }, $vcrm"
   [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true
 }
 
@@ -2276,6 +2329,43 @@ TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's me
 TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
 # VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
 TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
+# Approvals and reviews (11 Dec 2026, Josh: "Yes do both"): an automatic merge also needs Josh's approval row and no
+# newest review saying hold, the same two rules a session meets by hand. Rows are gauss-approve's (~/gauss/bin/gauss-approve,
+# the one writer; GAUSS_APPROVALS is its own override): "<pr>\t<date>\t<expiry>\t<Josh's words>", held rows start
+# "#HOLD"; a live row is today <= expiry. Reviews are the train reviewer's pr-review-<n>[-<n>...]-YYYY-MM-DD*.md, the
+# files claude-guard-hook's review guard reads; the newest naming the PR decides (mtime, then name). Neither tool has a
+# reusable check (gauss-approve's list creates a missing file; the guard is a hook), so the formats are read here.
+TRAIN_APPROVALS="${GAUSS_APPROVALS:-$HOME/.claude/merge-approvals.tsv}"
+TRAIN_REVIEWS="${GAUSS_REVIEWS_DIR:-$HOME/Documents/Claude outputs}"
+train_approved() { # train_approved <pr>: 0 with a live approval row; else prints why not. An unreadable file is no approval.
+  [ -r "$TRAIN_APPROVALS" ] && [ -f "$TRAIN_APPROVALS" ] || { echo "no approval (approvals file unreadable: $TRAIN_APPROVALS)"; return 1; }
+  local t; t=$(date +%F)
+  awk -F'\t' -v n="$1" -v t="$t" 'BEGIN { d = "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$" }
+    $1 == n && $2 ~ d && $3 ~ d && $2 <= t && $3 >= t && $4 ~ /[^[:space:]]/ { f = 1 } END { exit !f }' "$TRAIN_APPROVALS" 2>/dev/null \
+    || { echo "no approval for PR #$1 (gauss-approve add $1 -- \"<Josh's words>\")"; return 1; }
+}
+train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
+  local f name best="" rec
+  for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    [[ "$name" =~ ^pr-review-([0-9-]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [[ "-${BASH_REMATCH[1]}-" == *"-$1-"* ]] || continue
+    if [ -z "$best" ] || ! [ "$best" -nt "$f" ]; then best=$f; fi # the glob is sorted: on equal mtimes the later name wins
+  done
+  [ -n "$best" ] || return 1
+  [ -r "$best" ] || { echo "${best##*/}, unreadable"; return 0; } # fail closed
+  # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
+  rec=$(awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
+    match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
+    END { sub(/^[^a-z]*/, "", rec); print rec }' "$best" 2>/dev/null) || { echo "${best##*/}, unreadable"; return 0; }
+  [[ "$rec" == hold* ]] || return 1
+  echo "${best##*/}"
+}
+train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
+  local why
+  why=$(train_approved "$1") || { echo "$why"; return 1; }
+  if why=$(train_review_hold "$1"); then echo "review says hold ($why)"; return 1; fi
+}
 
 train_pr() { # train_pr <pr>: "state head branch base draft merge-state" on one line, or fail
   gh pr view "$1" --repo "$TRAIN_REPO" --json state,headRefOid,headRefName,baseRefName,isDraft,mergeStateStatus \
@@ -2436,6 +2526,11 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
   fi
   if ! train_enforced; then
     gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
+    return 1
+  fi
+  if ! why=$(train_may_merge "$pr"); then # waits for Josh (approval) or for a review that approves
+    gates_result "$sha" "$tree" HELD "passed, not merged: $why"
+    train_note "$pr" person "$sha" "$(train_change "$repo" "$sha")" "${why%% (*}"
     return 1
   fi
   local mout mrc=0 # a hung call over the hotspot must not stall the runner; keep GitHub's reason
@@ -3318,6 +3413,8 @@ case "${1:-}" in
       run-one) gates_run_one "${3:?}" "${4:-}" "${5:-}" "${6:-}" ;;
       result) if [ "${3:-}" = status ]; then gates_status; else gates_show_result "${3:-}"; fi ;;
       passed) gates_passed "${3:-}" ;;
+      may-merge) [[ "${3:-}" =~ ^[0-9]+$ ]] || { echo "usage: $0 gates may-merge <pr>" >&2; exit 2; } # for merge hooks: exit 0 = approved, no review hold
+        train_may_merge "$3" && echo "PR #$3 may merge: live approval, no review says hold" ;;
       why) gates_why "${3:-}" ;;
       restart) gates_restart ;;
       pin) gates_pin "${3:-status}" ;;
