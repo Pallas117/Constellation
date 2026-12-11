@@ -2540,6 +2540,36 @@
         "gatebox ops: GAUSS_OPS_MAC_FALLBACK=1 (emergency override) brings back the retry here",
         "gatebox ops: an unreachable gatebox still falls back to the gates here, as before"
       ]
+    },
+    {
+      "id": "REQ-OPS-019",
+      "title": "Our own data-flow stall is detected, alerted and reset, with a bounded number of resets",
+      "statement": "When the backend's ingest loop completes no tick for 30 s, or bedrock takes no write for 60 s while ticks run, the backend shall classify the data flow as cause 'ours' and, within 60 s of the last completed tick, log an alert event and reset ingestion; it shall reset at most 3 times in a rolling hour, then raise one critical alert and make no further reset until data flows again. /health shall report data.cause 'ours' while it lasts, and the awake guard shall text the phone (rate-limited key data-ours, one events.jsonl line) after 2 consecutive checks that report it, without restarting or failing over any service.",
+      "rationale": "GAU-301 (Josh: layers of redundancy for the data-flow failovers). The SelfHealer's L1 check was dead code: its notify hooks were never called, so an ingest stall went unnoticed until someone looked at the HUD.",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "self-healer: our ingest stall (no tick) is detected within 60 s, alerted and resets ingestion (REQ-OPS-019)",
+        "self-healer: resets are capped at 3 an hour, then one critical alert and no more resets until the flow recovers (REQ-OPS-019)",
+        "guard: cause=ours on 2 consecutive checks texts the phone (rate-limited key, events line) and restarts nothing (REQ-OPS-019)",
+        "check: data flow ✗ when our ingest stalled"
+      ]
+    },
+    {
+      "id": "REQ-OPS-020",
+      "title": "An upstream data gap never restarts or fails over anything",
+      "statement": "When the ingest loop and bedrock writes run but the pipeline verdict is stale or degraded (upstream fetches failing or upstream measurements old), the backend shall classify the data flow as cause 'upstream', log one notice per gap and never reset ingestion; /health shall keep ok:true (liveness) and report data {verdict, cause, ageMs for l1, xray, particles, kp, dst} using only timestamps the public latest point already carries; and the awake guard shall log the gap (at most one events.jsonl line per 30 min) without texting, restarting or failing over any service.",
+      "rationale": "GAU-301: a NOAA outage is not ours to fix. Restarting on it would only add a restart loop and hide our own faults; the guard and systemd use /health for liveness, so its ok must not follow upstream.",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "self-healer: an upstream gap (stale data, failing fetches, ticks and writes running) never resets ingestion (REQ-OPS-020)",
+        "/health stays ok:true (liveness) and adds data {verdict, cause, ageMs} with no values or paths (REQ-OPS-020)",
+        "guard: an upstream gap is logged once, never texted, restarted or failed over (REQ-OPS-020)",
+        "check: data flow upstream gap is a ✓ notice"
+      ]
     }
   ]
 }

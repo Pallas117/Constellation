@@ -866,6 +866,42 @@ kick() { # kick <label> <reason>: rate-limited launchctl kickstart, logged and a
   fi
 }
 
+# GAU-301 L2: /health `data` says whether data flows and whose fault a gap is. Prints "<verdict> <cause>"
+# (cause: ours|upstream|none), or nothing when the answer is missing or not in the documented enums.
+health_data() {
+  curl -s -m 5 http://127.0.0.1:3001/health 2>/dev/null | python3 -Ic '
+import json, sys
+try:
+    d = json.load(sys.stdin)["data"]
+    v, c = d["verdict"], d["cause"]
+    if v in ("fresh", "degraded", "stale", "stalled") and c in ("ours", "upstream", None):
+        print(v, c or "none")
+except Exception:
+    pass
+' 2>/dev/null || true
+}
+# Our stall (backend says cause=ours on 2 checks in a row) texts the phone; the backend already resets its
+# own ingestion (at most 3 an hour). An upstream gap is logged once per 30 min and never texted, restarted
+# or failed over: a NOAA outage is not ours to fix.
+data_flow_watch() {
+  local verdict cause strikes="$WATCH_DIR/data-ours.strikes" stamp="$WATCH_DIR/alerts/data-upstream"
+  read -r verdict cause < <(health_data) || true
+  if [ "${cause:-}" != ours ]; then rm -f "$strikes"; fi
+  case "${cause:-}" in
+    ours)
+      echo x >>"$strikes"
+      [ "$(wc -l <"$strikes" | tr -d ' ')" -ge 2 ] || return 0
+      phone -key data-ours -every 30m "Gauss: data flow stalled" \
+        "The backend reports its own ingest stalled (pipeline $verdict) on 2 checks in a row. It resets ingestion itself, at most 3 times an hour. Check backend.log." ;;
+    upstream)
+      [ -n "$(find "$stamp" -mmin -30 2>/dev/null)" ] && return 0
+      mkdir -p "$WATCH_DIR/alerts" 2>/dev/null && touch "$stamp" 2>/dev/null || true
+      echo "$(date '+%F %T') data flow: upstream gap (pipeline $verdict); no restart"
+      event data_upstream_gap backend "upstream gap (pipeline $verdict); notice only, no restart" verdict="$verdict" ;;
+  esac
+  return 0
+}
+
 watch_peers() {
   mkdir -p "$(dirname "$GUARD_HEARTBEAT")"; touch "$GUARD_HEARTBEAT"
   local age awake; awake=$(awake_min)
@@ -897,7 +933,7 @@ watch_peers() {
     url=${svc#*:}; svc=$prefix-${svc%%:*}
     loaded "$svc" || continue
     strikes="$WATCH_DIR/$svc.strikes"
-    if [ "$(code "$url")" = 200 ]; then rm -f "$strikes"; continue; fi
+    if [ "$(code "$url")" = 200 ]; then rm -f "$strikes"; [ "${svc##*-}" = backend ] && data_flow_watch; continue; fi
     echo x >>"$strikes"
     [ "$(wc -l <"$strikes" | tr -d ' ')" -ge 2 ] || continue
     rm -f "$strikes"
@@ -3096,6 +3132,17 @@ except Exception:
   item "${fresh%% *}" "${fresh#* }"
 }
 
+data_flow_item() { # GAU-301: /health data; an upstream gap is a ✓ notice, only our own stall is ✗
+  local verdict cause
+  read -r verdict cause < <(health_data) || true
+  case "${cause:-}" in
+    ours) item no "data flow: our ingest stalled (pipeline $verdict; the backend resets it, at most 3 an hour)" ;;
+    upstream) item ok "data flow: upstream gap (pipeline $verdict; notice only, no restart)" ;;
+    none) item ok "data flow: $verdict" ;;
+    *) item no "data flow: /health has no data section" ;;
+  esac
+}
+
 check() { # pre-demo checklist
   local fail=0 ok
   network_item
@@ -3125,6 +3172,7 @@ check() { # pre-demo checklist
     item $ok "shared on your tailnet: $PUBLIC_URL (open it on your phone to confirm)"
   fi
   space_weather_item
+  data_flow_item
   # || true: with the backend not loaded, launchctl fails and pipefail + set -e would end the checklist here.
   local dir; dir=$(launchctl print "$UID_DOMAIN/uk.lightbound.gauss-backend" 2>/dev/null | awk -F'= ' '/working directory =/ && !d {print $2; d=1}' || true)
   local report; report=$(python3 -Ic '
