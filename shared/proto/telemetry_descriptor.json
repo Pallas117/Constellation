@@ -663,6 +663,11 @@
                   "oneof": [
                     "timestamp"
                   ]
+                },
+                "_role": {
+                  "oneof": [
+                    "role"
+                  ]
                 }
               },
               "fields": {
@@ -700,6 +705,13 @@
                   "options": {
                     "proto3_optional": true
                   }
+                },
+                "role": {
+                  "type": "string",
+                  "id": 6,
+                  "options": {
+                    "proto3_optional": true
+                  }
                 }
               }
             },
@@ -723,6 +735,11 @@
                 "_timestamp": {
                   "oneof": [
                     "timestamp"
+                  ]
+                },
+                "_role": {
+                  "oneof": [
+                    "role"
                   ]
                 }
               },
@@ -751,6 +768,13 @@
                 "timestamp": {
                   "type": "string",
                   "id": 4,
+                  "options": {
+                    "proto3_optional": true
+                  }
+                },
+                "role": {
+                  "type": "string",
+                  "id": 5,
                   "options": {
                     "proto3_optional": true
                   }
@@ -1356,6 +1380,16 @@
                         "dstObservedAt"
                       ]
                     },
+                    "_kpSource": {
+                      "oneof": [
+                        "kpSource"
+                      ]
+                    },
+                    "_kpGfzStatus": {
+                      "oneof": [
+                        "kpGfzStatus"
+                      ]
+                    },
                     "_kpAsOf": {
                       "oneof": [
                         "kpAsOf"
@@ -1410,9 +1444,23 @@
                         "proto3_optional": true
                       }
                     },
-                    "kpAsOf": {
+                    "kpSource": {
                       "type": "string",
                       "id": 8,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpGfzStatus": {
+                      "type": "string",
+                      "id": 9,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpAsOf": {
+                      "type": "string",
+                      "id": 10,
                       "options": {
                         "proto3_optional": true
                       }

@@ -27,6 +27,12 @@ export interface KpReading {
   /** Start of the Kp interval (3-hourly) or the estimate's minute. */
   observedAt: string | null;
   kind: "estimated-1m" | "planetary-3h";
+  /** Who published it; absent means NOAA SWPC. GFZ Potsdam is the fallback and cross-check (GAU-301). */
+  source?: KpSource;
+  /** GFZ only: "pre" (nowcast) or "def" (definitive); null when GFZ gave no status. */
+  gfzStatus?: "pre" | "def" | null;
+  /** Attribution the publisher asks for (GFZ: CC BY 4.0). */
+  attribution?: string;
   /**
    * Newest running-estimate minute while that estimate is updating (GAU-293): the value is current as of then.
    * observedAt keeps its meaning, so a completed Kp that still wins the max() is not read as 3 h old.
@@ -34,6 +40,8 @@ export interface KpReading {
    */
   asOf?: string | null;
 }
+
+export type KpSource = "noaa-swpc" | "gfz-potsdam";
 
 export interface NOAAReadout {
   /** Measurement time: the older of the paired wind and mag samples, so freshness is never overstated. */
@@ -49,6 +57,8 @@ export interface NOAAReadout {
   /** Null when neither Kp product had a valid value: the L1 values still stand (GAU-232). */
   kp: number | null;
   kpReading?: KpReading;
+  /** NOAA's last completed 3-hour Kp, for the GFZ cross-check (GAU-301); null when none. */
+  kpCompleted?: KpReading | null;
   /** The last 3 h of validated 1-minute L1 samples, oldest first. */
   series?: L1Sample[];
   /** The same spacecraft's last 3 h of IMF minutes, oldest first, up to its newest mag minute (GAU-293). */
@@ -198,7 +208,8 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
     const all = buildL1Series(windData, magData);
     const latest = all.at(-1);
     // Judge how recent the completed Kp is against now, not against the newest L1 sample.
-    const kp = currentKp(latestKp1m(kp1mData), latestKp(kpData), nowMs);
+    const kpCompleted = latestKp(kpData);
+    const kp = currentKp(latestKp1m(kp1mData), kpCompleted, nowMs);
     if (!latest) throw new Error("NOAA RTSW: no complete, plausible wind+mag record");
 
     const timestamp = new Date(latest.t).toISOString();
@@ -248,6 +259,7 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
       magSeries,
       kp: kp?.value ?? null,
       kpReading: kp ?? undefined,
+      kpCompleted,
       series,
       densityCheck,
       velocityAssumed: latest.velocityAssumed === true,

@@ -99,7 +99,7 @@ test("tick reports per-stage latency, and sources are fetched in parallel", asyn
   const worker = new IngestionWorker() as unknown as TimedWorker;
   const now = Date.now();
   // Only NOAA and ESA are due this tick; every request takes ~300ms and fails.
-  for (const key of ["jaxa", "mms", "lasp", "kyoto-dst", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["jaxa", "mms", "lasp", "kyoto-dst", "gfz-kp", "ml-forecast"]) worker.lastFetch.set(key, now);
 
   const result = await withSlowFetch(300, () => worker.tick());
   const stages = new Map(result.pipeline?.stages.map((s) => [s.stage, s]));
@@ -177,7 +177,7 @@ test("stop() cancels a pending start-up retry, so it never ticks after a restart
 test("tick attaches only current GOES particle readings to the canonical point (GAU-112)", async () => {
   const worker = new IngestionWorker() as unknown as TimedWorker & { goes: unknown };
   const now = Date.now();
-  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   const fresh = { value: 0.25, energy: ">=10 MeV", satellite: "GOES-18", timestamp: new Date(now - 5 * 60_000).toISOString() };
   const old = { value: 150, energy: ">=2 MeV", satellite: "GOES-19", timestamp: new Date(now - 45 * 60_000).toISOString() };
   worker.goes = { protons: fresh, electrons: old };
@@ -216,7 +216,7 @@ test("the worker exposes its last forecast for the API to serve (GAU-115)", () =
 test("tick uses measured Kyoto Dst while fresh, and the model once it is stale (GAU-116)", async () => {
   const worker = new IngestionWorker() as unknown as TimedWorker & { kyotoDst: unknown };
   const now = Date.now();
-  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   worker.kyotoDst = { dst: -123, timestamp: new Date(now - 30 * 60_000).toISOString() };
   const measured = (await tickPoint(worker)).indices;
   assert.equal(measured.dst, -123);
@@ -237,7 +237,7 @@ test("FMEA: a failed telemetry write is counted and reported, and the tick still
   await fs.mkdir(file); // a directory where the file should be: every append fails with EISDIR
   const worker = new IngestionWorker() as unknown as TimedWorker;
   const now = Date.now();
-  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   const before = bedrock.failedWrites;
   try {
     const result = await worker.tick();
@@ -251,14 +251,14 @@ test("FMEA: a failed telemetry write is counted and reported, and the tick still
 
 test("GAU-228: GAUSS_LASP=0 / GAUSS_MMS=0 leave those sources out of the live worker: not fetched, not reported", async () => {
   assert.equal(liveIngestSources({ mms: true, lasp: true }), undefined, "default: every source, as before");
-  assert.deepEqual(liveIngestSources({ mms: false, lasp: false }), ["noaa", "kyoto-dst", "goes", "glotec", "swpc-products", "esa", "jaxa"]);
+  assert.deepEqual(liveIngestSources({ mms: false, lasp: false }), ["noaa", "kyoto-dst", "gfz-kp", "goes", "glotec", "swpc-products", "esa", "jaxa"]);
   const sources = liveIngestSources({ mms: true, lasp: false });
   assert.ok(sources?.includes("mms") && !sources.includes("lasp"));
 
   const worker = new IngestionWorker(undefined, { sources, publish: false, respectLink: false }) as unknown as TimedWorker;
   const now = Date.now();
   // Everything else was fetched just now, so LASP is the only source due this tick.
-  for (const key of ["noaa", "esa", "jaxa", "mms", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "esa", "jaxa", "mms", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   const urls: string[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
@@ -280,7 +280,7 @@ test("tick: a 7 h old completed Kp of 6 is unknown and can't make the tier sever
   const now = Date.now();
   const run = async (kpHoursAgo: number) => {
     const worker = new IngestionWorker() as unknown as TimedWorker & { noaa: unknown; kpReading: unknown };
-    for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+    for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
     const kpReading = { value: 6, kind: "planetary-3h", observedAt: new Date(now - kpHoursAgo * 3_600_000).toISOString() };
     const field = { x: 2, y: 1, z: -12 };
     worker.noaa = {
@@ -318,7 +318,7 @@ test("tick: GloTEC TEC over Malaysia rides on the point while fresh and is unkno
   });
   const run = async (minutesAgo: number | null) => {
     const worker = new IngestionWorker() as unknown as TimedWorker & { glotec: unknown };
-    for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+    for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
     worker.glotec = minutesAgo === null ? null : reading(minutesAgo);
     return tickPoint(worker);
   };
@@ -371,7 +371,7 @@ test("GAU-244: a tick with no measurement behind it is saved as canonical-stale,
   const { bedrock } = await import("../lib/local-db.js");
   const worker = new IngestionWorker() as unknown as TimedWorker;
   const now = Date.now();
-  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "goes", "kyoto-dst", "gfz-kp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   const point = await tickPoint(worker);
   assert.equal(point.quality.stale, true, "no readout: the served point is flagged stale");
   const [last] = await bedrock.getRecent(1);

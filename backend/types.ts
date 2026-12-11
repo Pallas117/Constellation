@@ -7,6 +7,7 @@ export type DataSource =
   | "goes-swpc"
   | "glotec-swpc"
   | "kyoto-dst"
+  | "gfz-kp"
   | "model-nowcast"
   | "synthetic-nowcast";
 
@@ -157,6 +158,10 @@ export interface CanonicalSpaceWeatherPoint {
     /** "estimated-1m" (current) or "planetary-3h" (lags up to 3 h). */
     kpKind?: "estimated-1m" | "planetary-3h";
     kpObservedAt?: string | null;
+    /** Publisher of kp: absent or "noaa-swpc" for NOAA SWPC, "gfz-potsdam" for the GFZ fallback (GAU-301). */
+    kpSource?: "noaa-swpc" | "gfz-potsdam";
+    /** GFZ status of a GFZ kp: "pre" (nowcast) or "def" (definitive). */
+    kpGfzStatus?: "pre" | "def" | null;
     /**
      * Newest NOAA running-estimate minute while it is updating: the Kp value is current as of then (GAU-293).
      * kpObservedAt stays the interval start for a completed Kp; judge "is Kp current" by this when present.
@@ -282,7 +287,7 @@ export interface DerivedField {
 }
 
 export interface SenseCheck {
-  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales";
+  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales" | "kp-gfz-crosscheck";
   /** "unknown" when there was nothing current to check, never "pass". */
   status: "pass" | "flag" | "unknown";
   reason: string;
@@ -326,6 +331,8 @@ export interface XrayReading {
   satellite: string | null;
   /** Measurement time (UTC). */
   timestamp: string;
+  /** SWPC product the value came from: "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: GoesRole;
 }
 
 export interface NoaaAlert {
@@ -343,7 +350,12 @@ export interface ParticleReading {
   satellite: string | null;
   /** Measurement time (UTC). */
   timestamp: string;
+  /** SWPC product the value came from: "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: GoesRole;
 }
+
+/** SWPC publishes each GOES product for a primary and a secondary satellite (json/goes/{primary,secondary}/). */
+export type GoesRole = "primary" | "secondary";
 
 export interface SourceStatus {
   source: DataSource;
