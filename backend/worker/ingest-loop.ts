@@ -16,6 +16,7 @@ import { fetchKyotoDst, freshDst, getKyotoDstStatus, measuredDstTrend, type DstR
 import { fetchMmsCdawebSamples, getMmsCdawebStatus } from "../adapters/mms-cdaweb.js";
 import { fetchMmsBurstWindows, getMmsLaspStatus } from "../adapters/mms-lasp.js";
 import { fetchNoaaReadout, getNoaaStatus, type KpReading, type NOAAReadout } from "../adapters/noaa-swpc.js";
+import { crossCheckKp, fetchGfzKp, getGfzKpStatus, selectKp, type GfzKpReadout } from "../adapters/gfz-kp.js";
 import { arrivingNow, imfWindow, type L1Sample, type MagSample } from "../adapters/rtsw-series.js";
 import { gseToGsm, magnitude } from "../physics/coordinates.js";
 import { auroraGridKey, buildAuroraGrid } from "../physics/healpix.js";
@@ -56,27 +57,33 @@ export const BACKOFF_BASE_MS = 10_000;
 export const BACKOFF_MAX_MS = 10 * 60 * 1000;
 /**
  * Per-source cap on the retry wait (GAU-293). L1 solar wind drives the storm tier and goes stale in
- * 15 min, so after a hotspot outage NOAA is retried at its normal 60 s poll, never left for 10 min.
- * That is no more load on NOAA than a healthy poll (REQ-SEC-002 courtesy holds).
+ * 15 min, so after a hotspot outage NOAA is retried within 60 s, never left for 10 min.
+ * That is less load on NOAA than a healthy 20 s poll (REQ-SEC-002 courtesy holds).
  */
 export const BACKOFF_CAP_MS: Readonly<Record<string, number>> = { noaa: 60_000 };
 /** Wait before the next attempt after `runs` consecutive failures: 10 s, 20 s, 40 s ... capped at 10 min (or the stage cap). */
 export function backoffMs(runs: number, capMs = BACKOFF_MAX_MS): number {
   return Math.min(capMs, BACKOFF_BASE_MS * 2 ** Math.max(0, runs - 1));
 }
-const NOAA_MS = 60000;
+// RTSW and the Kp estimate publish every minute; a 20 s poll keeps our hop under ~25 s (GAU-293). The polls
+// are conditional GETs (adapters/swpc-fetch.ts), so the extra ones are 304s with no body.
+export const NOAA_MS = 20_000;
 const ESA_MS = 10000;
 const JAXA_MS = 60000;
 const MMS_MS = 10 * 60 * 1000; // archival L2 product; polling faster gains nothing
 const LASP_MS = 60000;
-const GOES_MS = 60000; // GOES publishes every 5 min; a 60 s poll keeps worst-case lag under 6 min
+// X-rays publish every minute, particles every 5 min; conditional GETs make the 20 s poll mostly 304s (GAU-293).
+export const GOES_MS = 20_000;
 const GLOTEC_MS = 5 * 60 * 1000; // GloTEC steps every 10 min; the index tail is tiny, the 2.4 MB file is fetched only for a new step
 const KYOTO_DST_MS = 10 * 60 * 1000; // hourly product
+const GFZ_KP_MS = 15 * 60 * 1000; // GFZ Kp is 3-hourly; 15 min catches a new nowcast value soon after it appears
 const SWPC_PRODUCTS_MS = 2 * 60 * 1000; // NOAA scales and alerts: a cross-check, updated every few minutes
 
 // Freshness is judged by the age of the measurement itself, not by whether a fetch ran
 // this tick. Beyond NOAA_MAX_AGE_MS a readout is discarded rather than carried forward.
 export const NOAA_FRESH_MS = 10 * 60 * 1000;
+/** kpAsOf is shown only while the running estimate it names is updating (GAU-293). */
+const KP_ASOF_MAX_AGE_MS = freshnessMs("kp_estimated_1m");
 export const NOAA_MAX_AGE_MS = freshnessMs("l1_solar_wind"); // GAU-15: carried values expire with the L1 bound
 
 /** 0 live, 1 buffered (measured but ageing), 3 stale (no measurement within the cap). */
@@ -116,7 +123,7 @@ export function forecastWindow(
 }
 
 /** The sources a worker can fetch. */
-export const INGEST_SOURCES = ["noaa", "kyoto-dst", "goes", "glotec", "swpc-products", "esa", "jaxa", "mms", "lasp"] as const;
+export const INGEST_SOURCES = ["noaa", "kyoto-dst", "gfz-kp", "goes", "glotec", "swpc-products", "esa", "jaxa", "mms", "lasp"] as const;
 export type IngestSource = (typeof INGEST_SOURCES)[number];
 
 /**
@@ -178,6 +185,8 @@ export class IngestionWorker {
   private kpReading: KpReading | null = null;
   private esa: ESAReadout | null = null;
   private goes: GoesParticleReadout | null = null;
+  /** GFZ Potsdam Kp: fallback when no NOAA Kp is current, and cross-check (GAU-301). */
+  private gfzKp: GfzKpReadout | null = null;
   private glotec: IonosphereTecReading | null = null;
   private swpcProducts: SwpcProducts | null = null;
   private kyotoDst: DstReading | null = null;
@@ -342,7 +351,7 @@ export class IngestionWorker {
         velocityGsm: noaa.velocityGsm ?? null,
         magneticFieldGsm: noaa.magneticFieldGsm ?? null,
         // Only a Kp within its freshness bound; an old one is unknown (GAU-232).
-        kp: currentKpReading(noaa.kpReading, Date.parse(timestamp))?.value ?? null,
+        kp: this.kpAt(Date.parse(timestamp), noaa.kpReading)?.value ?? null,
         // Measured Kyoto Dst while it is under 2 h old; otherwise the nowcast's labelled model
         // estimate (O'Brien & McPherron) takes over. GAU-116.
         dst: freshDst(this.kyotoDst, Date.parse(timestamp)),
@@ -367,11 +376,19 @@ export class IngestionWorker {
       magneticFieldGsm: b,
       // No current Kp from any source is unknown (null), not a quiet-time 2 (GAU-230), and not
       // the last point's Kp of whatever age (GAU-232).
-      kp: currentKpReading(this.kpReading, Date.parse(timestamp))?.value ?? null,
+      kp: this.kpAt(Date.parse(timestamp), this.kpReading)?.value ?? null,
       dst: freshDst(this.kyotoDst, Date.parse(timestamp)),
       // Trend from two measured Kyoto hours only, never a 5 s step between ticks (GAU-293).
       dstSlopeNtPerHr: measuredDstTrend(this.kyotoDst, Date.parse(timestamp)),
     };
+  }
+
+  /**
+   * Kp at `ms`: NOAA's while it is within its product's bound, else GFZ Potsdam's newest value
+   * while current (GAU-301), else null (unknown). GFZ never replaces a current NOAA value.
+   */
+  private kpAt(ms: number, noaaReading: KpReading | null | undefined): KpReading | null {
+    return selectKp(currentKpReading(noaaReading, ms), this.wants("gfz-kp") ? this.gfzKp : null, ms);
   }
 
   /**
@@ -422,7 +439,12 @@ export class IngestionWorker {
       { R: point.alerts.radioBlackout, S: point.alerts.radiation, G: point.alerts.geomagnetic },
       nowMs,
     );
-    return [field, plasma, ...goes, scales];
+    if (!this.wants("gfz-kp")) return [field, plasma, ...goes, scales];
+    // NOAA vs GFZ Kp on the same completed interval (GAU-301). A disagreement lowers confidence
+    // only; it never sets Kp or a storm tier.
+    const kp = crossCheckKp(this.noaa?.kpCompleted, this.gfzKp, nowMs);
+    if (kp.status === "flag") point.quality.lowConfidence = true;
+    return [field, plasma, ...goes, scales, kp];
   }
 
   /** Hand the point to the shared feed and persist it locally. Never called by a replay. */
@@ -432,7 +454,7 @@ export class IngestionWorker {
     mmsVector: MMSReconVectorPoint | null,
     status: SourceStatus[],
     linkMode: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     pushCanonical(point);
     if (auroraMap) setAuroraMap(auroraMap);
     if (mmsVector) pushMms(mmsVector);
@@ -454,10 +476,12 @@ export class IngestionWorker {
         this.loggedCloudDisabled = true; // once, not every 5 s tick
         console.log("[IngestionWorker] Cloud persistence disabled; local bedrock buffering remains active.");
       }
+      return true;
     } catch (error) {
       // The local write itself failed (disk full, permissions): the point is served from memory but
       // NOT persisted. The persist stage counts the error in /api/system/pipeline. GAU-121.
       console.error(`[IngestionWorker] Bedrock write failed; point not persisted (${bedrock.failedWrites} failed writes).`, error);
+      return false;
     }
   }
 
@@ -491,11 +515,12 @@ export class IngestionWorker {
       ...(this.wants("mms") ? [getMmsCdawebStatus()] : []),
       ...(this.wants("lasp") ? [getMmsLaspStatus()] : []),
     ];
+    const gfz = this.wants("gfz-kp") ? [getGfzKpStatus()] : [];
     if (officialOnly) {
-      return [getNoaaStatus(), getGoesStatus(), ...(this.wants("glotec") ? [getGlotecStatus()] : []), getKyotoDstStatus(), ...mms];
+      return [getNoaaStatus(), getGoesStatus(), ...(this.wants("glotec") ? [getGlotecStatus()] : []), getKyotoDstStatus(), ...gfz, ...mms];
     }
 
-    return [getNoaaStatus(), getGoesStatus(), ...(this.wants("glotec") ? [getGlotecStatus()] : []), getKyotoDstStatus(), getEsaStatus(), getJaxaStatus(), ...mms];
+    return [getNoaaStatus(), getGoesStatus(), ...(this.wants("glotec") ? [getGlotecStatus()] : []), getKyotoDstStatus(), ...gfz, getEsaStatus(), getJaxaStatus(), ...mms];
   }
 
   private async isAuroraRpcSignatureError(error: unknown): Promise<boolean> {
@@ -558,6 +583,13 @@ export class IngestionWorker {
         fetches.push(
           this.timedFetch("kyoto-dst", () => fetchKyotoDst(nowMs)).then((result) => {
             if (result) this.kyotoDst = result;
+          }),
+        );
+      }
+      if (this.wants("gfz-kp") && this.shouldFetch("gfz-kp", GFZ_KP_MS)) {
+        fetches.push(
+          this.timedFetch("gfz-kp", () => fetchGfzKp(nowMs)).then((result) => {
+            if (result) this.gfzKp = result;
           }),
         );
       }
@@ -671,10 +703,17 @@ export class IngestionWorker {
     point.alerts.stormTier = tierHeld.tier;
     if (tierHeld.tier === "unknown") point.alerts.reason = "No current L1 measurement: storm tier unknown";
     else if (tierHeld.held) point.alerts.reason = `Held at ${tierHeld.tier} until its condition has been clear for 15 min; now: ${point.alerts.reason}`;
-    const kpShown = currentKpReading(this.kpReading, Date.parse(nowIso));
+    const kpShown = this.kpAt(Date.parse(nowIso), this.kpReading);
     if (kpShown) {
       point.indices.kpKind = kpShown.kind;
       point.indices.kpObservedAt = kpShown.observedAt;
+      // A held reading (NOAA failing) keeps its asOf only while that minute is within the estimate's bound.
+      const asOfMs = Date.parse(kpShown.asOf ?? "");
+      point.indices.kpAsOf = Number.isFinite(asOfMs) && Date.parse(nowIso) - asOfMs <= KP_ASOF_MAX_AGE_MS ? kpShown.asOf : null;
+      if (kpShown.source === "gfz-potsdam") {
+        point.indices.kpSource = "gfz-potsdam";
+        point.indices.kpGfzStatus = kpShown.gfzStatus ?? null;
+      }
     }
     if (point.indices.dstMethod === "measured" && this.kyotoDst) point.indices.dstObservedAt = this.kyotoDst.timestamp;
     point.derived = this.derivedFields();
@@ -730,7 +769,7 @@ export class IngestionWorker {
     if (mmsVector) this.latestMms = mmsVector;
     this.latestCanonical = point;
     const status = this.sourceStatus();
-    if (this.options.publish !== false) await this.publish(point, auroraMap, mmsVector, status, link.mode);
+    const persisted = this.options.publish !== false ? await this.publish(point, auroraMap, mmsVector, status, link.mode) : false;
 
     const result: IngestionTickResult = {
       canonicalPoint: point,
@@ -738,6 +777,8 @@ export class IngestionWorker {
       sourceStatus: status,
       auroraMap,
       anomalyForecast: this.latestForecast,
+      persisted,
+      upstreamFailing: this.failures.size > 0,
     };
 
     return result;

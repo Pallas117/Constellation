@@ -44,6 +44,7 @@ func dorm() fakeNet {
 		dns: map[string][]string{
 			"api.anthropic.com":      {"160.79.104.10"},
 			"services.swpc.noaa.gov": {"140.172.17.100"},
+			"kp.gfz.de":              {"139.17.3.1"},
 			"iswa.gsfc.nasa.gov":     {"169.154.154.65"},
 			"cdaweb.gsfc.nasa.gov":   {"169.154.198.69"},
 		},
@@ -69,7 +70,7 @@ func TestReachFindsThePerHostBlock(t *testing.T) {
 	rs := dorm().reacher().reach(context.Background(), targets)
 	v := verdicts(rs)
 	want := map[string]string{
-		"api.anthropic.com:443": ReachOK, "services.swpc.noaa.gov:443": ReachOK,
+		"api.anthropic.com:443": ReachOK, "services.swpc.noaa.gov:443": ReachOK, "kp.gfz.de:443": ReachOK,
 		"iswa.gsfc.nasa.gov:443": ReachBlocked, "cdaweb.gsfc.nasa.gov:443": ReachBlocked,
 	}
 	for h, w := range want {
@@ -82,7 +83,7 @@ func TestReachFindsThePerHostBlock(t *testing.T) {
 		t.Fatalf("bad = %d", bad)
 	}
 	s := out.String()
-	for _, w := range []string{"iswa.gsfc.nasa.gov resolves but no address answers", "2 other host(s) work", "iPhone hotspot", "Argo can't fix that here"} {
+	for _, w := range []string{"iswa.gsfc.nasa.gov resolves but no address answers", "3 other host(s) work", "iPhone hotspot", "Argo can't fix that here"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("report lacks %q:\n%s", w, s)
 		}

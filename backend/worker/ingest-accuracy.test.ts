@@ -48,6 +48,35 @@ test("Kp now: the higher of this interval's running estimate and the last comple
   assert.equal(currentKp(stalled, null, now)?.kind, "estimated-1m");
 });
 
+test("Kp asOf (GAU-293): the updating estimate's minute labels whichever reading wins; observedAt and the max() rule are unchanged", async () => {
+  const { currentKp } = await import("../adapters/noaa-swpc.js");
+  const now = Date.parse("2026-10-12T09:40:00Z");
+  const est = (value: number, at = "2026-10-12T09:39:00.000Z") => ({ value, observedAt: at, kind: "estimated-1m" as const });
+  const done = (value: number) => ({ value, observedAt: "2026-10-12T06:00:00.000Z", kind: "planetary-3h" as const });
+  // The completed value wins the max(): still stamped with its interval start, but current as of 09:39.
+  assert.deepEqual(currentKp(est(0.33), done(3.33), now), { ...done(3.33), asOf: "2026-10-12T09:39:00.000Z" });
+  // The estimate wins: asOf is its own minute.
+  assert.deepEqual(currentKp(est(5.67), done(3.33), now), { ...est(5.67), asOf: "2026-10-12T09:39:00.000Z" });
+  // No estimate, or one that stopped updating 40 min ago: no asOf, so nothing claims the value is current.
+  assert.equal(currentKp(null, done(3.33), now)?.asOf, null);
+  assert.equal(currentKp(est(5.67, "2026-10-12T09:00:00.000Z"), done(3.33), now)?.asOf, null);
+});
+
+test("ingest: indices.kpAsOf is set from the reading, and dropped once that minute is older than the estimate's bound (GAU-293)", async () => {
+  const worker = quietWorker();
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const start = iso(Math.floor(now / 10_800_000) * 10_800_000 - 10_800_000); // the last completed interval's start
+  await withFetch(() => undefined, async () => {
+    worker.noaa = { ...readout(60_000, -2), kpReading: { value: 3, observedAt: start, kind: "planetary-3h", asOf: iso(now - 60_000) } };
+    const p = (await worker.tick()).canonicalPoint;
+    assert.equal(p.indices.kpObservedAt, start, "kpObservedAt keeps meaning the interval start");
+    assert.equal(p.indices.kpAsOf, iso(now - 60_000));
+    worker.noaa = { ...readout(60_000, -2), kpReading: { value: 3, observedAt: start, kind: "planetary-3h", asOf: iso(now - 20 * 60_000) } };
+    assert.equal((await worker.tick()).canonicalPoint.indices.kpAsOf, null, "a held asOf past 15 min is not shown");
+  });
+});
+
 test("NOAA: Kp reading combines the 1-minute running estimate with the 3-hourly product", async () => {
   const t = Date.parse("2026-10-12T06:20:00Z");
   const readout = await withFetch((url) => {
@@ -60,7 +89,8 @@ test("NOAA: Kp reading combines the 1-minute running estimate with the 3-hourly 
   }, () => fetchNoaaReadout(t)); // Kp recency is judged at the clock, not at the newest L1 sample (GAU-63)
   assert.ok(readout);
   assert.equal(readout.kp, 2.33, "03-06 UT completed at 2.33; the 06-09 running estimate is still 2.0");
-  assert.deepEqual(readout.kpReading, { value: 2.33, observedAt: "2026-10-12T03:00:00.000Z", kind: "planetary-3h" });
+  // asOf (GAU-293): the completed 03-06 value still wins, confirmed by the 06:19 running estimate.
+  assert.deepEqual(readout.kpReading, { value: 2.33, observedAt: "2026-10-12T03:00:00.000Z", kind: "planetary-3h", asOf: "2026-10-12T06:19:00.000Z" });
   assert.deepEqual({ ...readout.magneticFieldGsm! }, { x: 1, y: 1.5, z: -3.2 }, "published GSM kept");
   assert.equal(readout.series?.length, 1);
 });
@@ -75,7 +105,7 @@ type Tickable = {
 function quietWorker(): Tickable {
   const worker = new IngestionWorker() as unknown as Tickable;
   const now = Date.now();
-  for (const key of ["noaa", "esa", "jaxa", "mms", "lasp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
+  for (const key of ["noaa", "gfz-kp", "esa", "jaxa", "mms", "lasp", "swpc-products", "glotec", "ml-forecast"]) worker.lastFetch.set(key, now);
   return worker;
 }
 
@@ -176,6 +206,8 @@ test("ingest: every point carries its sense-checks; an inconsistent newest field
         ["goes-proton-channels", "unknown"],
         ["goes-xray", "unknown"],
         ["noaa-scales", "unknown"],
+        // No GFZ Kp and no completed NOAA Kp to compare (GAU-301).
+        ["kp-gfz-crosscheck", "unknown"],
       ],
       "GOES and NOAA weren't fetched, and three minutes can't show tracking: unknown, never pass",
     );

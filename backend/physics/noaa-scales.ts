@@ -94,10 +94,12 @@ export function geomagneticStorm(indices: CanonicalSpaceWeatherPoint["indices"],
   if (!Number.isFinite(kp)) return UNKNOWN("G", "Kp is not a number", observedAt);
   const level = Math.min(5, Math.max(0, Math.floor(kp) - 4)) as ScaleReading["level"];
   const kind = indices.kpKind === "estimated-1m" ? "running 3-hour estimate" : "last completed 3-hour Kp";
+  // GFZ Potsdam's Kp stands in only when no NOAA Kp is current (GAU-301); the basis says so.
+  const from = indices.kpSource === "gfz-potsdam" ? `, GFZ Potsdam ${indices.kpGfzStatus === "def" ? "definitive" : "nowcast"}` : "";
   return {
     level,
     label: `G${level}`,
-    basis: `Kp ${kp.toFixed(2)} (${kind})`,
+    basis: `Kp ${kp.toFixed(2)} (${kind}${from})`,
     observedAt,
   };
 }
