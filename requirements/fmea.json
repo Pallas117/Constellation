@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "rows": [
     {
       "id": "FM-01",
@@ -8,13 +8,14 @@
       "failureMode": "Feed down or HTTP error",
       "effect": "IMF and plasma inputs age; a naive system would keep serving the last value as live",
       "detection": "Measurement-age freshness tier; source status lastSeen from data time",
-      "mitigation": "Carry at most 15 min, then flag stale (tier 3); other sources continue in parallel",
+      "mitigation": "Carry at most 15 min, then flag stale (tier 3); other sources continue in parallel; the Kp from the same SWPC fetch falls back to GFZ Potsdam (REQ-ING-008). The L1 solar wind itself has no independent source: see FM-31",
       "severity": 4,
       "likelihood": 3,
       "residualLikelihood": 1,
       "verifiedBy": [
         "ingest tick: no jitter between fetches, and an over-age readout is dropped (GAU-44)",
-        "latest feed: points older than 15 min are served flagged stale (GAU-15)"
+        "latest feed: points older than 15 min are served flagged stale (GAU-15)",
+        "ingest: with no current NOAA Kp, GFZ Kp is used, labelled with source and nowcast status (GAU-301)"
       ]
     },
     {
@@ -23,13 +24,14 @@
       "failureMode": "Hangs or responds slowly",
       "effect": "Tick stalls; all data ages behind one slow source",
       "detection": "Per-stage latency and timeout counters (/api/system/pipeline)",
-      "mitigation": "Parallel fetch, per-source time budget, previous value kept",
+      "mitigation": "Parallel fetch, per-source time budget, previous value kept; GOES reads the secondary satellite only if the primary is missing or stale, within the GOES stage's 8 s (5 s primary + 3 s secondary); GFZ Kp has its own 8 s budget",
       "severity": 3,
       "likelihood": 3,
       "residualLikelihood": 1,
       "verifiedBy": [
         "pipeline timer: a stage past its timeout is abandoned and counted",
-        "tick reports per-stage latency, and sources are fetched in parallel"
+        "tick reports per-stage latency, and sources are fetched in parallel",
+        "GOES: a missing or stale primary product falls back to the secondary satellite, labelled (GAU-301)"
       ]
     },
     {
@@ -504,6 +506,23 @@
         "backup guard: texts when shipping off-host failed twice in a row"
       ],
       "gap": "One off-host copy (Talos, in the same room as Judith most days): a fire or theft of both loses it. A second target (another site or object storage, still ciphertext only) is a person's decision. If the offline age key is lost, every archive is unreadable: Josh keeps two offline copies."
+    },
+    {
+      "id": "FM-31",
+      "item": "NOAA SWPC (services.swpc.noaa.gov) as a whole",
+      "failureMode": "Host, DNS or network path to SWPC wholly unavailable (all products at once)",
+      "effect": "L1 solar wind, GOES protons, electrons and X-rays (primary and secondary are on the same host), NOAA Kp, Kyoto Dst via SWPC and NOAA scales all age out together: S-, R- and G-scales would all read unknown",
+      "detection": "Every SWPC source status unhealthy with lastSeen from data time; measurement-age tiers; argo reach names a per-host block",
+      "mitigation": "Kp falls back to GFZ Potsdam on an independent host (kp.gfz.de), labelled, so the G-scale stays known for up to 6 h after the last GFZ interval start; every other SWPC value is carried at most to its freshness bound, then unknown (never a default)",
+      "severity": 4,
+      "likelihood": 2,
+      "residualLikelihood": 2,
+      "verifiedBy": [
+        "ingest: with no current NOAA Kp, GFZ Kp is used, labelled with source and nowcast status (GAU-301)",
+        "GOES: both satellites down is a failed fetch, not a zero reading (GAU-301)",
+        "ingest tick: no jitter between fetches, and an over-age readout is dropped (GAU-44)"
+      ],
+      "gap": "No independent source yet for L1 solar wind (RTSW) or GOES flux: both satellites are served by SWPC. Candidates (UNVERIFIED for latency and terms): NASA/CCMC or NCEI copies of DSCOVR/ACE, Kyoto WDC Dst directly. Tracked under GAU-301."
     }
   ]
 }

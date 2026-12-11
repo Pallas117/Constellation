@@ -1,0 +1,87 @@
+{
+ "_note": "Rows copied verbatim from https://services.swpc.noaa.gov/json/goes/secondary/{integral-protons,integral-electrons,xrays}-6-hour.json, fetched 2026-12-10 ~09:20Z (shape checked that day). Newest time step only: protons every channel, electrons the last two rows, X-rays both bands of the last minute.",
+ "protons": [
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 1.7458553314208984,
+   "energy": ">=1 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.24190273880958557,
+   "energy": ">=10 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.21069815754890442,
+   "energy": ">=100 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.2221631407737732,
+   "energy": ">=30 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.24595530331134796,
+   "energy": ">=5 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.21211013197898865,
+   "energy": ">=50 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.19335131347179413,
+   "energy": ">=500 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 19,
+   "flux": 0.21173259615898132,
+   "energy": ">=60 MeV"
+  }
+ ],
+ "electrons": [
+  {
+   "time_tag": "2026-12-10T09:05:00Z",
+   "satellite": 18,
+   "flux": 313.5653076171875,
+   "energy": ">=2 MeV"
+  },
+  {
+   "time_tag": "2026-12-10T09:10:00Z",
+   "satellite": 18,
+   "flux": 179.93301391601562,
+   "energy": ">=2 MeV"
+  }
+ ],
+ "xrays": [
+  {
+   "time_tag": "2026-12-10T09:16:00Z",
+   "satellite": 19,
+   "flux": 4.0741987561432325e-9,
+   "observed_flux": 2.8168479104806465e-8,
+   "electron_correction": 2.4094280348663233e-8,
+   "electron_contaminaton": true,
+   "energy": "0.05-0.4nm"
+  },
+  {
+   "time_tag": "2026-12-10T09:16:00Z",
+   "satellite": 19,
+   "flux": 4.993382276552438e-7,
+   "observed_flux": 5.384262067309464e-7,
+   "electron_correction": 3.9087950653993175e-8,
+   "electron_contaminaton": false,
+   "energy": "0.1-0.8nm"
+  }
+ ]
+}

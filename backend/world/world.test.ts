@@ -202,3 +202,10 @@ test("GAU-39: live world state uses only the needed window of the feed, newest f
   assert.ok(observations.length <= (freshnessMin("kp_planetary_3h") + 1) * 7, `bounded: ${observations.length} observations`);
   assert.equal(state.variables["imf.bz"].provenance, "measured");
 });
+
+test("GAU-301: a GOES observation from the secondary satellite says so in its platform", () => {
+  const p = point(10);
+  p.particles = { protons: { ...p.particles!.protons!, satellite: "GOES-19", role: "secondary" }, electrons: null };
+  assert.equal(observationsFromCanonical(p).find((o) => o.variable === "protons_10mev")?.platform, "GOES-19 (secondary)");
+  assert.equal(observationsFromCanonical(point(10)).find((o) => o.variable === "protons_10mev")?.platform, "GOES-18");
+});

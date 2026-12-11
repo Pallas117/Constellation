@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   ELECTRON_CHANNEL,
@@ -14,6 +15,7 @@ import {
   pickXray,
   spectrumAt,
 } from "./goes-particles.js";
+import { SWPC_ORIGIN } from "./swpc-fetch.js";
 
 const now = Date.parse("2026-10-12T04:10:00Z");
 const protons = [
@@ -135,4 +137,93 @@ test("GOES: a fetch carries the spectrum, channel and X-ray checks, and an R-sca
   assert.equal(byId.get("goes-proton-channels")?.status, "pass");
   assert.equal(byId.get("goes-xray")?.status, "pass");
   assert.equal(readout?.xray?.flareClass, "B5.6");
+});
+
+// GAU-301: secondary-satellite fallback. Shapes checked against the live SWPC products on 2026-12-10.
+const SECONDARY = JSON.parse(
+  readFileSync(new URL("./fixtures/goes-secondary-20261210.json", import.meta.url), "utf8"),
+) as { protons: unknown[]; electrons: unknown[]; xrays: unknown[] };
+const secNow = Date.parse("2026-12-10T09:20:00Z");
+const stalePrimary = (rows: unknown[]) =>
+  (rows as Array<Record<string, unknown>>).map((r) => ({ ...r, satellite: 18, time_tag: "2026-12-10T07:00:00Z" }));
+
+type Feed = { protons?: unknown; electrons?: unknown; xrays?: unknown } | "down";
+async function withRoles<T>(feeds: { primary: Feed; secondary: Feed }, fn: (urls: string[]) => Promise<T>) {
+  const real = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    urls.push(url);
+    const feed = url.includes("/goes/secondary/") ? feeds.secondary : feeds.primary;
+    if (feed === "down") return new Response("x", { status: 503 });
+    const body = url.includes("protons") ? feed.protons : url.includes("xrays") ? feed.xrays : feed.electrons;
+    return body === undefined ? new Response("x", { status: 404 }) : new Response(JSON.stringify(body), { status: 200 });
+  }) as typeof fetch;
+  try {
+    return await fn(urls);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test("GOES: a missing or stale primary product falls back to the secondary satellite, labelled (GAU-301)", async () => {
+  const readout = await withRoles(
+    { primary: { protons: undefined, electrons: stalePrimary(SECONDARY.electrons), xrays: stalePrimary(SECONDARY.xrays) }, secondary: SECONDARY },
+    () => fetchGoesParticles(secNow),
+  );
+  assert.equal(readout?.protons?.role, "secondary");
+  assert.equal(readout?.protons?.satellite, "GOES-19");
+  assert.equal(readout?.protons?.value, 0.24190273880958557);
+  assert.equal(readout?.electrons?.role, "secondary", "the primary electrons were 2 h old");
+  assert.equal(readout?.electrons?.satellite, "GOES-18");
+  assert.equal(readout?.xray?.role, "secondary");
+  assert.equal(readout?.xray?.flareClass, "B4.9");
+  const status = getGoesStatus();
+  assert.equal(status.healthy, true);
+  assert.match(status.message ?? "", /secondary/);
+  assert.match(status.message ?? "", /GOES-19/);
+});
+
+test("GOES: a current primary product is used as is, and the secondary is not fetched (GAU-301)", async () => {
+  const primary = {
+    protons: (SECONDARY.protons as Array<Record<string, unknown>>).map((r) => ({ ...r, satellite: 18 })),
+    electrons: (SECONDARY.electrons as Array<Record<string, unknown>>).map((r) => ({ ...r, satellite: 19 })),
+    xrays: (SECONDARY.xrays as Array<Record<string, unknown>>).map((r) => ({ ...r, satellite: 18 })),
+  };
+  const { readout, urls } = await withRoles({ primary, secondary: "down" }, async (urls) => ({ readout: await fetchGoesParticles(secNow), urls }));
+  assert.equal(readout?.protons?.role, "primary");
+  assert.equal(readout?.protons?.satellite, "GOES-18");
+  assert.equal(readout?.electrons?.role, "primary");
+  assert.equal(readout?.xray?.role, "primary");
+  assert.equal(urls.filter((u) => u.includes("/secondary/")).length, 0);
+  assert.ok(urls.every((u) => u.startsWith(`${SWPC_ORIGIN}/json/goes/primary/`)), "only the pinned SWPC host");
+});
+
+test("GOES: one value and its checks come from one product, never mixed across satellites (GAU-301)", async () => {
+  // Primary protons stale at 07:00; secondary current at 09:10. The reading and the spectrum check
+  // must both be the secondary's, not a primary channel next to a secondary one.
+  const readout = await withRoles(
+    { primary: { protons: stalePrimary(SECONDARY.protons), electrons: SECONDARY.electrons }, secondary: SECONDARY },
+    () => fetchGoesParticles(secNow),
+  );
+  assert.equal(readout?.protons?.role, "secondary");
+  assert.equal(readout?.protons?.timestamp, "2026-12-10T09:10:00.000Z");
+  const spectrum = readout?.checks?.find((c) => c.id === "goes-proton-spectrum");
+  assert.equal(spectrum?.observedAt, "2026-12-10T09:10:00.000Z", "spectrum from the secondary's step");
+  assert.match(spectrum?.reason ?? "", /secondary GOES-19/);
+  assert.equal(readout?.electrons?.role, "primary", "electrons judged on their own product");
+
+  // Secondary stale too: keep the primary (it is labelled primary and ages out downstream).
+  const both = await withRoles(
+    { primary: { protons: stalePrimary(SECONDARY.protons), electrons: SECONDARY.electrons }, secondary: { protons: stalePrimary(SECONDARY.protons) } },
+    () => fetchGoesParticles(secNow),
+  );
+  assert.equal(both?.protons?.role, "primary");
+  assert.equal(both?.protons?.timestamp, "2026-12-10T07:00:00.000Z");
+});
+
+test("GOES: both satellites down is a failed fetch, not a zero reading (GAU-301)", async () => {
+  assert.equal(await withRoles({ primary: "down", secondary: "down" }, () => fetchGoesParticles(secNow)), null);
+  assert.equal(getGoesStatus().healthy, false);
+  assert.ok(!getGoesStatus().message?.includes("https://"), "no URL in the error");
 });
