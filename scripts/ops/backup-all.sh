@@ -302,7 +302,9 @@ cmd_ship() {
   local remote gone=()
   remote=$("${SSH[@]}" list </dev/null 2>"$STATE/ship-error") || ship_failed "ssh list: $(tail -n 1 "$STATE/ship-error")"
   rm -f "$STATE/ship-error"
-  while IFS= read -r a; do [ -z "$a" ] || grep -qxF -- "$a" <<<"$remote" || gone+=("$a"); done <"$STATE/shipped"
+  while IFS= read -r a; do
+    if [ -n "$a" ] && ! grep -qxF -- "$a" <<<"$remote"; then gone+=("$a"); fi
+  done <"$STATE/shipped"
   echo "${#gone[@]}" >"$STATE/evicted"
   [ "${#gone[@]}" = 0 ] || die "${#gone[@]} archive(s) shipped earlier are gone from $SHIP_TARGET: ${gone[*]} (see .pruned there)"
 }
@@ -442,7 +444,8 @@ case $cmd in
     if [ "$FINAL" = 1 ]; then
       need_conf; setup_dir
       fin=$(cat "$STATE/final" 2>/dev/null || true)
-      if [ -n "$fin" ] && [ -f "$DIR/$fin" ] && { [ -z "$SHIP_TARGET" ] || grep -qxF -- "$fin" "$STATE/shipped" 2>/dev/null; }; then
+      done_ship=0; if [ -z "$SHIP_TARGET" ]; then done_ship=1; elif grep -qxF -- "$fin" "$STATE/shipped" 2>/dev/null; then done_ship=1; fi
+      if [ -n "$fin" ] && [ -f "$DIR/$fin" ] && [ "$done_ship" = 1 ]; then
         say "live is on the hub: the final archive of this host's stopped stores ($fin) is taken and shipped; nothing to do"
         exit 0
       fi

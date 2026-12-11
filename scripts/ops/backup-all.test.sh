@@ -250,7 +250,7 @@ expect "receiver: refuses an archive below the size floor" $?
 real=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
 for i in $(seq -w 0 13); do recv "put gauss-20991231T0000${i}Z-full.tar.age" 14 "$T/a1.bak"; done
 got=$(ls -1 "$T/remote" | grep -E '\.tar\.age$' | tr '\n' ' ')
-[ "$got" = "$real" ] && ! ls "$T/remote" | grep -q "^gauss-2099" && grep -q 'stamped in the future' "$T/out"
+[ "$got" = "$real" ] && [ -z "$(ls "$T/remote" | grep "^gauss-2099")" ] && grep -q 'stamped in the future' "$T/out"
 expect "[REQ-OPS-022] receiver: 14 future-dated junk archives are refused and the real archives survive" $?
 tsf() { date -u -r "$1" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
 nowe=$(date +%s)
