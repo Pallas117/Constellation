@@ -1509,6 +1509,14 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     esac
   done
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
+  if [ -n "$pr" ]; then # VC-003 (12 Dec 2026): a fork's or a stranger's PR is not gated (its code would run on the gate box)
+    local trc=0; train_trusted "$pr" || trc=$?
+    case $trc in
+      0) ;;
+      2) echo "Refused: GitHub didn't say who opened PR #$pr (gh auth or network); nothing queued." >&2; return 1 ;;
+      *) echo "Refused: PR #$pr is from a fork or an author outside the train list ($TRAIN_AUTHORS); nothing queued. Josh gates and merges it by hand." >&2; return 1 ;;
+    esac
+  fi
   if [ -n "$pr" ] && [ -z "$prhead" ] && [ "${GAUSS_GATES_OFFLINE:-0}" != 1 ]; then # a typed sha that isn't the PR's head gates the wrong code
     prhead=$(gh pr view "$pr" --repo "$TRAIN_REPO" --json headRefOid -q .headRefOid 2>/dev/null) || prhead=""
     [ -z "$prhead" ] || [ "$prhead" = "$sha" ] \
