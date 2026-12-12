@@ -110,7 +110,7 @@ load_conf() {
     [[ "$line" == *=* ]] || die "config line without '=': $line"
     k=${line%%=*}; v=${line#*=}
     case $k in
-      recipient) valid_recipient "$v" || die "recipient is not an age X25519 public recipient (age1 + 58 bech32 characters)"; RECIPIENTS+=("$v") ;;
+      recipient) valid_recipient "$v" || die "recipient is not an age public recipient (X25519 age1... or post-quantum age1pq1...)"; RECIPIENTS+=("$v") ;;
       ship_target) valid_target "$v" || die "ship_target must be user@host or host (letters, digits, . - _)"; SHIP_TARGET=$v ;;
       ship_port) [[ "$v" =~ ^[0-9]{1,5}$ ]] || die "ship_port must be a number"; SHIP_PORT=$v ;;
       ship_key) [ -f "$v" ] || die "ship_key $v not found"; SHIP_KEY=$v ;;
