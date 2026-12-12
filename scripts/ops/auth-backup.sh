@@ -16,9 +16,11 @@
 # - backup removes stale auth-*.db.part files from the backup folder at start and its own .part on exit/INT/TERM.
 # - restore never deletes: the current file moves aside as <db>.before-restore-<time>. Stop the backend first.
 # - Copies never hold live sign-ins: session rows (bearer tokens) and verification rows (reset/verify/OAuth-state
-#   tokens) are deleted from the copy and the file is vacuumed, so the deleted tokens don't survive in free pages.
+#   tokens) are deleted from the copy, OAuth provider tokens (account.accessToken, refreshToken, idToken, where the
+#   columns exist) are set NULL, and the file is vacuumed, so the removed tokens don't survive in free pages.
 #   restore does the same to what it puts in place (older copies included), so a restore never brings back a
-#   session that was signed out, idle-ended or revoked: everyone signs in again. Accounts and credentials stay.
+#   session that was signed out, idle-ended or revoked: everyone signs in again. Accounts, password hashes, SSO
+#   links and passkeys stay (SSO fetches fresh provider tokens at the next sign-in).
 #
 # Prints one line per run; exit 0 ok, 1 failed, 2 usage. Needs sqlite3 (macOS and most Linux have it).
 set -euo pipefail
@@ -42,11 +44,15 @@ usage() { sed -n '4,6p' "$0" | sed 's/^# //' >&2; exit 2; }
 fail() { echo "auth-backup: FAILED: $*"; exit 1; }
 q() { "$SQLITE" -batch -noheader "$1" "$2"; } # q <db> <sql>
 
-# scrub <file>: drop sign-in sessions and one-time tokens, then VACUUM so no deleted token is left on disk.
+# scrub <file>: drop sign-in sessions and one-time tokens, clear OAuth provider tokens on account rows (only the
+# token columns this schema has; the SSO link itself stays), then VACUUM so no deleted token is left on disk.
 scrub() {
-  local f=$1 t sql="PRAGMA secure_delete=ON; DELETE FROM session;"
+  local f=$1 t c sql="PRAGMA secure_delete=ON; DELETE FROM session;"
   for t in verification; do
     [ "$(q "$f" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='$t';")" = 1 ] && sql="$sql DELETE FROM $t;"
+  done
+  for c in accessToken refreshToken idToken; do
+    [ "$(q "$f" "SELECT count(*) FROM pragma_table_info('account') WHERE name='$c';")" = 1 ] && sql="$sql UPDATE account SET $c = NULL;"
   done
   q "$f" "$sql VACUUM;" >/dev/null || return 1
   [ "$(q "$f" "SELECT count(*) FROM session;")" = 0 ]
