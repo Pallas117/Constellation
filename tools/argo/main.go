@@ -376,10 +376,15 @@ func main() {
 		err = postureCmd(ctx, os.Args[2:], store, os.Stdout)
 	case "update": // signed releases: check (default) or apply; never automatic (update.go)
 		err = updateCmd(ctx, os.Args[2:], cfg, newUpdater(store), os.Stdout)
+	case "swarm": // GAU-308 R&D testbed: in-memory sim, decision-log verify (swarm.go)
+		var code int
+		if code, err = swarmCmd(os.Args[2:], os.Stdout); err == nil && code != 0 {
+			os.Exit(code)
+		}
 	case "version":
 		fmt.Println("argo", version, commit)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: argo [status|doctor|fix|report|on|off|preflight|run -- cmd|phone <handle>|test|off|imessage|sms|notify TITLE MSG|attention [replay]|egress [off|on]|dns check|plan [--zone Z] [--json] [--alert]|thirdparty [list|check|accept|seen]|guard [admit|run]|heal [--json]|scale [--json]|watch|summary [--send]|enroll URL DEVICE|install|uninstall|version]\n       argo [send [-ttl D] DEVICE FILE|outbox|inbox|sync|keys [list|publish|trust DEVICE]|mule export|import DIR|link]")
+		fmt.Fprintln(os.Stderr, "usage: argo [status|doctor|fix|report|on|off|preflight|run -- cmd|phone <handle>|test|off|imessage|sms|notify TITLE MSG|attention [replay]|egress [off|on]|dns check|plan [--zone Z] [--json] [--alert]|thirdparty [list|check|accept|seen]|guard [admit|run]|heal [--json]|scale [--json]|watch|summary [--send]|enroll URL DEVICE|install|uninstall|swarm sim|verify|version]\n       argo [send [-ttl D] DEVICE FILE|outbox|inbox|sync|keys [list|publish|trust DEVICE]|mule export|import DIR|link]")
 		os.Exit(2)
 	}
 	if err != nil {
