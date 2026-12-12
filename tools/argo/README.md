@@ -59,7 +59,8 @@ Optional extras:
 - **Power-save mode** (`powersave.go`). On battery, on a charger that can't carry the load, or on plain 5 V USB, Argo
   enters power-save at once and leaves after 10 healthy minutes. While on it holds heavy work (guard reason
   `power-save`, with the charger advice), runs its probes, guard sampling and mesh reports 3x slower (a broken link still
-  probes and reports at once), quits an allowlisted menu-bar app only when it is idle by its own state (Cloudflare WARP's
+  probes and reports at once; the full probe, which every report follows, is capped at 11 min so a report always lands
+  inside Gauss's 15-min staleness line, and mesh-heal's `uplink_down_since` triggers a probe on the next tick), quits an allowlisted menu-bar app only when it is idle by its own state (Cloudflare WARP's
   app when `warp-cli status` says Disconnected; the daemon stays) and relaunches it afterwards, and texts once per 6 h.
   Settings that need admin rights are only suggested, with the exact command, in `argo doctor` and `argo power-save status`
   (`sudo pmset -b powernap 0`, `sudo pmset -b displaysleep 2`, `sudo pmset -a lowpowermode 1`; Linux: `powerprofilesctl`,
