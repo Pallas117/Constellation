@@ -1750,6 +1750,19 @@
       ]
     },
     {
+      "id": "REQ-LNK-040",
+      "title": "Dead uplink seen on mesh-heal's word",
+      "statement": "When mesh-heal's state file, written within its 10-minute heartbeat bound, holds exactly one well-formed uplink_down_since time that is later than Argo's last full probe and not in the future, Argo shall run a full probe on its next minute tick even if the gateway is unchanged and the probe is not yet due; any other content shall leave the probe schedule unchanged.",
+      "rationale": "GAU-187: a dead uplink behind an unchanged gateway waited for the next full probe, up to 4.8 min or 14.5 min in power-save, while mesh-heal checks the uplink every minute (argo-improvements-2026-12-11, 515 uplink-down lines in 7 days).",
+      "parent": "GAU-187",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "TestMeshHealUplinkDownSinceIsStrict",
+        "TestTickProbesWhenMeshHealSaysUplinkDown"
+      ]
+    },
+    {
       "id": "REQ-AUTH-001",
       "title": "Sign-in options carry no secret",
       "statement": "GET /api/sso-options shall answer a caller with no session with HTTP 200 and a body of the Google and GitHub enabled flags and the allowed domain only, containing no credential.",
@@ -2304,7 +2317,7 @@
     {
       "id": "REQ-ARG-030",
       "title": "Power-save mode",
-      "statement": "When a host's power budget is negative (on battery, on a charger that cannot carry the load, or on plain 5 V USB) Argo shall enter power-save at once and leave it only after the budget has been healthy for 10 minutes; while on it shall report \"power-save\" as a guard reason with the charger advice so heavy work waits, stretch its own probe, guard-sampling and mesh-report timers by a factor of 3 (a broken link still probes and reports at once), and send one warn-level text per 6 hours. A host with no battery or no reading shall never enter it, and `argo power-save on|off|auto|status` shall force, release or show it.",
+      "statement": "When a host's power budget is negative (on battery, on a charger that cannot carry the load, or on plain 5 V USB) Argo shall enter power-save at once and leave it only after the budget has been healthy for 10 minutes; while on it shall report \"power-save\" as a guard reason with the charger advice so heavy work waits, stretch its own probe, guard-sampling and mesh-report timers by a factor of 3 (a broken link still probes and reports at once), with the full probe capped at 11 minutes (the hub's 15-minute report-staleness bound less 4 minutes for tick alignment and the tick's own phases) so its report never goes stale (GAU-187), and send one warn-level text per 6 hours. A host with no battery or no reading shall never enter it, and `argo power-save on|off|auto|status` shall force, release or show it.",
       "rationale": "On 17 Nov 2026 a Mac on an 8 W charger drained under load; Josh asked Argo to adjust settings as needed on every device. A spacecraft sheds non-essential loads in eclipse and restores them in sunlight; Argo does the same.",
       "parent": "GAU-195",
       "method": "T",
@@ -2315,7 +2328,9 @@
         "TestPowerSaveStretchesTimers",
         "TestPowerSaveHoldsHeavyWorkWithChargerAdvice",
         "TestPowerSaveTickActsOnceAndRestores",
-        "TestPowerSaveReportStatusAndCLI"
+        "TestPowerSaveReportStatusAndCLI",
+        "TestProbeIntervalKeepsReportsInsideHubBound",
+        "TestHubStaleBoundMatchesGauss"
       ]
     },
     {
@@ -2351,7 +2366,7 @@
     {
       "id": "REQ-ARG-040",
       "title": "Low-signal detection with hysteresis",
-      "statement": "Argo shall enter low-signal mode after 3 consecutive bad probes (failed data probe with every independent anchor unreachable, loss of 15% or more, round trip of 1.5 s or more, a poor speed grade or Wi-Fi signal of -85 dBm or less) and shall leave it only after 10 consecutive good probes and at least 15 minutes in the mode, so that alternating probes never flip it.",
+      "statement": "Argo shall enter low-signal mode after 3 consecutive bad probes (failed data probe with every independent anchor unreachable, loss of 15% or more, round trip of 1.5 s or more, a poor speed grade or Wi-Fi signal of -85 dBm or less) and shall leave it only after 10 consecutive good probes and at least 15 minutes in the mode, so that alternating probes never flip it; after an outage (an OFFLINE probe) it shall instead leave, and drop the outage's failures from the loss window, after 5 consecutive probes that are good apart from that window and at least 15 minutes in the mode, and an outage alone shall not enter it (GAU-187).",
       "rationale": "On 17 Nov 2026 Josh reported signal problems on the hotspot and asked that Argo keep working on low signal and over a non-internet link, like a spacecraft through drop-outs.",
       "parent": "GAU-187",
       "method": "T",
@@ -2359,7 +2374,9 @@
       "verifiedBy": [
         "TestLowSignalHysteresis",
         "TestLowSignalDoesNotFlap",
-        "TestSampleForAnchorsAndSignal"
+        "TestSampleForAnchorsAndSignal",
+        "TestLowSignalClearsAfterOutageAndCleanRun",
+        "TestLowSignalOutageExitKeepsMinStayAndLossRule"
       ]
     },
     {

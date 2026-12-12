@@ -97,6 +97,7 @@ Heavy jobs go through `claude-heavy`. A Go package or one node test file may use
 
 ## Pitfalls seen
 - Rebuilding `~/.local/bin/argo` brings back the macOS Messages permission prompt. Only do it with Josh at the Mac.
+- Reports to Gauss only follow a full probe, so any probe stretch must stay under the hub's 15-min line (`hubStaleAfter`, contract-tested against `MESH_STALE_MS` and the two ops checks); power-save caps it at 11 min (GAU-187). Failed OFFLINE probes sit in the low-signal loss window: judge recovery from clean probes, not the window (`Outage`/`Clean`).
 - A test server in the same Node process as `spawnSync` clients deadlocks; spawn asynchronously.
 - zsh does not word-split `$VAR`. Use `bash -c` for scripted pre-merge checks.
 - Fixtures carry real timestamps: give stores an injectable clock.
