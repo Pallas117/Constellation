@@ -2586,6 +2586,51 @@
         "check: learning line reads data/ml and shows the last run, not only the last retrain (GAU-302)",
         "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)"
       ]
+    },
+    {
+      "id": "REQ-OPS-050",
+      "title": "One device-needs record per device",
+      "statement": "Each Argo guard tick shall write ~/.local/state/gauss-devices/<device>.json (0600 in a 0700 directory, written atomically, device name reduced to [a-z0-9-]) holding headroom (demand, swap, cold vs active paging, swap trend and hours to the ceiling), power (AC, charger watts vs draw, battery %, health), thermal, disk, link (class, up, outages in 24 h, direct or relay path), the top memory owners by class only, and a list of needs, each an allowlisted code with auto_safe and an allowlisted action; it shall carry no secrets, network names, addresses or paths.",
+      "rationale": "GAU-309 (Josh, 11 Dec 2026): networking, memory scaling and battery needs must be sensed and acted on for self-healing; no single view of what each device needs existed.",
+      "parent": "GAU-309",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "TestBuildNeeds",
+        "TestWriteNeedsAtomic0600",
+        "TestNeedsDeviceName",
+        "TestNeedsTopReuse"
+      ]
+    },
+    {
+      "id": "REQ-OPS-051",
+      "title": "Device-needs thresholds come from one policy file",
+      "statement": "The thresholds and cooldowns behind every need shall come from Argo's embedded needs-policy.json, overridable key by key from ~/.config/argo/needs-policy.json; an override that does not parse or sets a value out of range shall be ignored as a whole; thresholds awaiting Josh's decision shall be listed as PROPOSED in the policy and in each record; needs shall be ordered worst first.",
+      "rationale": "GAU-309: no hard-coded thresholds scattered across tools; the swap rule (cold vs active paging) is a decision for Josh.",
+      "parent": "GAU-309",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "TestNeedsPolicyDefaultsAndProposed",
+        "TestNeedsPolicyOverride",
+        "TestNeedsOrderWorstFirst"
+      ]
+    },
+    {
+      "id": "REQ-OPS-052",
+      "title": "check shows one line per device",
+      "statement": "gauss-services.sh check shall show one informational line per device-needs record (local records and the hub's mirrored ones, marked (hub)), naming headroom, swap state, charger watts, link and needs, marking fine, handled automatically, needs Josh or unknown when the record is stale; it shall stay silent until the records exist and shall drop codes outside the allowlist.",
+      "rationale": "GAU-309: the device view replaces ad-hoc age checks and must never fail the demo check.",
+      "parent": "GAU-309",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "check: devices line is silent until the needs records exist",
+        "check: devices line, one per device record (flags skipped)",
+        "check: devices line names headroom, swap state, charger watts, link and needs",
+        "check: devices line drops codes outside the allowlist",
+        "check: devices line marks hub records and says unknown when stale"
+      ]
     }
   ]
 }

@@ -1860,6 +1860,30 @@ out=$(GAUSS_ML_MODELS_DIR="$T/learn-env" learning_line "$LC"); [[ "$out" == "ok 
 expect "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)" $?
 out=$(learning_line "$T/learn-none"); [[ "$out" == "no no learning run recorded yet"* ]]; expect "check: learning line says no run when no registry exists" $?
 
+# GAU-309 (REQ-OPS-050): check shows one line per device from the device-needs records
+eval "$(sed -n '/^devices_lines() {/,/^}/p' "$SCRIPT")"
+DV="$T/devices"; rm -rf "$DV"
+out=$(GAUSS_DEVICES_DIR="$DV" devices_lines); [ -z "$out" ]; expect "check: devices line is silent until the needs records exist" $?
+mkdir -p "$DV"; DNOW=1796900000
+drec() { python3 -I - "$DV/$1.json" "$1" "$2" "$3" "$4" <<'PY'
+import json, sys, datetime
+f, dev, at, src, needs = sys.argv[1:]
+json.dump({"v": 1, "device": dev, "source": src, "at": datetime.datetime.fromtimestamp(int(at), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "headroom": {"room_gb": 0.8, "swap_gb": 6.1, "swap_state": "cold", "swap_eta_h": 9}, "power": {"on_ac": True, "battery_pct": 47, "charger_w": 8},
+           "link": {"class": "OK", "path": "relay"}, "admission": "limited", "needs": json.loads(needs), "policy": {"stale_min": 15}}, open(f, "w"))
+PY
+}
+drec judith $((DNOW - 60)) local '[{"code":"defer-until-ac","auto_safe":true,"action":"hold-heavy","level":"risk"},{"code":"charge-now","auto_safe":false,"action":"josh","level":"warn"},{"code":"evil","auto_safe":false,"action":"sudo","level":"warn"}]'
+drec talos $((DNOW - 120)) hub '[]'
+drec vps $((DNOW - 7200)) hub '[]'
+echo '{"set_by":"gauss-triage"}' >"$DV/hold-heavy.json"
+out=$(GAUSS_DEVICES_DIR="$DV" GAUSS_DEVICES_NOW=$DNOW devices_lines)
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ]; expect "check: devices line, one per device record (flags skipped)" $?
+[[ "$out" == *"ok judith ✗ RAM room 0.8 GB, swap 6.1 GB cold (ceiling ~9 h), battery 47%, charger 8 W, link OK relay, admission limited → defer-until-ac, charge-now (Josh)"* ]]
+expect "check: devices line names headroom, swap state, charger watts, link and needs" $?
+[[ "$out" != *evil* ]]; expect "check: devices line drops codes outside the allowlist" $?
+[[ "$out" == *"ok talos (hub) ✓"* && "$out" == *"ok vps (hub) ? unknown (record 120 min old)"* ]]; expect "check: devices line marks hub records and says unknown when stale" $?
+
 [ -z "$JUNIT" ] || junit_write gauss-services "$JUNIT"
 echo "gauss-services: $pass passed, $failed failed"
 [ "$failed" = 0 ]

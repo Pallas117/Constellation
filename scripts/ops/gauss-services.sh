@@ -2667,6 +2667,56 @@ except Exception:
 ' "$reg" 2>/dev/null || echo "no no learning run recorded yet"
 }
 
+# devices_lines (GAU-309, REQ-OPS-050): one line per device from the device-needs records Argo writes
+# (~/.local/state/gauss-devices/<device>.json, `argo tick`) and gauss-triage mirrors from the hub for Talos, the
+# VPS and the phone (source "hub"). Reads files only. Informational: every line is "ok" (needs never fail the
+# demo check); the mark says ✓ fine, ▲ handled automatically, ✗ needs Josh, ? unknown (record stale).
+# Prints nothing until the records exist. Codes outside the allowlist are not shown.
+devices_lines() {
+  local dir="${GAUSS_DEVICES_DIR:-$HOME/.local/state/gauss-devices}"
+  [ -d "$dir" ] || return 0
+  python3 -Ic '
+import json, os, re, sys, time
+from datetime import datetime
+CODES = {"hold-heavy-memory", "reap-idle", "swap-full-soon", "defer-until-ac", "charge-now", "battery-service",
+         "hot", "disk-low", "link-down", "link-down-alt", "link-relay"}
+d, now = sys.argv[1], float(os.environ.get("GAUSS_DEVICES_NOW") or time.time())
+def num(v): return isinstance(v, (int, float)) and not isinstance(v, bool)
+for n in sorted(os.listdir(d)):
+    if not re.match(r"^[a-z0-9][a-z0-9-]{0,31}\.json$", n) or n in ("hold-heavy.json", "prefer-talos.json"):
+        continue
+    try:
+        r = json.load(open(os.path.join(d, n)))
+        dev = r["device"]
+        assert dev == n[:-5]
+        age = (now - datetime.fromisoformat(r["at"].replace("Z", "+00:00")).timestamp()) / 60
+    except Exception:
+        print("ok %s ? unknown (record unreadable)" % n[:-5]); continue
+    stale = (r.get("policy") or {}).get("stale_min") or 15
+    src = " (hub)" if r.get("source") == "hub" else ""
+    if age > stale:
+        print("ok %s%s ? unknown (record %.0f min old)" % (dev, src, age)); continue
+    h, p, l = r.get("headroom") or {}, r.get("power") or {}, r.get("link") or {}
+    parts = []
+    if num(h.get("room_gb")): parts.append("RAM room %.1f GB" % h["room_gb"])
+    if num(h.get("swap_gb")):
+        s = "swap %.1f GB" % h["swap_gb"]
+        if h.get("swap_state") in ("cold", "active"): s += " " + h["swap_state"]
+        if num(h.get("swap_eta_h")) and h["swap_eta_h"] > 0: s += " (ceiling ~%.0f h)" % h["swap_eta_h"]
+        parts.append(s)
+    if num(p.get("battery_pct")) and p["battery_pct"] >= 0:
+        w = p.get("charger_w")
+        parts.append("battery %d%%, %s" % (p["battery_pct"], ("charger %.0f W" % w if num(w) and w else "on AC") if p.get("on_ac") else "no charger"))
+    if re.match(r"^[A-Z_-]{1,16}$", str(l.get("class", ""))):
+        parts.append("link %s%s" % (l["class"], " " + l["path"] if l.get("path") in ("direct", "relay") else ""))
+    if r.get("admission") in ("open", "full", "limited", "closed"): parts.append("admission " + r["admission"])
+    ns = [x for x in r.get("needs") or [] if x.get("code") in CODES]
+    mark = "✗" if any(not x.get("auto_safe") and x.get("level") != "info" for x in ns) else "▲" if any(x.get("action") != "none" for x in ns) else "✓"
+    tail = (" → " + ", ".join(x["code"] + ("" if x.get("auto_safe") else " (Josh)") for x in ns[:3])) if ns else ""
+    print("ok %s%s %s %s%s" % (dev, src, mark, ", ".join(parts) or "no data", tail))
+' "$dir" 2>/dev/null || true
+}
+
 deploy_ready() { # deploy_ready <dir> <seconds>: poll until the services answer, or give up
   local dir=$1 waited=0
   until [ "$(code http://127.0.0.1:3001/health)" = 200 ] && [ "$(code http://127.0.0.1:8080/)" = 200 ] \
@@ -3207,6 +3257,7 @@ except Exception:
     print("no Argo has not reported to Gauss")
 ' "$dir/data/mesh/devices.json" 2>/dev/null || echo "no Argo has not reported to Gauss")
   item "${report%% *}" "${report#* }"
+  local dl; while IFS= read -r dl; do [ -n "$dl" ] && item "${dl%% *}" "${dl#* }"; done < <(devices_lines)
   local learned; learned=$(learning_line "$dir")
   item "${learned%% *}" "${learned#* }"
   # Memory service (gauss-brain, LaunchAgents from its scripts/memory-services.sh).
