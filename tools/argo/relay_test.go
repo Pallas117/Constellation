@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -290,13 +291,21 @@ func TestRelayDataMule(t *testing.T) {
 	a, b := newNode(t, "judith", hub, clock), newNode(t, "ground-1", hub, clock)
 	b.Sync(ctx)
 	a.Sync(ctx)
-	b.Sync(ctx) // learns judith's key
+	b.Sync(ctx) // within the directory refresh interval: judith is not pinned yet
 	// The ground station has no network at all from here on.
 	b.Hub = nil
 	_, _, _ = a.Send(ctx, "ground-1", writeTemp(t, "ephemeris.txt", []byte("TLE...")), 0)
 	stick := t.TempDir()
 	if n, err := a.MuleExport(stick); err != nil || n != 1 {
 		t.Fatalf("export: %d %v", n, err)
+	}
+	// The carried key is never trusted by itself (VC-015): the operator checks the code
+	// with judith's owner and trusts it.
+	if r, err := b.MuleImport(ctx, stick); err != nil || r.Received != 0 || r.Held != 1 {
+		t.Fatalf("import before trust: %+v %v held=%d", r, err, r.Held)
+	}
+	if _, err := b.TrustCarried(stick, "judith", a.Keys.Public().Fingerprint()); err != nil {
+		t.Fatal(err)
 	}
 	if r, err := b.MuleImport(ctx, stick); err != nil || r.Received != 1 {
 		t.Fatalf("import: %+v %v", r, err)
@@ -356,4 +365,160 @@ func TestPathHealthTwoOfThree(t *testing.T) {
 			t.Fatalf("after %v: up=%v want %v (%v)", c.ok, h.Up(), c.want, h.Last)
 		}
 	}
+}
+
+// ---- VC-015: a carried folder is data, never a source of trust ----
+
+// allocDuring reports the bytes allocated while f runs (no test here runs in parallel).
+func allocDuring(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// bigSparseFile makes a file of size bytes that takes no disk space.
+func bigSparseFile(t *testing.T, path string, prefix []byte, size int64) {
+	t.Helper()
+	if err := os.WriteFile(path, prefix, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, size); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// muleFromStranger: judith sends to ground-1, which has never seen judith's key and has no
+// network; the bundle and judith's key reach it in a carried folder.
+func muleFromStranger(t *testing.T) (a, b *testNode, stick string) {
+	t.Helper()
+	clock := newClock()
+	hub := newMemHub(clock.now, "judith", "ground-1")
+	a, b = newNode(t, "judith", hub, clock), newNode(t, "ground-1", hub, clock)
+	b.Sync(ctx) // publishes ground-1; judith is not in the directory yet
+	a.Sync(ctx) // judith learns ground-1
+	b.Hub = nil
+	if _, n, err := a.Send(ctx, "ground-1", writeTemp(t, "plan.txt", []byte("AOS 09:41")), 0); err != nil || n != 1 {
+		t.Fatalf("send: %d %v", n, err)
+	}
+	stick = t.TempDir()
+	if n, err := a.MuleExport(stick); err != nil || n != 1 {
+		t.Fatalf("export: %d %v", n, err)
+	}
+	return a, b, stick
+}
+
+func TestMuleImportNeverPinsACarriedKey(t *testing.T) {
+	a, b, stick := muleFromStranger(t)
+	rep, err := b.MuleImport(ctx, stick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.Pins()["judith"]; ok {
+		t.Fatal("a carried folder pinned judith's key")
+	}
+	if rep.Received != 0 || rep.Held != 1 || len(b.Inbox()) != 0 {
+		t.Fatalf("a bundle from an untrusted sender was not held: %+v held=%d", rep, rep.Held)
+	}
+	fp := a.Keys.Public().Fingerprint()
+	if len(rep.Unpinned) != 1 || rep.Unpinned[0] != "judith "+fp {
+		t.Fatalf("unpinned device not reported with its code: %q", rep.Unpinned)
+	}
+	if len(b.alerts) != 0 {
+		t.Fatalf("alerts: %v", b.alerts)
+	}
+	// Only the operator's explicit trust, with the right code for the right device, pins it.
+	for _, c := range []struct{ dev, code, want string }{
+		{"judith", "", "does not match"},
+		{"judith", "0000 0000 0000 0000 0000", "does not match"},
+		{"ground-2", fp, "not ground-2"},
+		{"ground-1", fp, "not ground-1"},
+	} {
+		if _, err := b.TrustCarried(stick, c.dev, c.code); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("trust %s %q: %v, want %q", c.dev, c.code, err, c.want)
+		}
+	}
+	if _, ok := b.Pins()["judith"]; ok {
+		t.Fatal("a refused trust pinned the key")
+	}
+	if _, err := b.TrustCarried(stick, "judith", strings.ToLower(strings.ReplaceAll(fp, " ", ""))); err != nil {
+		t.Fatal(err)
+	}
+	if b.Pins()["judith"].Fingerprint() != fp {
+		t.Fatal("argo keys trust from the folder must pin the checked key")
+	}
+	if rep, _ := b.MuleImport(ctx, stick); rep.Received != 1 || len(rep.Unpinned) != 0 {
+		t.Fatalf("after trust: %+v %q", rep, rep.Unpinned)
+	}
+}
+
+func TestMuleImportSkipsSymlinkedBundles(t *testing.T) {
+	a, b, stick := muleFromStranger(t)
+	b.Pins() // b trusts judith by another route for this test
+	st := b.load()
+	st.Pins["judith"] = a.Keys.Public()
+	if err := b.save(st); err != nil {
+		t.Fatal(err)
+	}
+	// Move the real bundle out of the folder and leave a symlink to it.
+	matches, _ := filepath.Glob(filepath.Join(stick, "*.bundle"))
+	if len(matches) != 1 {
+		t.Fatalf("bundles: %v", matches)
+	}
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Rename(matches[0], outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, matches[0]); err != nil {
+		t.Fatal(err)
+	}
+	// And a symlink to a 64 MiB file, far over the bundle cap.
+	huge := filepath.Join(t.TempDir(), "huge")
+	bigSparseFile(t, huge, nil, 64<<20)
+	if err := os.Symlink(huge, filepath.Join(stick, "huge.bundle")); err != nil {
+		t.Fatal(err)
+	}
+	var rep SyncReport
+	used := allocDuring(func() { rep, _ = b.MuleImport(ctx, stick) })
+	if rep.Received != 0 || len(b.Inbox()) != 0 {
+		t.Fatalf("a symlinked bundle was accepted: %+v", rep)
+	}
+	if used > 8<<20 {
+		t.Fatalf("import allocated %d bytes: it read through a symlink", used)
+	}
+	if !reportMentions(rep, "huge.bundle") || !reportMentions(rep, filepath.Base(matches[0])) {
+		t.Fatalf("skipped entries not reported: %v", rep.Errors)
+	}
+}
+
+func TestMuleImportRefusesAnOversizedKeyFile(t *testing.T) {
+	_, b, stick := muleFromStranger(t)
+	keyFile := filepath.Join(stick, muleKeyFile)
+	prefix, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigSparseFile(t, keyFile, prefix, 64<<20)
+	var rep SyncReport
+	used := allocDuring(func() { rep, _ = b.MuleImport(ctx, stick) })
+	if used > 8<<20 {
+		t.Fatalf("import allocated %d bytes: it read the whole key file", used)
+	}
+	if !reportMentions(rep, muleKeyFile) {
+		t.Fatalf("oversized key file not reported: %v", rep.Errors)
+	}
+	if _, ok := b.Pins()["judith"]; ok {
+		t.Fatal("an oversized key file pinned judith's key")
+	}
+}
+
+func reportMentions(rep SyncReport, s string) bool {
+	for _, e := range rep.Errors {
+		if strings.Contains(e, s) {
+			return true
+		}
+	}
+	return false
 }
