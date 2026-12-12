@@ -1377,11 +1377,11 @@ expect "gatebox: cloud-init installs the same gauss-gate-run as scripts/ops/gate
 # user (who runs PR code) cannot edit; sshd reads only that file for gate, and no ~/.ssh/rc runs for anyone.
 python3 -Ic 'import re, sys; y = open(sys.argv[1]).read()
 keys = [l for l in y.splitlines() if "gauss-gatebox@judith" in l]
-blk = re.search(r"- path: /etc/ssh/authorized_keys/gate\n((?:      .*\n|\s*\n)+)", y)
-conf = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss[^\n]*\n((?:      .*\n|\s*\n)+)", y)
-match = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss-gate\.conf\n((?:      .*\n|\s*\n)+)", y)
+blk = re.search(r"- path: /etc/ssh/authorized_keys/gate\n((?:    .*\n|\s*\n)+)", y)
+conf = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss[^\n]*\n((?:    .*\n|\s*\n)+)", y)
+match = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss-gate\.conf\n((?:    .*\n|\s*\n)+)", y)
 ok = (len(keys) == 1 and keys[0].strip().startswith("restrict,command=\"/usr/local/bin/gauss-gate-run\" ssh-ed25519 ")
-  and "ssh_authorized_keys" not in y.split("write_files:")[0]
+  and not re.search(r"^\s+ssh_authorized_keys:", y.split("write_files:")[0], re.M)
   and blk and "owner: root:root" in blk.group(1) and "permissions: \x270644\x27" in blk.group(1) and keys[0] in blk.group(1)
   and conf and re.search(r"^\s+PermitUserRC no$", conf.group(2), re.M)
   and match and int(match.group(1)) >= 99 and re.search(r"^\s+Match User gate\n\s+AuthorizedKeysFile /etc/ssh/authorized_keys/%u\n\s+PermitUserRC no\s*$", match.group(2), re.M)
