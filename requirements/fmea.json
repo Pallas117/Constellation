@@ -437,16 +437,18 @@
       "failureMode": "Exhaustion: a device fills a destination's queue",
       "effect": "Valid bundles for that destination are refused (429) until the queue drains or entries expire; disk use up to the cap",
       "detection": "Over-quota uploads get HTTP 429 'Destination mailbox is full'; queueStats() counts queued bundles and bytes per destination",
-      "mitigation": "backend/mesh/bundles.ts caps each bundle at 2 MiB, lifetime at 30 days, a destination's queue at 2048 bundles and 512 MiB; the source must be the enrolled uploader; duplicates are answered without storing; expired entries are swept before each put",
+      "mitigation": "backend/mesh/bundles.ts caps each bundle at 2 MiB, lifetime at 30 days, a destination's queue at 2048 bundles and 512 MiB, what one uploader has queued across all destinations at 512 MiB, and the whole store at 2 GiB (each refused with 429, VC-010); the source must be the enrolled uploader; duplicates are answered without storing; expired entries are swept before each put",
       "severity": 3,
       "likelihood": 3,
       "residualLikelihood": 2,
       "verifiedBy": [
         "the mailbox enforces source, destination, lifetime and dedup, and keeps tombstones",
         "two devices exchange a sealed bundle and a receipt through the hub routes",
-        "[FM-27]"
+        "[FM-27]",
+        "[FM-27] one uploader that fills two destinations past its own byte cap is refused with 429 (VC-010)",
+        "[FM-27] the whole store at its total byte cap refuses any uploader with 429 (VC-010)"
       ],
-      "gap": "The 2048-bundle and 512 MiB limits are tested on the store (BundleStore.put), not over HTTP: the upload route passes its 429 through unchanged (backend/mesh/router.ts:106-108). There is no per-sender quota, so one enrolled device can fill a destination's whole 512 MiB queue (several destinations can together exceed the host's free disk); no alert when a queue nears its cap. Found by the requirements audit 2026-11-17."
+      "gap": "The bundle, byte, per-uploader and store limits are tested on the store (BundleStore.put), not over HTTP: the upload route passes its 429 through unchanged (backend/mesh/router.ts). One enrolled device can still fill a single destination's whole 512 MiB queue (the per-uploader cap equals it), and the 2 GiB store cap is not checked against the host's free disk; no alert when a queue nears its cap. Found by the requirements audit 2026-11-17."
     },
     {
       "id": "FM-28",
