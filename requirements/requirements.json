@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2623,6 +2623,20 @@
         "[REQ-OPS-022] backup check: an archive evicted from the off-host copy fails the check",
         "[REQ-OPS-022] backup nightly: a failure is an event and texts at once",
         "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once"
+      ]
+    },
+    {
+      "id": "REQ-OPS-040",
+      "title": "Nightly learning never writes git-tracked files",
+      "statement": "The nightly learning run shall write training candidates and their registry only to an untracked, gitignored directory ($GAUSS_ML_MODELS_DIR, else data/ml/), leaving git-tracked ml/models/ unchanged; only the explicit promotion step (train_kp.py --promote, which refuses a failed candidate) shall write ml/models/, for a reviewed PR; and the check's learning line shall report the last run from the candidate registry.",
+      "rationale": "GAU-302: the trainer runs in the live deploy checkout and its writes to ml/models/ left that checkout dirty from 4 Dec 2026.",
+      "parent": "GAU-302",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "nightly candidates stay out of git-tracked ml/models; only --promote writes there (python, GAU-302)",
+        "check: learning line reads data/ml and shows the last run, not only the last retrain (GAU-302)",
+        "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)"
       ]
     }
   ]
