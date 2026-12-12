@@ -19,6 +19,7 @@ Design and sources: `docs/ARGO_DTN.md`. User guide: `tools/argo/README.md`.
 | Reports to Gauss | `gausspush.go` → `backend/mesh/store.ts` `parseReport` | every field allowlisted and range-checked on the backend; `MESH_CLASSES` must match `classify.go` (contract test) |
 | DNS and reachability | `uplink.go`, `privdns.go`, `reach.go` | dead uplink vs DNS (IP anchors); encrypted DNS (DoH ranking, `argo private-dns`, profile); per-host blocks (`argo reach`) |
 | Resource guard | `guard*.go` | memory/battery/disk admission (GAU-195) |
+| Device needs | `needs.go`, `needs-policy.json` | GAU-309: `~/.local/state/gauss-devices/<device>.json` each guard tick (cold vs active swap, swap ETA, charger W vs draw, link); allowlisted `needs` with `auto_safe`. Consumers: `~/gauss/bin/gauss-triage needs` (auto-safe actions only), `claude-heavy` hold flag, `gauss-services.sh check` lines. Thresholds only in the policy file |
 | Alerts | `notify.go`, `phone.go` | class change only; OFFLINE never texts; usual blips stay quiet (see Rules) |
 | Relay (DTN) | `cbor.go`, `bundle.go`, `bpsec.go`, `relay.go`, `relay_cmd.go`, `hub.go` | BPv7 bundles, blocks 192 (Ed25519) and 193 (HPKE ML-KEM-768+X25519), end-to-end receipts, data mule |
 | Standard BPSec (interop) | `bpsec9173.go`, `aeskw.go`, `testdata/rfc9173/` | RFC 9173 BIB-HMAC-SHA2 and BCB-AES-GCM in blocks 11/12, pre-placed keys, AES key wrap (RFC 3394) |
