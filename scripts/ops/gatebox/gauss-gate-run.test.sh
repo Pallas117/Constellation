@@ -211,5 +211,22 @@ H2=$(newc h); : >"$STUBLOG"; (umask 002; gr $R "$H2" >/dev/null 2>&1)
 modes=$(grep -m1 '^tmpmode ' "$STUBLOG")
 [ "${modes%% *}" = tmpmode ] && [ "$(echo "$modes" | awk '{print $2}')" = 700 ]; expect "T17 the job's TMPDIR is mode 0700 under umask 002 ($modes)" $?
 
+# T18 (VC-003, 12 Dec 2026): only commits on a branch of the repo are gated. A commit reachable only from
+# refs/pull/N/head (a fork's PR) is "not on GitHub" (65), even when an older mirror already holds that ref;
+# a same-repo PR head (a branch) still runs.
+side() { # side <word> <ref>: a commit on top of the source's HEAD, pushed only to <ref>; the source goes back
+  local base c; base=$(git -C "$T/src" rev-parse HEAD)
+  c=$(cd "$T/src" && echo "$1" >f && git commit -qam "$1" && git rev-parse HEAD) && git -C "$T/src" push -q "$T/origin.git" "$c:$2"
+  git -C "$T/src" reset -q --hard "$base"; echo "$c"
+}
+P=$(side fork-only refs/pull/7/head)
+: >"$STUBLOG"; gr $R "$P" >"$T/o18" 2>&1; rc=$?
+[ "$rc" = 65 ] && grep -q "^sha not on GitHub: $P\$" "$T/o18" && ! grep -q " start ci" "$STUBLOG"; expect "T18 a commit only on refs/pull/7/head: rc 65, nothing run (rc=$rc)" $?
+M=$H/mirror/Pallas117_Constellation.git; git -C "$M" fetch -q origin "+refs/pull/7/head:refs/pull/7/head" 2>/dev/null
+: >"$STUBLOG"; gr $R "$P" run=18181818 >"$T/o18b" 2>&1; rc=$?
+[ "$rc" = 65 ] && ! grep -q " start ci" "$STUBLOG"; expect "T18 an old mirror that already holds refs/pull/7/head: still rc 65 (rc=$rc)" $?
+S=$(side samerepo refs/heads/samerepo)
+gr $R "$S" >"$T/o18c" 2>&1; rc=$?; [ "$rc" = 0 ] && grep -q "^gates rc=0 in .* s on $S\$" "$T/o18c"; expect "T18 a same-repo PR branch head still runs (rc=$rc)" $?
+
 echo "gauss-gate-run: $pass passed, $fail failed"
 [ "$fail" = 0 ]

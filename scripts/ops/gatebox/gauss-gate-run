@@ -84,12 +84,15 @@ gates() { # gates <id> <sha> <opt>: fetch, run the gates (and ops), print the re
   local id=$1 sha=$2 opt=$3 d=$JOBS/$1 mirror=$GH/mirror/${REPO//\//_}.git url try rc orc=- frc start miss tree
   url=${ORIGIN_URL:-https://github.com/$REPO.git}
   for try in 1 2 3; do
-    { [ -d "$mirror" ] || git clone -q --mirror "$url" "$mirror"; } &&
-      git -C "$mirror" fetch -q origin "+refs/heads/*:refs/heads/*" "+refs/pull/*/head:refs/pull/*/head" && break
+    { [ -d "$mirror" ] || git clone -q --bare "$url" "$mirror"; } &&
+      git -C "$mirror" fetch -q origin "+refs/heads/*:refs/heads/*" && break # VC-003: branches only, no refs/pull
     [ "$try" = 3 ] && { echo "fetch failed after 3 tries"; return 69; }
     echo "fetch failed (try $try of 3); again in $(( (try == 1 ? 10 : 30) * NAP )) s"; sleep $(( (try == 1 ? 10 : 30) * NAP ))
   done
-  git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "sha not on GitHub: $sha"; return 65; }
+  # VC-003 (12 Dec 2026): only a commit on a branch of the repo is gated, never one only a fork's refs/pull/N/head
+  # reaches. Reachability, not cat-file: a mirror made by v4 before this still holds refs/pull objects.
+  git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null && [ -n "$(git -C "$mirror" for-each-ref --contains "$sha" --count=1 --format=x refs/heads 2>/dev/null)" ] \
+    || { echo "sha not on GitHub: $sha"; return 65; }
   # Private job dirs: the caller's umask can be 002 (group-writable), which made swc 1.16 refuse to load from
   # TMPDIR and let any group member write into it. 0700 on tmp, and nothing else is created group/other-writable.
   rm -rf "$d/work" "$d/tmp"; (umask 077; mkdir -p "$d/work" "$d/tmp") && chmod 700 "$d/tmp" || return 70
