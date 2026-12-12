@@ -1725,14 +1725,16 @@
     {
       "id": "REQ-LNK-001",
       "title": "Link mode drops to AIRGAP after two failed checks",
-      "statement": "The link guardian shall switch to AIRGAP only after 2 consecutive failed link checks, and shall keep the previous mode after a single failed check.",
+      "statement": "The link guardian shall switch to AIRGAP only after 2 consecutive failed link checks, and shall keep the previous mode after a single failed check. A link check shall fail only when both the ping and a TCP connect to the primary feed's HTTPS port get no answer.",
       "rationale": "One lost ping used to stop every external fetch for 30 s; the 17% AIRGAP readings on the hotspot were mostly single lost pings (backend/lib/link-mode.ts, AIRGAP_AFTER = 2).",
       "parent": "GAU-120",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
         "one lost ping keeps the last mode: fetches don't stop for a blip",
-        "2 lost pings in a row switch to AIRGAP"
+        "2 lost pings in a row switch to AIRGAP",
+        "a failed ping falls back to a TCP connect: HTTPS reachable keeps fetching (no AIRGAP)",
+        "a ping that answers skips the TCP connect; both failing is a failed check"
       ]
     },
     {

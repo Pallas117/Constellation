@@ -42,3 +42,24 @@ export function pingCommand(host: string, platform: NodeJS.Platform = process.pl
   const wait = bsd ? PING_TIMEOUT_MS : Math.ceil(PING_TIMEOUT_MS / 1000);
   return `ping -c 1 -W ${wait} ${host}`;
 }
+
+/** One probe: the round trip in ms, or null when it got no answer. It may also throw. */
+export type LinkProbe = () => Promise<number | null>;
+
+/**
+ * One link check's latency: the ping, or when the ping gets no answer, a TCP connect to an HTTPS host.
+ * 12 Dec 2026: the DigitalOcean hub's sandboxed unit got no ICMP reply while HTTPS worked, so the
+ * guardian read AIRGAP and the ingest loop skipped every fetch for 11 h. The fetchers use TCP 443,
+ * so that is the test that matters; ping stays first because it costs nothing extra on the hotspot.
+ * A probe that throws counts as no answer.
+ */
+export async function probeLink(ping: LinkProbe, tcp: LinkProbe): Promise<number | null> {
+  const safe = async (p: LinkProbe) => {
+    try {
+      return await p();
+    } catch {
+      return null;
+    }
+  };
+  return (await safe(ping)) ?? (await safe(tcp));
+}
