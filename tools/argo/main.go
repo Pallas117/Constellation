@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -188,7 +189,8 @@ func main() {
 		var skip bool
 		phase(10*time.Second, func(c context.Context) {
 			gw, mac := localGateway(c)
-			skip = skipTickSaving(store.Load(), gw, mac, time.Now(), onBattery(store.loadGuard()), store.loadPowerSave().On)
+			now := time.Now()
+			skip = skipTickUplink(store.Load(), gw, mac, now, onBattery(store.loadGuard()), store.loadPowerSave().On, readUplinkDownSince(now))
 		})
 		if skip {
 			return nil
@@ -415,7 +417,82 @@ func skipTickSaving(st State, gw, mac string, now time.Time, battery, saving boo
 	case isIPhoneHotspot(gw):
 		return (battery || saving) && now.Sub(st.CheckedAt) < stretch(hotspotBatteryEvery, saving)
 	}
-	return now.Sub(st.CheckedAt) < stretch(fullCheckEvery, saving)
+	return now.Sub(st.CheckedAt) < probeEvery(saving)
+}
+
+// hubStaleAfter is how old the last report may be before Gauss shows this device stale: the
+// hub's MESH_STALE_MS (backend/mesh/store.ts), which the watchdog on state.json and the
+// "Argo reporting to Gauss" check also use (TestHubStaleBoundMatchesGauss keeps them equal).
+const hubStaleAfter = 15 * time.Minute
+
+// reportSlack is how much later than the probe interval a report can land: one minute tick of
+// alignment plus the tick's phases ahead of and around the report (guard 20 s, energy 20 s,
+// relay 30 s, clock 15 s, posture 25 s, gateway 10 s, probe and push 60 s: 3 min).
+const reportSlack = 4 * time.Minute
+
+// maxProbeGap caps the power-save stretch (GAU-187). Reports only follow a full probe, and
+// 290 s x 3 = 870 s put them 15-16 min apart on minute ticks, past hubStaleAfter.
+const maxProbeGap = hubStaleAfter - reportSlack
+
+// probeEvery is the full-probe interval on an unchanged, healthy network.
+func probeEvery(saving bool) time.Duration {
+	return min(stretch(fullCheckEvery, saving), max(maxProbeGap, fullCheckEvery))
+}
+
+// skipTickUplink is skipTickSaving unless mesh-heal saw the uplink go down after Argo's last
+// probe (GAU-187): then probe now, once per episode. A probe that agrees sets a blocking class,
+// which probes every tick by itself; one that disagrees is not repeated every minute.
+func skipTickUplink(st State, gw, mac string, now time.Time, battery, saving bool, downSince time.Time) bool {
+	if !downSince.IsZero() && st.CheckedAt.Before(downSince) {
+		return false
+	}
+	return skipTickSaving(st, gw, mac, now, battery, saving)
+}
+
+// meshHealStaleAfter is mesh-heal's heartbeat bound (defaultPeers): an older state file says
+// nothing about the uplink now.
+const meshHealStaleAfter = 10 * time.Minute
+
+// readUplinkDownSince reads mesh-heal's state file; zero on any doubt (today's behaviour).
+func readUplinkDownSince(now time.Time) time.Time {
+	p := filepath.Join(home(), ".local/share/mesh-heal/state")
+	fi, err := os.Stat(p)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return time.Time{}
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return time.Time{}
+	}
+	return uplinkDownSince(b, fi.ModTime(), now)
+}
+
+// uplinkDownSince parses mesh-heal's KEY=VALUE state (never sourced) strictly: exactly one
+// `uplink_down_since=<1-12 digits>` line, a positive time not in the future, from a file
+// written within meshHealStaleAfter. Anything else is zero.
+func uplinkDownSince(state []byte, mod, now time.Time) time.Time {
+	if now.Sub(mod) > meshHealStaleAfter {
+		return time.Time{}
+	}
+	var val string
+	seen := 0
+	for _, line := range strings.Split(string(state), "\n") {
+		if v, ok := strings.CutPrefix(line, "uplink_down_since="); ok {
+			val, seen = v, seen+1
+		}
+	}
+	if seen != 1 || len(val) == 0 || len(val) > 12 || strings.Trim(val, "0123456789") != "" {
+		return time.Time{}
+	}
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil || n <= 0 {
+		return time.Time{}
+	}
+	t := time.Unix(n, 0)
+	if t.After(now.Add(time.Minute)) {
+		return time.Time{}
+	}
+	return t.UTC()
 }
 
 // onBattery reads the guard's last sample (written every tick); unknown counts as AC.
