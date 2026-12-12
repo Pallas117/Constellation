@@ -104,6 +104,15 @@ run run; rc=$?; rm -f "$T/conf/identity.txt"
 [ "$rc" = 1 ] && grep -q 'private key' "$T/out" && [ -z "$(archives)" ]; expect "backup: refuses when an age private key sits beside its config" $?
 { echo "recipient=age1short"; echo "ship_target=backup@talos.example"; } >"$T/conf/backup.conf"
 run run; [ $? = 1 ] && grep -q 'recipient' "$T/out" && [ -z "$(archives)" ]; expect "backup: refuses a config without a valid public age recipient" $?
+# age >= 1.4's age-keygen makes post-quantum hybrid keys (age1pq1..., 1959 chars) by default: accept them,
+# keep refusing malformed ones. The fixed PQ value is synthetic (right length and alphabet, not a real key).
+PQ="age1pq1$(printf 'q%.0s' $(seq 1 1952))"
+vr() { env -i PATH=/usr/bin:/bin bash -c '. "$1" >/dev/null 2>&1; valid_recipient "$2"' _ "$D/lib/store-copy.sh" "$1"; }
+vr "$PQ" && vr "$RECIP" && vr age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq; expect "recipient: accepts X25519 and post-quantum (age1pq1) public recipients" $?
+! vr "${PQ}q" && ! vr "age1pq1qqqq" && ! vr "AGE-PLUGIN-X" && ! vr "$(printf '%s' "$PQ" | sed 's/q$/b/')"; expect "recipient: refuses post-quantum values of the wrong length or alphabet" $?
+if [ "$REAL_AGE" = 1 ] && age-keygen -pq=false -o "$T/keys/x.txt" 2>/dev/null; then
+  vr "$(age-keygen -y "$T/keys/x.txt")"; expect "recipient: accepts a real classic X25519 recipient from age-keygen -pq=false" $?
+fi
 conf "ship_target=backup@talos;rm -rf /"
 run run; [ $? = 1 ] && [ -z "$(archives)" ]; expect "backup: refuses an ssh target with shell characters" $?
 conf "colour=blue"

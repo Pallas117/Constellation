@@ -101,7 +101,7 @@ receive_key() {
 # --- send (Judith) ------------------------------------------------------------------------------
 send() {
   local recipient=$1 target=$2
-  valid_recipient "$recipient" || die "not an age X25519 recipient (age1 + 58 lowercase bech32 characters): $recipient"
+  valid_recipient "$recipient" || die "not an age public recipient (X25519 age1... or post-quantum age1pq1...)"
   if [ -z "$TO_DIR" ]; then valid_target "$target" || die "ssh target must be user@host or host (letters, digits, . - _): $target"; fi
   local auth commerce mstore mbundles bedrock
   auth=$(abs "${AUTH_DB_PATH:-$REPO/.auth.db}")

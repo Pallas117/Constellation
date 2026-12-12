@@ -18,7 +18,13 @@ wipe() {
   if command -v shred >/dev/null 2>&1; then find "$1" -type f -exec shred -u {} + 2>/dev/null || true; fi
   rm -rf -- "$1"
 }
-valid_recipient() { [[ "$1" =~ ^age1[02-9ac-hj-np-z]{58}$ ]]; } # X25519 recipient: bech32, 62 chars
+# valid_recipient <r>: an age PUBLIC recipient. X25519: age1 + 58 bech32 chars (62). Post-quantum hybrid
+# (ML-KEM-768 + X25519, age-keygen's default from age 1.4): age1pq1 + 1952 bech32 chars (1959). The length
+# is checked separately because macOS regex bounds stop at 255.
+valid_recipient() {
+  [[ "$1" =~ ^age1[02-9ac-hj-np-z]{58}$ ]] && return 0
+  [ "${#1}" -eq 1959 ] && [[ "$1" =~ ^age1pq1[02-9ac-hj-np-z]+$ ]]
+}
 valid_target() { [[ "$1" =~ ^([a-z_][a-z0-9_.-]{0,31}@)?[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$ ]]; }
 # abs <path>: an env value as the backend resolves it (path.resolve against its working dir, this checkout).
 abs() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$REPO" "$1" ;; esac; }
