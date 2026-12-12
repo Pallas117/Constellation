@@ -80,7 +80,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" GAUSS_APPROVALS="${GAUSS_APPROVALS:-$T/approvals.tsv}" GAUSS_REVIEWS_DIR="${GAUSS_REVIEWS_DIR:-$T/reviews}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" GAUSS_BACKUP_CONF="${GAUSS_BACKUP_CONF:-$T/no-backup.conf}" GAUSS_BACKUP_DIR="$T/backups" GAUSS_BACKUP_ALL="${GAUSS_BACKUP_ALL:-}" GAUSS_APPROVALS="${GAUSS_APPROVALS:-$T/approvals.tsv}" GAUSS_REVIEWS_DIR="${GAUSS_REVIEWS_DIR:-$T/reviews}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -1896,6 +1896,61 @@ GAUSS_EVENTS_MAX_KB=1 run awake guard >/dev/null; LEVEL=4 GAUSS_EVENTS_MAX_KB=1 
 [ "$(wc -l <"$EV.1" | tr -d ' ')" -ge "$lines" ] && [ "$(wc -l <"$EV" | tr -d ' ')" = 1 ]; expect "events.jsonl rotates by size into events.jsonl.1" $?
 out=$(run events --json --since 1d); [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" -gt 1 ]; expect "events reads the rotated file too" $?
 
+# Backups (GAU-301 L4): check and the guard read backup-all.sh age (the real script, on a test config).
+bk() { run check | plain | grep -E 'backup'; }
+out=$(bk); [[ "$out" == *"✓ off-host backups not set up yet"* ]]; expect "backup check: not set up yet is named, not failed" $?
+mkdir -p "$T/backups/.state" "$T/bkconf"
+printf 'recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\nship_target=backup@talos.example\n' >"$T/bkconf/backup.conf"
+now=$(date +%s); echo "$now" >"$T/backups/.state/last-run"; echo "$now" >"$T/backups/.state/last-ship"; echo 0 >"$T/backups/.state/ship-failures"
+export GAUSS_BACKUP_CONF="$T/bkconf/backup.conf"
+out=$(bk); [[ "$out" == *"✓ encrypted backup 0 h ago, shipped off-host 0 h ago"* ]]; expect "backup check: a fresh run and ship pass" $?
+run awake guard; ! grep -q -- '-key backup' "$T/log"; expect "backup guard: no text while backups are fresh" $?
+echo $((now - 31 * 3600)) >"$T/backups/.state/last-run"
+out=$(bk); [[ "$out" == *"✗ backup overdue: last backup 31 h ago (limit 30 h"* ]]; expect "backup check: a backup older than 30 h fails the check" $?
+run awake guard; grep -q -- '-key backup -every 6h Gauss: backup needs you backup overdue: last backup 31 h ago' "$T/log"; expect "backup guard: texts when the last backup is over 30 h old" $?
+echo "$now" >"$T/backups/.state/last-run"; echo 2 >"$T/backups/.state/ship-failures"
+out=$(bk); run awake guard
+[[ "$out" == *"✗ backup overdue: shipping failed 2 times in a row"* ]] && grep -q -- '-key backup .*shipping failed 2 times in a row' "$T/log"; expect "backup guard: texts when shipping off-host failed twice in a row" $?
+echo 'AGE-SECRET-KEY-1QQQQ' >"$T/bkconf/oops.txt"
+out=$(bk); [[ "$out" == *"✗ backup refuses to run: an age private key is in"* ]]; expect "backup check: a private key beside the config fails the check" $?
+rm -f "$T/bkconf/oops.txt"; echo 0 >"$T/backups/.state/ship-failures"
+# B2 / FM-32: another backup host (the hub after GAU-282), seen through Talos's watch key; cached hourly.
+: >"$T/bkconf/watch_key"
+printf 'recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\nship_target=backup@talos.example\nwatch=hub\nwatch_key=%s\n' "$T/bkconf/watch_key" >"$T/bkconf/backup.conf"
+echo "$now gauss-20261209T023000Z-full.tar.age $((now - 31 * 3600)) $now" >"$T/backups/.state/watch-hub"
+out=$(bk); run awake guard
+[[ "$out" == *"✗ backup overdue: hub newest off-host backup 31 h ago"* ]] && grep -q -- '-key backup .*hub newest off-host backup 31 h ago' "$T/log"
+expect "[REQ-OPS-022] backup check: a stale hub backup fails the check and the guard texts" $?
+echo "$now gauss-20261210T023000Z-full.tar.age $((now - 3600)) $now" >"$T/backups/.state/watch-hub"
+out=$(bk); [[ "$out" == *"✓ encrypted backup 0 h ago, shipped off-host 0 h ago; hub newest off-host 1 h ago"* ]]
+expect "[REQ-OPS-022] backup check: fresh backups on this host and the hub pass, each with its age" $?
+echo 1 >"$T/backups/.state/evicted"
+out=$(bk); [[ "$out" == *"✗ backup overdue: 1 archive(s) evicted from the off-host copy"* ]]; expect "[REQ-OPS-022] backup check: an archive evicted from the off-host copy fails the check" $?
+echo 0 >"$T/backups/.state/evicted"
+printf 'recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n' >"$T/bkconf/backup.conf.t"; cp "$T/bkconf/backup.conf" "$T/bkconf/keep.conf"; mv "$T/bkconf/backup.conf.t" "$T/bkconf/backup.conf"
+out=$(bk); [[ "$out" == *"✗ backup overdue: no off-host target set"* ]]; expect "backup check: no off-host target is a failure, not a tick" $?
+mv "$T/bkconf/keep.conf" "$T/bkconf/backup.conf"
+touch "$WD/services-stopped"; echo $((now - 50 * 3600)) >"$T/backups/.state/last-run"
+out=$(run status | plain | grep '^backup'); [[ "$out" == *"live stopped here: final backup kept, last run 50 h ago; hub newest off-host 1 h ago"* ]]
+expect "backup status: with live stopped here, status shows the hub's freshness instead of this host's" $?
+rm -f "$WD/services-stopped"; echo "$now" >"$T/backups/.state/last-run"
+# backup nightly: claude-heavy admission, events, a text at once on failure
+printf '#!/bin/bash\necho "$*" >>"%s/bk-args"; [ -f "%s/bk-fail" ] && { echo "backup-all: FAILED: no sign-in database at /x"; exit 1; }; echo "backup-all: ok gauss-x-full.tar.age (9 bytes)"\n' "$T" "$T" >"$T/bk-stub"
+printf '#!/bin/bash\necho "heavy $*" >>"%s/heavy.log"; while [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' "$T" >"$T/home/.local/bin/claude-heavy"; chmod +x "$T/home/.local/bin/claude-heavy"
+: >"$EV"; : >"$T/bk-args"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rc=$?
+[ $rc = 0 ] && grep -q -- '--name backup' "$T/heavy.log" && grep -q '"event":"backup_run".*ok gauss-x-full.tar.age' "$EV" && [ "$(cat "$T/bk-args")" = nightly ]
+expect "backup nightly: runs backup-all.sh under claude-heavy and records a backup_run event" $?
+printf '#!/bin/bash\nexit 75\n' >"$T/home/.local/bin/claude-heavy"
+: >"$EV"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rc=$?
+[ $rc = 0 ] && grep -q 'ran without claude-heavy admission' "$EV" && grep -q '"event":"backup_run".*ok gauss-x' "$EV"
+expect "backup nightly: when claude-heavy gives up it runs anyway and says so" $?
+rm -f "$T/home/.local/bin/claude-heavy"
+: >"$EV"; touch "$T/bk-fail"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rc=$?; rm -f "$T/bk-fail"
+[ $rc = 1 ] && grep -q '"event":"backup_failed".*no sign-in database' "$EV" && grep -q -- '-key backup-fail -every 6h Gauss: backup failed no sign-in database' "$T/log"
+expect "[REQ-OPS-022] backup nightly: a failure is an event and texts at once" $?
+touch "$WD/services-stopped"; : >"$T/bk-args"; GAUSS_BACKUP_ALL="$T/bk-stub" run backup nightly; rm -f "$WD/services-stopped"
+[ "$(cat "$T/bk-args")" = "nightly --final" ]; expect "backup nightly: with live stopped here it asks for the final archive" $?
+unset GAUSS_BACKUP_CONF
 # GAU-301 L2: the guard reads /health `data`. Our own stall on 2 checks in a row texts the phone; an upstream
 # gap is logged (event, once per 30 min) and never texted, restarted or failed over.
 rm -f "$T/kicks.state" "$WD/watch-kicks" "$WD"/*.strikes "$WD/alerts/data-ours" "$WD/alerts/data-upstream"
@@ -1936,6 +1991,30 @@ mkdir -p "$T/learn-env"; printf '{"models":[{"version":"kp-env","trained_at":"20
 out=$(GAUSS_ML_MODELS_DIR="$T/learn-env" learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-11 01:00 UTC (kp-env, gate FAILED, ?)" ]]
 expect "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)" $?
 out=$(learning_line "$T/learn-none"); [[ "$out" == "no no learning run recorded yet"* ]]; expect "check: learning line says no run when no registry exists" $?
+
+# GAU-309 (REQ-OPS-050): check shows one line per device from the device-needs records
+eval "$(sed -n '/^devices_lines() {/,/^}/p' "$SCRIPT")"
+DV="$T/devices"; rm -rf "$DV"
+out=$(GAUSS_DEVICES_DIR="$DV" devices_lines); [ -z "$out" ]; expect "check: devices line is silent until the needs records exist" $?
+mkdir -p "$DV"; DNOW=1796900000
+drec() { python3 -I - "$DV/$1.json" "$1" "$2" "$3" "$4" <<'PY'
+import json, sys, datetime
+f, dev, at, src, needs = sys.argv[1:]
+json.dump({"v": 1, "device": dev, "source": src, "at": datetime.datetime.fromtimestamp(int(at), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "headroom": {"room_gb": 0.8, "swap_gb": 6.1, "swap_state": "cold", "swap_eta_h": 9}, "power": {"on_ac": True, "battery_pct": 47, "charger_w": 8},
+           "link": {"class": "OK", "path": "relay"}, "admission": "limited", "needs": json.loads(needs), "policy": {"stale_min": 15}}, open(f, "w"))
+PY
+}
+drec judith $((DNOW - 60)) local '[{"code":"defer-until-ac","auto_safe":true,"action":"hold-heavy","level":"risk"},{"code":"charge-now","auto_safe":false,"action":"josh","level":"warn"},{"code":"evil","auto_safe":false,"action":"sudo","level":"warn"}]'
+drec talos $((DNOW - 120)) hub '[]'
+drec vps $((DNOW - 7200)) hub '[]'
+echo '{"set_by":"gauss-triage"}' >"$DV/hold-heavy.json"
+out=$(GAUSS_DEVICES_DIR="$DV" GAUSS_DEVICES_NOW=$DNOW devices_lines)
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ]; expect "check: devices line, one per device record (flags skipped)" $?
+[[ "$out" == *"ok judith ✗ RAM room 0.8 GB, swap 6.1 GB cold (ceiling ~9 h), battery 47%, charger 8 W, link OK relay, admission limited → defer-until-ac, charge-now (Josh)"* ]]
+expect "check: devices line names headroom, swap state, charger watts, link and needs" $?
+[[ "$out" != *evil* ]]; expect "check: devices line drops codes outside the allowlist" $?
+[[ "$out" == *"ok talos (hub) ✓"* && "$out" == *"ok vps (hub) ? unknown (record 120 min old)"* ]]; expect "check: devices line marks hub records and says unknown when stale" $?
 
 [ -z "$JUNIT" ] || junit_write gauss-services "$JUNIT"
 echo "gauss-services: $pass passed, $failed failed"

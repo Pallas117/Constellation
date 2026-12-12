@@ -142,6 +142,7 @@ func guardTick(ctx context.Context, s Store, cfg Config, phone *Phone, now time.
 	hotLow := hotspotLow(ph, ok, isIPhoneHotspot(s.Load().Gateway), ps.On && ps.Reason == PSHotspotLow, now)
 	powerSaveTickWith(ctx, s, realAppFx(), phone, cur.Batt, hotLow, now, os.Stderr)
 	a, _ := guardStep(s, cfg, cur)
+	needsTick(ctx, s, cfg, cur, a, now) // GAU-309: ~/.local/state/gauss-devices/<device>.json (needs.go)
 	if phone == nil {
 		return
 	}

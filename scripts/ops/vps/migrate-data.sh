@@ -14,13 +14,16 @@
 #       Prints the file name, its sha256 and a manifest (names, sizes, row counts per table; no contents).
 #       Paths: AUTH_DB_PATH, COMMERCE_DB_PATH, GAUSS_BEDROCK_DIR, MESH_STORE_PATH, MESH_BUNDLE_PATH from this
 #       process's environment (never from .env), else the backend's defaults in this checkout.
-#   sudo bash migrate-data.sh restore <file.age> <sha256> [--dry-run]
+#   sudo bash migrate-data.sh restore <file.age> <sha256> [--drop-passkeys] [--dry-run]
 #       VPS, root. Checks the sha256, decrypts into a 0700 scratch dir, verifies (auth-backup.sh verify,
 #       integrity_check on each db, row counts, devices.json shape). Only then: stops gauss-hub, moves each
 #       store it replaces aside as <name>.before-migrate-<UTC> (never deletes), moves the new ones in at the
 #       hub.env paths (gauss:gauss, dirs 0700, files 0600), keeps this VPS's own Argo device "vps" if the
 #       incoming store lacks it, starts the hub (and argo-relay if it was running), waits for /health.
 #       Any failure before the swap leaves the hub untouched.
+#       --drop-passkeys deletes every passkey row from the incoming sign-in db before the swap (GAU-305). Use it
+#       when this hub's host name differs from the source's: a passkey is bound to its RP ID (Judith: localhost),
+#       so it can't sign in here and its account's passkey step-up would refuse every change with 428.
 #
 # --dry-run prints what would happen and changes nothing (no root, no network, no store is read).
 # Test seams (tests only): GAUSS_MIGRATE_ROOT=<dir> puts /etc/gauss, /var/lib/gauss and /var/tmp under it
@@ -41,42 +44,24 @@ HEALTH_URL="${GAUSS_MIGRATE_HEALTH_URL:-http://127.0.0.1:3001/health}"
 SVC_USER=gauss
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DRY=0
+DROP_PASSKEYS=0
 TO_DIR=""
 WORK=""
 
-usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 say() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'migrate-data: %s\n' "$*" >&2; exit 1; }
 run() { if [ "$DRY" = 1 ]; then printf '   + %s\n' "$*" >&2; else "$@"; fi; }
 need() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || die "needs $c (not found)"; done; }
 need_root() { [ -n "$TROOT" ] || [ "$(id -u)" = 0 ] || die "run as root: sudo bash $0 $1"; }
-sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-f_size() { wc -c <"$1" | tr -d ' '; }
-# wipe <dir>: overwrite files first where shred exists (Linux), then remove. Only ever our own temp dirs.
-wipe() {
-  [ -n "${1:-}" ] && [ -d "$1" ] || return 0
-  if command -v shred >/dev/null 2>&1; then find "$1" -type f -exec shred -u {} + 2>/dev/null || true; fi
-  rm -rf -- "$1"
-}
+# sha256, f_size, wipe, abs, valid_recipient, valid_target, sqlite_counts, stage_stores (shared with backup-all.sh)
+# shellcheck source=../lib/store-copy.sh
+. "$HERE/../lib/store-copy.sh"
+sc_note() { say "$*"; }
 cleanup() { wipe "$WORK"; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-
-valid_recipient() { [[ "$1" =~ ^age1[02-9ac-hj-np-z]{58}$ ]]; } # X25519 recipient: bech32, 62 chars
-valid_target() { [[ "$1" =~ ^([a-z_][a-z0-9_.-]{0,31}@)?[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$ ]]; }
-
-# abs <path>: an env value as the backend resolves it (path.resolve against its working dir, this checkout).
-abs() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$REPO" "$1" ;; esac; }
-
-# sqlite_counts <db> <label>: "label table rows" per table (names and numbers only, never contents)
-sqlite_counts() {
-  local db=$1 label=$2 t
-  sqlite3 -readonly -batch -noheader "$db" "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;" |
-    while IFS= read -r t; do
-      printf '%s table %s rows %s\n' "$label" "$t" "$(sqlite3 -readonly -batch -noheader "$db" "SELECT count(*) FROM \"${t//\"/\"\"}\";")"
-    done
-}
 
 # manifest <dir>: every file (relative name, bytes) and the row counts of each db in it
 manifest() {
@@ -155,20 +140,7 @@ send() {
 
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/gauss-migrate.XXXXXX"); chmod 700 "$WORK"
   local st="$WORK/stage"; mkdir -p "$st/auth" "$WORK/out"
-  say "sign-in db (auth-backup.sh: consistent copy, checked, sessions removed)"
-  GAUSS_AUTH_BACKUP_DIR="$WORK/auth-backup" bash "$AUTH_BACKUP" backup --db "$auth" --dir "$WORK/auth-backup" --keep 1 >&2 \
-    || die "auth-backup.sh backup failed"
-  local copy; copy=$(ls -1 "$WORK/auth-backup"/auth-*.db | sed -n 1p)
-  [ -n "$copy" ] || die "auth-backup.sh made no copy"
-  mv "$copy" "$st/auth/auth.db"
-  if [ -s "$commerce" ]; then
-    say "commerce db (sqlite3 .backup)"
-    mkdir -p "$st/commerce"
-    sqlite3 -readonly "$commerce" ".backup '$st/commerce/commerce.db'" || die "sqlite3 .backup of $commerce failed"
-    [ "$(sqlite3 -batch -noheader "$st/commerce/commerce.db" 'PRAGMA integrity_check;' | sed -n 1p)" = ok ] || die "commerce copy failed integrity_check"
-  else say "no commerce db at $commerce: skipped"; fi
-  if [ -f "$mstore" ]; then mkdir -p "$st/mesh"; cp "$mstore" "$st/mesh/devices.json"; else say "no mesh device store at $mstore: skipped"; fi
-  if [ -d "$mbundles" ]; then mkdir -p "$st/mesh"; cp -R "$mbundles" "$st/mesh/bundles"; else say "no mesh bundles at $mbundles: skipped"; fi
+  stage_stores "$WORK" "$st" "$auth" "$commerce" "$mstore" "$mbundles"
   if [ -d "$bedrock" ]; then
     say "bedrock dir (without *.part)"
     mkdir -p "$st/bedrock"
@@ -241,6 +213,7 @@ restore() {
     say "would check sha256 of $file = $want, then decrypt with $KEY into a 0700 scratch dir under $DATA"
     run age -d -i "$KEY" -o "<scratch>/bundle.tar" "$file"
     run bash "$AUTH_BACKUP" verify "<scratch>/in/auth/auth.db"
+    [ "$DROP_PASSKEYS" = 0 ] || say "would delete every passkey row from the incoming sign-in db (--drop-passkeys)"
     say "would run PRAGMA integrity_check and count rows on each db, check devices.json is a list"
     run systemctl stop gauss-hub
     say "would move each replaced store aside as <name>.before-migrate-$STAMP (never deleted) and the new ones in:"
@@ -289,6 +262,23 @@ restore() {
       "$in/mesh/devices.json" || die "mesh devices.json is not a list of devices"
   fi
   manifest "$in" | sed 's/^/  /' >&2
+  # Passkeys are bound to the source's RP ID (host name). Counts only are printed, never rows.
+  local pk=0 adb="$in/auth/auth.db" after_note="Everyone signs in again."
+  if [ "$(sqlite3 -batch -noheader "$adb" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='passkey';")" = 1 ]; then
+    pk=$(sqlite3 -batch -noheader "$adb" 'SELECT count(*) FROM passkey;')
+  fi
+  if [ "$DROP_PASSKEYS" = 1 ]; then
+    if [ "$pk" != 0 ]; then
+      sqlite3 -batch "$adb" 'PRAGMA secure_delete=ON; DELETE FROM passkey; VACUUM;' >/dev/null || die "could not drop the passkeys"
+      [ "$(sqlite3 -batch -noheader "$adb" 'SELECT count(*) FROM passkey;')" = 0 ] || die "passkeys still present after --drop-passkeys"
+    fi
+    say "dropped $pk passkey(s) from the incoming sign-in db (--drop-passkeys)"
+    after_note="Everyone signs in again with a password or SSO and registers a new passkey on this host."
+  elif [ "$pk" != 0 ]; then
+    say "NOTE: $pk passkey(s) came across. They work only if this hub's host name equals the source's (WebAuthn RP ID)."
+    say "      If it differs (Judith used localhost), restore again with --drop-passkeys, or per account: npm run auth:reset-passkeys -- <email>"
+    after_note="Everyone signs in again; passkeys from another host name need --drop-passkeys or npm run auth:reset-passkeys."
+  fi
   local kept=""
   if [ -f "$in/mesh/devices.json" ] && [ -f "$mstore" ]; then kept=$(merge_vps "$in/mesh/devices.json" "$mstore") || die "could not merge device vps"; fi
   local relay=0
@@ -326,7 +316,7 @@ restore() {
   for i in $(seq 1 30); do curl -fsS -m 3 "$HEALTH_URL" >/dev/null 2>&1 && { ok=1; break; }; [ "$i" = 30 ] || sleep 2; done
   [ "$ok" = 1 ] || die "hub did not answer $HEALTH_URL: journalctl -u gauss-hub -n 50 (old stores: *.before-migrate-$STAMP)"
   [ "$relay" = 0 ] || systemctl start argo-relay
-  say "restored; /health ok. Old stores kept as *.before-migrate-$STAMP. Everyone signs in again and registers a new passkey."
+  say "restored; /health ok. Old stores kept as *.before-migrate-$STAMP. $after_note"
 }
 
 wipe_file() { if command -v shred >/dev/null 2>&1; then shred -u "$1" 2>/dev/null || rm -f "$1"; else rm -f "$1"; fi; }
@@ -337,6 +327,7 @@ args=()
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) DRY=1 ;;
+    --drop-passkeys) DROP_PASSKEYS=1 ;;
     --to-dir) [ $# -ge 2 ] || die "--to-dir needs a directory"; TO_DIR=$2; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown option: $1 (try --help)" ;;
@@ -347,6 +338,7 @@ done
 case $cmd in
   receive-key) [ ${#args[@]} = 0 ] || die "receive-key takes no arguments"; receive_key ;;
   send)
+    [ "$DROP_PASSKEYS" = 0 ] || die "--drop-passkeys is a restore option: send never changes the source data"
     if [ -n "$TO_DIR" ]; then [ ${#args[@]} = 1 ] || die "usage: send <age1-recipient> (--to-dir DIR | <user@host>)"; args+=("")
     else [ ${#args[@]} = 2 ] || die "usage: send <age1-recipient> <user@host>"; fi
     send "${args[0]}" "${args[1]}" ;;

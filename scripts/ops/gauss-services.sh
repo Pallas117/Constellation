@@ -31,6 +31,7 @@
 #   scripts/ops/gauss-services.sh gates pin <sha>|--clear|status   run the gate runner from that reviewed commit on origin/main (default: origin/main; never a candidate checkout's script)
 #   scripts/ops/gauss-services.sh gates box                the remote gate path: reach, tunnel, restricted ssh, runner (exit = first failed stage)
 #   scripts/ops/gauss-services.sh events [--since 2h] [--json]     timeline: watchdog, failover, deploys, alerts, boots (events.jsonl)
+#   scripts/ops/gauss-services.sh backup nightly             the nightly backup agent: backup-all.sh under claude-heavy, an event, a text on failure
 #
 # Three layers (GAU-158): dev (any other checkout, foreground, own ports and data,
 # never the live API), production (this install), and fallback: a built, not running,
@@ -53,6 +54,11 @@
 # switches to the fallback. Either way it texts the phone. The guard leaves the
 # services alone while a deploy runs.
 #
+# Backups (GAU-301 L4): a nightly agent (02:00) runs `gauss-services.sh backup nightly` -> backup-all.sh nightly:
+# every store, encrypted with age to public recipients, kept here and shipped to Talos; a failure texts at once
+# and is an event; `check` and the guard flag one over 30 h old, an archive evicted on Talos, no off-host target,
+# or a watched host (watch=hub in backup.conf) whose newest off-host archive is over 30 h old. While live is
+# stopped here (GAU-282 cutover) it takes one final archive and then leaves the backups to the hub.
 # Agents: backend (:3001) and frontend (:8080) restart if they crash; a nightly
 # learning job (03:00, or on next wake) rebuilds the nowcast dataset from the
 # data collected so far and records a new model version; an awake guard keeps
@@ -86,7 +92,11 @@ AGENTS="$HOME/Library/LaunchAgents"
 LOGS="$HOME/Library/Logs/gauss"
 UID_DOMAIN="gui/$(id -u)"
 NODE="${NODE:-$(command -v node || true)}" # only install needs it; the guard must run without it
-LABELS=(uk.lightbound.gauss-backend uk.lightbound.gauss-frontend uk.lightbound.gauss-learning uk.lightbound.gauss-awake)
+LABELS=(uk.lightbound.gauss-backend uk.lightbound.gauss-frontend uk.lightbound.gauss-learning uk.lightbound.gauss-awake uk.lightbound.gauss-backup)
+# Nightly encrypted, off-host backups (GAU-301 L4): backup-all.sh beside this script. `check` fails and the guard texts
+# when the last run or ship is older than BACKUP_MAX_H hours or shipping failed twice in a row.
+BACKUP_ALL="${GAUSS_BACKUP_ALL:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/backup-all.sh}"
+BACKUP_MAX_H="${GAUSS_BACKUP_MAX_H:-30}"
 SERVICES=(uk.lightbound.gauss-backend uk.lightbound.gauss-frontend)
 SUDOERS="${GAUSS_SUDOERS:-/etc/sudoers.d/gauss-awake}" # override only in tests
 AWAKE_OFF="$HOME/Library/Application Support/Gauss/awake-off"
@@ -404,12 +414,12 @@ AUTH_URL="${GAUSS_AUTH_URL:-$PUBLIC_URL}"
 
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
 
-plist() { # plist <label> <dir> <log> <keepalive|nightly|minutely> <arg>...; PLIST_DATA=<dir> overrides <dir>/data
+plist() { # plist <label> <dir> <log> <keepalive|nightly|minutely> <arg>...; PLIST_DATA=<dir> overrides <dir>/data; PLIST_HOUR the nightly hour (3)
   local label=$1 dir=$2 log=$3 mode=$4; shift 4
   local schedule="  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>"
   [ "$mode" = nightly ] && schedule="  <key>StartCalendarInterval</key>
-  <dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>"
+  <dict><key>Hour</key><integer>${PLIST_HOUR:-3}</integer><key>Minute</key><integer>0</integer></dict>"
   [ "$mode" = minutely ] && schedule="  <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>60</integer>"
   local args="" a
@@ -477,7 +487,7 @@ EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}"
 # copy to .1 and empty in place instead (a line written in between can be lost). backend.log had reached
 # 12 MB in a month, never rotated, on a Mac held for disk (4 Nov 2026).
 LOG_MAX_KB="${GAUSS_LOG_MAX_KB:-5120}"
-ROTATED_LOGS="backend frontend fallback-backend fallback-frontend learning awake gates-runner deploy balance"
+ROTATED_LOGS="backend frontend fallback-backend fallback-frontend learning awake gates-runner deploy balance backup"
 rotate_logs() {
   local n f
   for n in $ROTATED_LOGS; do
@@ -1147,6 +1157,9 @@ install_agents() { # install_agents <checkout-dir>: build the site, write and (r
     >"$AGENTS/uk.lightbound.gauss-frontend.plist"
   plist uk.lightbound.gauss-awake "$dir" "$LOGS/awake.log" minutely \
     /bin/bash "$dir/scripts/ops/gauss-services.sh" awake guard >"$AGENTS/uk.lightbound.gauss-awake.plist"
+  # 02:00, before learning at 03:00. Without a backup config it exits 0 and says so (docs/INSTALL.md §8).
+  PLIST_HOUR=2 plist uk.lightbound.gauss-backup "$dir" "$LOGS/backup.log" nightly \
+    /bin/bash "$dir/scripts/ops/gauss-services.sh" backup nightly >"$AGENTS/uk.lightbound.gauss-backup.plist"
   for l in "${LABELS[@]}"; do
     plutil -lint -s "$AGENTS/$l.plist" || return 1
     reload "$l" "$AGENTS/$l.plist" || return 1
@@ -2805,6 +2818,56 @@ except Exception:
 ' "$reg" 2>/dev/null || echo "no no learning run recorded yet"
 }
 
+# devices_lines (GAU-309, REQ-OPS-050): one line per device from the device-needs records Argo writes
+# (~/.local/state/gauss-devices/<device>.json, `argo tick`) and gauss-triage mirrors from the hub for Talos, the
+# VPS and the phone (source "hub"). Reads files only. Informational: every line is "ok" (needs never fail the
+# demo check); the mark says ✓ fine, ▲ handled automatically, ✗ needs Josh, ? unknown (record stale).
+# Prints nothing until the records exist. Codes outside the allowlist are not shown.
+devices_lines() {
+  local dir="${GAUSS_DEVICES_DIR:-$HOME/.local/state/gauss-devices}"
+  [ -d "$dir" ] || return 0
+  python3 -Ic '
+import json, os, re, sys, time
+from datetime import datetime
+CODES = {"hold-heavy-memory", "reap-idle", "swap-full-soon", "defer-until-ac", "charge-now", "battery-service",
+         "hot", "disk-low", "link-down", "link-down-alt", "link-relay"}
+d, now = sys.argv[1], float(os.environ.get("GAUSS_DEVICES_NOW") or time.time())
+def num(v): return isinstance(v, (int, float)) and not isinstance(v, bool)
+for n in sorted(os.listdir(d)):
+    if not re.match(r"^[a-z0-9][a-z0-9-]{0,31}\.json$", n) or n in ("hold-heavy.json", "prefer-talos.json"):
+        continue
+    try:
+        r = json.load(open(os.path.join(d, n)))
+        dev = r["device"]
+        assert dev == n[:-5]
+        age = (now - datetime.fromisoformat(r["at"].replace("Z", "+00:00")).timestamp()) / 60
+    except Exception:
+        print("ok %s ? unknown (record unreadable)" % n[:-5]); continue
+    stale = (r.get("policy") or {}).get("stale_min") or 15
+    src = " (hub)" if r.get("source") == "hub" else ""
+    if age > stale:
+        print("ok %s%s ? unknown (record %.0f min old)" % (dev, src, age)); continue
+    h, p, l = r.get("headroom") or {}, r.get("power") or {}, r.get("link") or {}
+    parts = []
+    if num(h.get("room_gb")): parts.append("RAM room %.1f GB" % h["room_gb"])
+    if num(h.get("swap_gb")):
+        s = "swap %.1f GB" % h["swap_gb"]
+        if h.get("swap_state") in ("cold", "active"): s += " " + h["swap_state"]
+        if num(h.get("swap_eta_h")) and h["swap_eta_h"] > 0: s += " (ceiling ~%.0f h)" % h["swap_eta_h"]
+        parts.append(s)
+    if num(p.get("battery_pct")) and p["battery_pct"] >= 0:
+        w = p.get("charger_w")
+        parts.append("battery %d%%, %s" % (p["battery_pct"], ("charger %.0f W" % w if num(w) and w else "on AC") if p.get("on_ac") else "no charger"))
+    if re.match(r"^[A-Z_-]{1,16}$", str(l.get("class", ""))):
+        parts.append("link %s%s" % (l["class"], " " + l["path"] if l.get("path") in ("direct", "relay") else ""))
+    if r.get("admission") in ("open", "full", "limited", "closed"): parts.append("admission " + r["admission"])
+    ns = [x for x in r.get("needs") or [] if x.get("code") in CODES]
+    mark = "✗" if any(not x.get("auto_safe") and x.get("level") != "info" for x in ns) else "▲" if any(x.get("action") != "none" for x in ns) else "✓"
+    tail = (" → " + ", ".join(x["code"] + ("" if x.get("auto_safe") else " (Josh)") for x in ns[:3])) if ns else ""
+    print("ok %s%s %s %s%s" % (dev, src, mark, ", ".join(parts) or "no data", tail))
+' "$dir" 2>/dev/null || true
+}
+
 deploy_ready() { # deploy_ready <dir> <seconds>: poll until the services answer, or give up
   local dir=$1 waited=0
   until [ "$(code http://127.0.0.1:3001/health)" = 200 ] && [ "$(code http://127.0.0.1:8080/)" = 200 ] \
@@ -3003,6 +3066,7 @@ awake_guard() { # run every minute by the awake agent
   boot_check || true # first, before watch_peers refreshes the heartbeat it reads
   watch_peers
   fallback_watch || true
+  backup_watch || true
   local batt pct
   batt=$(pmset -g batt); pct=$(grep -Eo -m1 '[0-9]+%' <<<"$batt" | tr -d % || true)
   battery_alerts "$batt" "$pct"
@@ -3139,6 +3203,72 @@ health() {
   printf 'frontend /        -> %s\n' "$(code http://127.0.0.1:8080/)"
   [ "$PUBLIC_URL" != "http://127.0.0.1:8080" ] && printf 'tailnet  %s -> %s\n' "$PUBLIC_URL" "$(code "$PUBLIC_URL/")"
   return 0
+}
+
+backup_state() { # "ok|no <description>" for status, check and the guard (GAU-301 L4)
+  local out rc=0 kv run_h="" ship_h="" fails=0 target=no evicted=0 watch="" w hosts="" frozen=()
+  [ ! -f "$STOPPED" ] || frozen=(--frozen)
+  out=$(bash "$BACKUP_ALL" age --max-h "$BACKUP_MAX_H" ${frozen[@]+"${frozen[@]}"} 2>&1) || rc=$?
+  for kv in $(sed -n 1p <<<"$out"); do
+    case $kv in run_h=*) run_h=${kv#*=} ;; ship_h=*) ship_h=${kv#*=} ;; ship_failures=*) fails=${kv#*=} ;; ship_target=*) target=${kv#*=} ;;
+      evicted=*) evicted=${kv#*=} ;; watch=*) watch=${kv#*=} ;; esac
+  done
+  for w in ${watch//,/ }; do hosts+="; ${w%%:*} newest off-host ${w#*:} h ago"; done
+  case $rc in
+    3) echo "ok off-host backups not set up yet (one-time steps: docs/INSTALL.md §8)" ;;
+    0)
+      if [ ${#frozen[@]} -gt 0 ]; then echo "ok live stopped here: final backup kept, last run ${run_h} h ago${hosts}"
+      else echo "ok encrypted backup ${run_h} h ago, shipped off-host ${ship_h} h ago${hosts}"; fi ;;
+    1)
+      local why=()
+      if [ ${#frozen[@]} = 0 ]; then
+        [ "$run_h" != never ] && [ "$run_h" -le "$BACKUP_MAX_H" ] 2>/dev/null || why+=("last backup ${run_h} h ago")
+        if [ "$target" = no ]; then why+=("no off-host target set (ship_target in backup.conf)")
+        else { [ "$ship_h" != never ] && [ "$ship_h" -le "$BACKUP_MAX_H" ] 2>/dev/null; } || why+=("last off-host copy ${ship_h} h ago"); fi
+      fi
+      [ "${fails:-0}" -lt 2 ] 2>/dev/null || why+=("shipping failed ${fails} times in a row")
+      [ "${evicted:-0}" = 0 ] || why+=("${evicted} archive(s) evicted from the off-host copy")
+      for w in ${watch//,/ }; do
+        { [ "${w#*:}" != never ] && [ "${w#*:}" -le "$BACKUP_MAX_H" ] 2>/dev/null; } || why+=("${w%%:*} newest off-host backup ${w#*:} h ago")
+      done
+      local list; list=$(printf '%s; ' "${why[@]:-check backup-all.sh age}"); list=${list%; }
+      echo "no backup overdue: $list (limit ${BACKUP_MAX_H} h; log ~/Library/Logs/gauss/backup.log)" ;;
+    *) echo "no backup refuses to run: $(sed -n 1p <<<"$out" | sed 's/^backup-all: FAILED: //')" ;;
+  esac
+}
+
+backup_watch() { # awake guard: text when backups are overdue, failing to ship, evicted, refused, or a watched host is stale
+  local b; b=$(backup_state)
+  [ "${b%% *}" = no ] || return 0
+  phone -key backup -every 6h "Gauss: backup needs you" "${b#no }. Then: scripts/ops/backup-all.sh nightly"
+}
+
+# backup nightly (the uk.lightbound.gauss-backup agent): backup-all.sh nightly under claude-heavy (a busy night
+# never skips it: if admission gives up, it runs anyway and says so), one event, and a text at once on failure.
+# While live is stopped here (GAU-282) it passes --final: one last full archive, then nothing.
+backup_nightly() {
+  local args=(nightly) out rc=0 reason
+  [ ! -f "$STOPPED" ] || args+=(--final)
+  out=$(mktemp "${TMPDIR:-/tmp}/gauss-backup-run.XXXXXX")
+  if [ -x "$HEAVY" ]; then
+    "$HEAVY" --wait 120 --max-level 2 --mem 0.5 --name backup --label "nightly backup" -- /bin/bash "$BACKUP_ALL" "${args[@]}" >"$out" 2>&1 || rc=$?
+    if [ "$rc" = 75 ]; then
+      event backup_run backup "ran without claude-heavy admission"
+      rc=0; /bin/bash "$BACKUP_ALL" "${args[@]}" >"$out" 2>&1 || rc=$?
+    fi
+  else
+    /bin/bash "$BACKUP_ALL" "${args[@]}" >"$out" 2>&1 || rc=$?
+  fi
+  cat "$out"
+  if [ "$rc" = 0 ]; then
+    event backup_run backup "$(grep -E '^backup-all: (ok|shipped|live is on|not set up)' "$out" | sed 's/^backup-all: //' | tr '\n' ' ' | sed 's/ $//')"
+  else
+    reason=$(grep 'FAILED:' "$out" | tail -n 1 | sed 's/^backup-all: FAILED: //'); reason=${reason:-"backup-all.sh exited $rc"}
+    event backup_failed backup "$reason"
+    phone -key backup-fail -every 6h "Gauss: backup failed" "$reason. Log: ~/Library/Logs/gauss/backup.log"
+  fi
+  rm -f "$out"
+  return "$rc"
 }
 
 # item ok|no <text>: one checklist line; a "no" sets the caller's $fail.
@@ -3345,6 +3475,7 @@ except Exception:
     print("no Argo has not reported to Gauss")
 ' "$dir/data/mesh/devices.json" 2>/dev/null || echo "no Argo has not reported to Gauss")
   item "${report%% *}" "${report#* }"
+  local dl; while IFS= read -r dl; do [ -n "$dl" ] && item "${dl%% *}" "${dl#* }"; done < <(devices_lines)
   local learned; learned=$(learning_line "$dir")
   item "${learned%% *}" "${learned#* }"
   # Memory service (gauss-brain, LaunchAgents from its scripts/memory-services.sh).
@@ -3371,6 +3502,7 @@ except Exception:
   fi
   local fb; fb=$(fallback_state); item "${fb%% *}" "${fb#* }"
   local dep; dep=$(deploy_state); item "${dep%% *}" "${dep#* }"
+  local bk; bk=$(backup_state); item "${bk%% *}" "${bk#* }"
   [ $fail = 0 ] && echo "Ready to demo." || echo "Not ready: fix the ✗ items above."
   return $fail
 }
@@ -3423,6 +3555,7 @@ case "${1:-}" in
     printf 'awake    %s\n' "$(awake_state | cut -d' ' -f2-)"
     printf 'fallback %s\n' "$(fallback_state | cut -d' ' -f2-)"
     printf 'deploy   %s\n' "$(deploy_state | cut -d' ' -f2-)"
+    printf 'backup   %s\n' "$(backup_state | cut -d' ' -f2-)"
     [ ! -f "$STOPPED" ] || printf 'stopped  on purpose since %s (%s start)\n' "$(cat "$STOPPED")" "$0"
     ;;
   stop)
@@ -3484,6 +3617,12 @@ case "${1:-}" in
   events)
     events_show "${2:-}" "${3:-}" "${4:-}"
     ;;
+  backup)
+    case "${2:-}" in
+      nightly) backup_nightly ;;
+      *) backup_state | cut -d' ' -f2- ;;
+    esac
+    ;;
   fallback)
     case "${2:-}" in
       prepare) fallback_prepare "${3:-}" "${4:-}" ;;
@@ -3502,7 +3641,7 @@ case "${1:-}" in
     echo "Gauss services removed. Logs kept in $LOGS."
     ;;
   *)
-    sed -n '2,33p' "$0"
+    sed -n '2,34p' "$0"
     exit 2
     ;;
 esac

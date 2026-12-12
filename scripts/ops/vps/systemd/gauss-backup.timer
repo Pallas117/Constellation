@@ -1,0 +1,11 @@
+# Nightly at 02:30 UTC; a run missed while the hub was down runs at the next boot (Persistent).
+[Unit]
+Description=Gauss nightly encrypted backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

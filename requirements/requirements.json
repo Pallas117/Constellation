@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.23.0",
+  "version": "1.27.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -1725,14 +1725,16 @@
     {
       "id": "REQ-LNK-001",
       "title": "Link mode drops to AIRGAP after two failed checks",
-      "statement": "The link guardian shall switch to AIRGAP only after 2 consecutive failed link checks, and shall keep the previous mode after a single failed check.",
+      "statement": "The link guardian shall switch to AIRGAP only after 2 consecutive failed link checks, and shall keep the previous mode after a single failed check. A link check shall fail only when both the ping and a TCP connect to the primary feed's HTTPS port get no answer.",
       "rationale": "One lost ping used to stop every external fetch for 30 s; the 17% AIRGAP readings on the hotspot were mostly single lost pings (backend/lib/link-mode.ts, AIRGAP_AFTER = 2).",
       "parent": "GAU-120",
       "method": "T",
       "owner": "Josh",
       "verifiedBy": [
         "one lost ping keeps the last mode: fetches don't stop for a blip",
-        "2 lost pings in a row switch to AIRGAP"
+        "2 lost pings in a row switch to AIRGAP",
+        "a failed ping falls back to a TCP connect: HTTPS reachable keeps fetching (no AIRGAP)",
+        "a ping that answers skips the TCP connect; both failing is a failed check"
       ]
     },
     {
@@ -2591,6 +2593,58 @@
       ]
     },
     {
+      "id": "REQ-OPS-021",
+      "title": "Nightly encrypted off-host backups with a restore drill",
+      "statement": "Every Gauss store (sign-in, commerce, mesh, bedrock) shall be backed up nightly by scripts/ops/backup-all.sh: consistent copies (auth-backup.sh, sqlite3 .backup) staged only in a 0700 temporary directory removed on exit, packed into one age archive encrypted to public recipients from a config that the script refuses while any age private key is in its directory, with a manifest of names, sizes, sha256 and row counts only; bedrock incremental with a full archive every full_every runs; the newest N archives kept with the chain back to their full one. `ship` shall copy only ciphertext over ssh with StrictHostKeyChecking=yes to a forced-command receiver (backup-receive.sh) that accepts only valid archive names and age ciphertext, writes atomically, never overwrites and keeps N. `verify --identity` shall run a restore drill (decrypt, sha256 of every file, auth-backup.sh verify, integrity_check, row counts) in a temporary directory. `check` shall fail and the awake guard shall text when the last run or ship is over 30 h old or shipping failed twice in a row.",
+      "rationale": "Josh, GAU-301: \"We should have some layers of redundancy for the data flow failovers.\" auth-backup.sh existed but nothing scheduled it, commerce, mesh and bedrock had no backup, and every copy stayed on the same disk (FMEA FM-29 gap).",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "backup: refuses to run when an age private key is in its config",
+        "backup: refuses when an age private key sits beside its config",
+        "backup: run makes one full encrypted archive and its manifest",
+        "backup: the backup dir is 0700 and its files 0600",
+        "backup: the manifest lists names, sizes, sha256 and row counts, skips *.part, and the sign-in copy has no sessions",
+        "backup: no plaintext outside the temp dir, which is removed",
+        "backup: bedrock is incremental: the next run carries only changed files, the databases every time",
+        "backup: keeps the newest N archives and the chain back to the full archive they build on",
+        "verify: the restore drill decrypts, checks every file, integrity and counts, then cleans up",
+        "verify: an archive that does not match its manifest fails",
+        "ship: copies only ciphertext over ssh with StrictHostKeyChecking=yes to the forced-command receiver",
+        "receiver: rejects bad names, paths and commands and writes nothing",
+        "receiver: refuses anything that is not age ciphertext and leaves no partial file",
+        "receiver: writes atomically and prunes by arrival: the newest N received plus their chain, each removal logged",
+        "backup check: a backup older than 30 h fails the check",
+        "backup guard: texts when the last backup is over 30 h old",
+        "backup guard: texts when shipping off-host failed twice in a row",
+        "schedule: the hub's systemd timer runs the backup nightly as gauss, sandboxed, without the hub's secrets",
+        "schedule: install writes a nightly backup agent on the Mac and the guard watches it"
+      ]
+    },
+    {
+      "id": "REQ-OPS-022",
+      "title": "Backup staleness and eviction are detected for every host holding live data",
+      "statement": "`gauss-services.sh check` shall fail and the awake guard shall text when any configured backup host's newest off-host archive (the hub after GAU-282, asked through Talos's read-only watch key) is older than 30 h, when an archive a host shipped is gone from the off-host copy, or when no off-host target is set; a failed nightly run shall be an event and an immediate text (Judith: gauss-services.sh backup nightly; hub: OnFailure=gauss-backup-alert.service). The receiver shall refuse archive names stamped more than 1 h ahead of its clock and shall prune only by its own arrival order, keeping everything received in the last N days, so no sequence of puts can evict the recent history.",
+      "rationale": "Review of #411 (2026-12-10): B1, the receiver pruned by sender-chosen names, so a stolen ship key or a clock years ahead evicted every real archive silently; B2, after the GAU-282 cutover the hub's nightly backup could fail every night with no alert while Judith's check stayed green.",
+      "parent": "GAU-301",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-OPS-022] receiver: 14 future-dated junk archives are refused and the real archives survive",
+        "[REQ-OPS-022] receiver: a burst of 14 valid-looking archives cannot evict archives received in the last N days",
+        "[REQ-OPS-022] ship: an archive gone from the target fails the ship and the age check",
+        "[REQ-OPS-022] age: a watched host whose newest off-host archive is over 30 h old fails",
+        "[REQ-OPS-022] age: fresh archives on this host and the watched host pass (asked at most hourly)",
+        "[REQ-OPS-022] notify-failed: a failed nightly run is sent at once with argo notify -key backup-fail",
+        "[REQ-OPS-022] backup check: a stale hub backup fails the check and the guard texts",
+        "[REQ-OPS-022] backup check: fresh backups on this host and the hub pass, each with its age",
+        "[REQ-OPS-022] backup check: an archive evicted from the off-host copy fails the check",
+        "[REQ-OPS-022] backup nightly: a failure is an event and texts at once",
+        "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once"
+      ]
+    },
+    {
       "id": "REQ-OPS-040",
       "title": "Nightly learning never writes git-tracked files",
       "statement": "The nightly learning run shall write training candidates and their registry only to an untracked, gitignored directory ($GAUSS_ML_MODELS_DIR, else data/ml/), leaving git-tracked ml/models/ unchanged; only the explicit promotion step (train_kp.py --promote, which refuses a failed candidate) shall write ml/models/, for a reviewed PR; and the check's learning line shall report the last run from the candidate registry.",
@@ -2602,6 +2656,81 @@
         "nightly candidates stay out of git-tracked ml/models; only --promote writes there (python, GAU-302)",
         "check: learning line reads data/ml and shows the last run, not only the last retrain (GAU-302)",
         "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)"
+      ]
+    },
+    {
+      "id": "REQ-OPS-050",
+      "title": "One device-needs record per device",
+      "statement": "Each Argo guard tick shall write ~/.local/state/gauss-devices/<device>.json (0600 in a 0700 directory, written atomically, device name reduced to [a-z0-9-]) holding headroom (demand, swap, cold vs active paging, swap trend and hours to the ceiling), power (AC, charger watts vs draw, battery %, health), thermal, disk, link (class, up, outages in 24 h, direct or relay path), the top memory owners by class only, and a list of needs, each an allowlisted code with auto_safe and an allowlisted action; it shall carry no secrets, network names, addresses or paths.",
+      "rationale": "GAU-309 (Josh, 11 Dec 2026): networking, memory scaling and battery needs must be sensed and acted on for self-healing; no single view of what each device needs existed.",
+      "parent": "GAU-309",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "TestBuildNeeds",
+        "TestWriteNeedsAtomic0600",
+        "TestNeedsDeviceName",
+        "TestNeedsTopReuse"
+      ]
+    },
+    {
+      "id": "REQ-OPS-051",
+      "title": "Device-needs thresholds come from one policy file",
+      "statement": "The thresholds and cooldowns behind every need shall come from Argo's embedded needs-policy.json, overridable key by key from ~/.config/argo/needs-policy.json; an override that does not parse or sets a value out of range shall be ignored as a whole; thresholds awaiting Josh's decision shall be listed as PROPOSED in the policy and in each record; needs shall be ordered worst first.",
+      "rationale": "GAU-309: no hard-coded thresholds scattered across tools; the swap rule (cold vs active paging) is a decision for Josh.",
+      "parent": "GAU-309",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "TestNeedsPolicyDefaultsAndProposed",
+        "TestNeedsPolicyOverride",
+        "TestNeedsOrderWorstFirst"
+      ]
+    },
+    {
+      "id": "REQ-OPS-052",
+      "title": "check shows one line per device",
+      "statement": "gauss-services.sh check shall show one informational line per device-needs record (local records and the hub's mirrored ones, marked (hub)), naming headroom, swap state, charger watts, link and needs, marking fine, handled automatically, needs Josh or unknown when the record is stale; it shall stay silent until the records exist and shall drop codes outside the allowlist.",
+      "rationale": "GAU-309: the device view replaces ad-hoc age checks and must never fail the demo check.",
+      "parent": "GAU-309",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "check: devices line is silent until the needs records exist",
+        "check: devices line, one per device record (flags skipped)",
+        "check: devices line names headroom, swap state, charger watts, link and needs",
+        "check: devices line drops codes outside the allowlist",
+        "check: devices line marks hub records and says unknown when stale"
+      ]
+    },
+    {
+      "id": "REQ-SEC-029",
+      "title": "No passkey lockout after a host name change",
+      "statement": "The ground stack shall give a break-glass way to clear passkeys that can no longer be used: npm run auth:reset-passkeys -- <email> shall delete only that account's passkeys and sessions, print counts only (never credential IDs, public keys or tokens), refuse an unknown email or a missing database without changing or creating anything, and leave the account able to enrol a first passkey again; and migrate-data.sh restore --drop-passkeys shall delete every passkey row from the incoming sign-in database before the swap, while a restore without it shall keep them and report their count with the way to drop them.",
+      "rationale": "A WebAuthn passkey is bound to its RP ID (host name). Passkeys enrolled on Judith (localhost) cannot be used on the hub's tailnet name after the GAU-282 cutover, and with at least one passkey and no fresh passkey touch the step-up guard (passkeyChangeAllowed) refuses every passkey change with 428, locking the account out of passkeys for good (11 Dec security sweep, GAU-305).",
+      "parent": "GAU-305",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "auth:reset-passkeys removes only that user's passkeys and sessions, prints counts, never credential data",
+        "auth:reset-passkeys refuses an unknown email and changes nothing",
+        "auth:reset-passkeys works on a database without a passkey table and needs exactly one email",
+        "auth:reset-passkeys refuses a missing database and never creates one",
+        "migrate restore --drop-passkeys --dry-run plans deleting the incoming passkeys; send refuses the option",
+        "migrate restore without --drop-passkeys keeps passkeys and says when to use --drop-passkeys (counts only)",
+        "migrate restore --drop-passkeys deletes every passkey row from the restored sign-in db and keeps the accounts"
+      ]
+    },
+    {
+      "id": "REQ-SEC-030",
+      "title": "Sign-in backups hold no OAuth provider tokens",
+      "statement": "Every sign-in database copy made by auth-backup.sh backup, and every database it restores, shall hold no OAuth provider token: the account table's accessToken, refreshToken and idToken columns, where present, shall be NULL and the file vacuumed with secure_delete so the values are not left in free pages, while accounts, password hashes and SSO links are kept and a schema without those columns still backs up and restores.",
+      "rationale": "Google SSO refresh tokens are long-lived bearer credentials for the provider; a backup or a migrated copy (GAU-282) must not carry them. SSO fetches fresh tokens at the next sign-in (11 Dec security sweep, GAU-305).",
+      "parent": "GAU-305",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "auth backup: a copy and a restore hold no OAuth provider token, and work when the account table has no token columns"
       ]
     }
   ]
