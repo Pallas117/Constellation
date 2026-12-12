@@ -500,3 +500,27 @@ func TestSwarmCmd(t *testing.T) {
 		t.Error("40 agents accepted")
 	}
 }
+
+// Bounded resources: the outbox evicts its oldest item at the cap, and a
+// full decision log blocks the action (no record, no action).
+func TestSwarmBoundedQueues(t *testing.T) {
+	s, err := newSwarmSim(quietSwarm(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := s.agents[0]
+	now := s.cfg.Start
+	for range swarmMaxOutbox + 10 {
+		if err := a.send("sw-2", swarmMsg{Type: swarmHeartbeat}, now, time.Hour, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(a.outbox) != swarmMaxOutbox || s.stats.Evicted != 10 {
+		t.Fatalf("outbox %d, evicted %d", len(a.outbox), s.stats.Evicted)
+	}
+	a.log.max = 0
+	a.decide(&swarmTask{id: "t1", action: actObserve, param: 10, owner: a.name(), at: now}, now, s)
+	if len(a.log.recs) != 0 || s.stats.Unlogged != 1 || s.stats.Fallbacks != 1 || len(s.decided["t1"]) != 0 {
+		t.Fatalf("full log: recs %d, stats %+v", len(a.log.recs), s.stats)
+	}
+}
