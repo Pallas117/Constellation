@@ -52,6 +52,12 @@ fw=$(printf '%s\n' "$out" | grep -n 'ufw --force enable' | cut -d: -f1); sv=$(pr
 [[ "$out" == *"unattended-upgrades"* && "$out" == *"20auto-upgrades"* ]]; expect "vps unattended security upgrades are installed and switched on" $?
 [[ "$out" == *"useradd --system"*"/usr/sbin/nologin gauss"* ]]; expect "vps services run as a non-login system user" $?
 [[ "$out" != *"enable --now argo-relay"* ]]; expect "vps bootstrap leaves the Argo relay stopped until fingerprints are confirmed" $?
+[[ "$out" == *"systemd/gauss-backup.service /etc/systemd/system/gauss-backup.service"* && "$out" == *"systemd/gauss-backup.timer /etc/systemd/system/gauss-backup.timer"* \
+  && "$out" == *"systemd/gauss-backup-alert.service /etc/systemd/system/gauss-backup-alert.service"* && "$out" != *"enable --now gauss-backup"* ]]
+expect "vps bootstrap installs the backup units without enabling them" $?
+U="$D/systemd"; grep -qx 'ConditionPathExists=/etc/gauss/backup/backup.conf' "$U/gauss-backup.service" && grep -qx 'OnFailure=gauss-backup-alert.service' "$U/gauss-backup.service" \
+  && grep -q 'backup-all.sh notify-failed' "$U/gauss-backup-alert.service" && ! grep -q 'hub.env' "$U/gauss-backup-alert.service"
+expect "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once" $?
 [[ "$out" == *"sha256"* || "$out" == *"SHA-256"* ]]; expect "vps downloads of Node and Go are checked against published checksums" $?
 
 # --- bootstrap.sh refuses bad input ---
