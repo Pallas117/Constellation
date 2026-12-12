@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "rows": [
     {
       "id": "FM-01",
@@ -387,9 +387,11 @@
         "deploy: a fallback that fails to rebuild stops the deploy and is not left marked ready",
         "deploy with no fallback prepared or given: refused, live unchanged",
         "deploy --no-fallback: warns, deploys, leaves none",
-        "fallback status: none prepared is a warning"
+        "fallback status: none prepared is a warning",
+        "no fallback prepared: out of restarts only alerts",
+        "--emergency deploys without the checks, texts the phone and is recorded"
       ],
-      "gap": "A person can still deploy with none (--no-fallback, or --emergency); a failed refresh of the current fallback stops the deploy but leaves no fallback until `fallback prepare` succeeds (texted as FM-21)"
+      "gap": "A person can still deploy with none (--no-fallback warns; --emergency is texted and recorded, both tested); a failed refresh of the current fallback stops the deploy but leaves no fallback until `fallback prepare` succeeds (texted as FM-21)"
     },
     {
       "id": "FM-25",
@@ -441,9 +443,10 @@
       "residualLikelihood": 2,
       "verifiedBy": [
         "the mailbox enforces source, destination, lifetime and dedup, and keeps tombstones",
-        "two devices exchange a sealed bundle and a receipt through the hub routes"
+        "two devices exchange a sealed bundle and a receipt through the hub routes",
+        "[FM-27]"
       ],
-      "gap": "The queue-count and queue-byte limits (429) have no test; there is no per-sender quota, so one enrolled device can fill a destination's whole 512 MiB queue (several destinations can together exceed the host's free disk); no alert when a queue nears its cap. Found by the requirements audit 2026-11-17."
+      "gap": "The 2048-bundle and 512 MiB limits are tested on the store (BundleStore.put), not over HTTP: the upload route passes its 429 through unchanged (backend/mesh/router.ts:106-108). There is no per-sender quota, so one enrolled device can fill a destination's whole 512 MiB queue (several destinations can together exceed the host's free disk); no alert when a queue nears its cap. Found by the requirements audit 2026-11-17."
     },
     {
       "id": "FM-28",
@@ -479,9 +482,11 @@
         "auth backup: restore test on a temporary copy warns when admins have fewer than two passkeys",
         "auth backup: a corrupt or wrong file never counts and a missing database fails",
         "auth backup: restore keeps the old database aside and refuses a bad file",
-        "auth backup: restore ends every session so an old session token is refused, and keeps accounts and credentials"
+        "auth backup: restore ends every session so an old session token is refused, and keeps accounts and credentials",
+        "auth backup: stale and interrupted .part files are removed",
+        "auth backup: keeps only the newest N copies"
       ],
-      "gap": "The nightly run is scheduled outside the repo (the local watcher calls backup then verify); copies stay on the same disk, so losing the machine loses them: an encrypted off-device copy is a person's decision. Accounts made after the last copy are lost on restore."
+      "gap": "The nightly run is scheduled outside the repo (the local watcher calls backup then verify); copies stay on the same disk, so losing the machine loses them: an encrypted off-device copy is a person's decision. Accounts made after the last copy are lost on restore. Not pinned by a test: the default of 14 copies (the retention test uses --keep 3) and the 36 h staleness warning."
     },
     {
       "id": "FM-31",
