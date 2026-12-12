@@ -195,8 +195,9 @@ func TestSwarmNodeLoss(t *testing.T) {
 			t.Errorf("%s decided by %v, want the backup sw-3", id, got)
 		}
 	}
-	// The claim waits for the fail timeout after the last heartbeat (at 20 min).
-	if at := fromDTNTime(swarmRecord(t, s, "t1").At); at.Before(c.Start.Add(20*time.Minute + c.FailTimeout)) {
+	// The claim waits for the fail timeout after sw-2's last heartbeat (sent at
+	// 10 min; heartbeats go every 10 min and it was lost at 20).
+	if at := fromDTNTime(swarmRecord(t, s, "t1").At); at.Before(c.Start.Add(10*time.Minute + c.FailTimeout)) {
 		t.Errorf("t1 claimed at %s, before the fail timeout", at)
 	}
 }
@@ -249,9 +250,9 @@ func TestSwarmCapabilityExpiredBlocked(t *testing.T) {
 // Failure mode: budget exceeded -> blocked; the next period refills it.
 func TestSwarmBudgetExceededBlocked(t *testing.T) {
 	c := quietSwarm(3,
-		swarmTaskSpec{ID: "big", Action: actObserve, Param: 600, Owner: "sw-1", At: 10 * time.Minute},   // 5000 mWh
-		swarmTaskSpec{ID: "over", Action: actObserve, Param: 10, Owner: "sw-1", At: 20 * time.Minute},   // 2050 mWh
-		swarmTaskSpec{ID: "tx", Action: actDownlink, Param: 2048, Owner: "sw-2", At: 20 * time.Minute},  // 2 MiB
+		swarmTaskSpec{ID: "big", Action: actObserve, Param: 600, Owner: "sw-1", At: 10 * time.Minute},    // 5000 mWh
+		swarmTaskSpec{ID: "over", Action: actObserve, Param: 10, Owner: "sw-1", At: 20 * time.Minute},    // 2050 mWh
+		swarmTaskSpec{ID: "tx", Action: actDownlink, Param: 2048, Owner: "sw-2", At: 20 * time.Minute},   // 2 MiB
 		swarmTaskSpec{ID: "refill", Action: actObserve, Param: 10, Owner: "sw-1", At: 100 * time.Minute}) // next period
 	c.Budget = swarmBudget{Period: 90 * time.Minute, EnergyMWh: 6000, TxBytes: 1 << 20}
 	s, _ := runSwarm(t, c)
