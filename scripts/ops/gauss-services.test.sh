@@ -80,7 +80,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
-    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" \
+    WAKE="${WAKE:-1000}" GAUSS_GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-}" GAUSS_DEV_DRY="${GAUSS_DEV_DRY:-0}" GAUSS_GATES_START=0 GATEHANG="${GATEHANG:-}" GAUSS_GATES_STEP_S="${GAUSS_GATES_STEP_S:-}" GAUSS_GATES_RETRY_S=0 GAUSS_GATES_DEFER_MAX="${GAUSS_GATES_DEFER_MAX:-3}" HEAVYGIVEUP="${HEAVYGIVEUP:-}" NPMNET="${NPMNET:-}" GAUSS_GATEBOX="${GAUSS_GATEBOX:-}" GBPING="${GBPING:-}" GBSTATUS="${GBSTATUS:-}" GBID="${GBID:-}" GBSEQ="${GBSEQ:-}" GAUSS_GATEBOX_RETRY_S="${GAUSS_GATEBOX_RETRY_S:-0}" GAUSS_GATEBOX_JOB_S="${GAUSS_GATEBOX_JOB_S:-}" GAUSS_TAILSCALE="${GAUSS_TAILSCALE:-$T/bin/tailscale}" TSVIA="${TSVIA:-}" GAUSS_GATEBOX_PROBE="${GAUSS_GATEBOX_PROBE:-true}" GAUSS_GATEBOX_WAIT_S="${GAUSS_GATEBOX_WAIT_S:-0}" GAUSS_GATEBOX_POLL_S="${GAUSS_GATEBOX_POLL_S:-1}" GAUSS_MESH_STORE="${GAUSS_MESH_STORE:-}" GAUSS_GATEBOX_TIMEOUT_S="${GAUSS_GATEBOX_TIMEOUT_S:-}" GAUSS_FLEET_MEMORY="${GAUSS_FLEET_MEMORY:-}" GAUSS_GATEBOX_KEY="$T/gatebox-key" GBRC="${GBRC:-}" GBOPS="${GBOPS:-}" GBFULL="${GBFULL:-}" GBTREE="${GBTREE:-}" GAUSS_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-}" GAUSS_GATEBOX_OPS="${GAUSS_GATEBOX_OPS:-}" GAUSS_GATES_EXPIRE_H="${GAUSS_GATES_EXPIRE_H:-72}" GAUSS_GATES_HOOK_S="${GAUSS_GATES_HOOK_S:-300}" GAUSS_DEV_API_PORT="${GAUSS_DEV_API_PORT:-3101}" GAUSS_GATES_PIN_FLOOR="${PINFLOOR:-}" GAUSS_APPROVALS="${GAUSS_APPROVALS:-$T/approvals.tsv}" GAUSS_REVIEWS_DIR="${GAUSS_REVIEWS_DIR:-$T/reviews}" \
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
@@ -1291,6 +1291,27 @@ gbo run gates run-one "$req" --gatebox-passed "$O5" ops >/dev/null 2>&1; rc=$?
 [ $rc = 77 ] && [ -f "$req" ] && ! grep -q " $O5 " "$GR" && ! grep -q "gh merge 73" "$T/actions"
 expect "gatebox ops: run-one checks the gatebox log itself; without its pass line the request stays queued" $?
 rm -f "$GQ"/*.req
+# 11 Dec 2026 (Josh, "Yes do both"): a merge-only pass never ran `npm run verify`, so a renamed test broke main at
+# b67db2e (REQ-OPS-011 named a vps test that no longer existed; fixed by #414). The runner now checks every verifiedBy
+# entry against the commit's own test files, read from git (no candidate code runs here), before a merge-only PASSED.
+VB() { printf '{"version":"1.0.0","requirements":[{"id":"REQ-OPS-901","method":"T","verifiedBy":["%s"]}]}' "$1"; }
+VF1=$(tc "$M2" requirements/requirements.json "$(VB 'ops: the renamed check still runs')" scripts/ops/vf.test.sh 'expect "ops: the check was renamed" $?')
+mo "$VF1" gbo-vcrm 74
+out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
+grep -q "^[^ ]* $VF1 [^ ]* FAILED verify (VCRM) on ${VF1:0:7}: REQ-OPS-901: test not found (renamed or removed?): \"ops: the renamed check still runs\"" "$GR" \
+  && ! grep -q "^[^ ]* $VF1 [^ ]* PASSED" "$GR" && ! grep -q "gh merge 74" "$T/actions" && [ -z "$(ls "$GQ")" ]
+expect "merge only: a verifiedBy name with no test at the commit fails the gatebox pass (VCRM, b67db2e)" $?
+VF2=$(tc "$M2" requirements/requirements.json "$(VB 'ops: the renamed check still runs')" scripts/ops/vf2.test.sh 'expect "ops: the check was renamed" $?')
+mo "$VF2" gb-vcrm 75
+out=$(GBRC=say0 gbt run gates run 2>&1)
+grep -q "^[^ ]* $VF2 [^ ]* FAILED verify (VCRM) on ${VF2:0:7}: REQ-OPS-901" "$GR" && ! grep -q "^[^ ]* $VF2 [^ ]* PASSED" "$GR" && ! grep -q "gh merge 75" "$T/actions"
+expect "merge only: the VCRM check also fails a pass whose ops tests ran here" $?
+VF3=$(tc "$M2" requirements/requirements.json "$(VB 'ops: the renamed check still runs')" scripts/ops/vf3.test.sh 'expect "ops: the renamed check still runs" $?')
+mo "$VF3" gbo-vcrm-ok 76
+out=$(GBRC=say0 GBOPS=pass gbo run gates run 2>&1)
+grep -q "^[^ ]* $VF3 [^ ]* PASSED merge only, no deploy record: .*VCRM 1/1" "$GR" && train_held 76 "$VF3"
+expect "merge only: a baseline whose every verifiedBy name has a test passes, and says VCRM n/n" $?
+rm -f "$GQ"/*.req
 printf 'gatebox\nmerge\nops\n' >"$WD/gatebox"; out=$(run gates result status 2>&1); rm -f "$WD/gatebox"
 [[ "$out" == *"after the ops tests, there when it has the tools, else here (no deploy record)"* ]]
 expect "gates result status: the third line of the gatebox file turns on the ops tests there" $?
@@ -1626,6 +1647,7 @@ g push -q origin "$EN1:refs/heads/enf1" "$EN2:refs/heads/enf2" "$EN3:refs/heads/
   "$EN5:refs/heads/enf5" "$EN6:refs/heads/enf6" "$EN7:refs/heads/enf7" && g fetch -q origin
 for n in 1 2 3 4 5 6 7; do echo "OPEN enf$n main false CLEAN" >"$GHD/pr5$n"; done
 rules gauss/gates true; bypass never; mkdir -p "$T/home/.claude"; : >"$GHD/statuses"
+printf '%s\t%s\t%s\tJosh: train test\n' 51 "$(date +%F)" "$(ago -604800 +%F)" 54 "$(date +%F)" "$(ago -604800 +%F)" 65 "$(date +%F)" "$(ago -604800 +%F)" >>"$T/approvals.tsv"
 (cd "$LIVE" && run gates enqueue "$EN1" --pr 51 >/dev/null 2>&1); run gates run >/dev/null 2>&1; acts=$(cat "$T/actions")
 grep -q "^[^ ]* $EN1 [^ ]* MERGED PR #51 merged by the train" "$GR" && [[ "$acts" == *"gh merge 51 $EN1"* ]] \
   && [[ "$acts" == *"--match-head-commit $EN1"* ]] && grep -q "^$EN1 success gauss/gates " "$GHD/statuses"
@@ -1671,6 +1693,25 @@ vc_run "$VC3" 63; vc_held 63 "$VC3" "author/fork not trusted: Josh merges"; expe
 vc_run "$VC4" 64; vc_held 64 "$VC4" "author/fork not trusted: Josh merges"; expect "train (VC-003): a PR from an author outside GAUSS_TRAIN_AUTHORS waits for Josh" $?
 vc_run "$VC5" 65; grep -q "^[^ ]* $VC5 [^ ]* MERGED PR #65 merged by the train" "$GR" && grep -q "gh merge 65 $VC5" "$T/actions"
 expect "train (VC-002/003): an own, non-fork ops PR outside the held paths still merges" $?
+# 11 Dec 2026 (Josh, "Yes do both"): an automatic merge also needs Josh's approval row (gauss-approve's
+# merge-approvals.tsv, live and unexpired) and no newest review of the PR saying hold. Fail closed.
+fut=$(ago -604800 +%F); past=$(ago 172800 +%F); today=$(date +%F); RV="$T/reviews"; mkdir -p "$RV"
+AP1=$(tc "$RM" ap-1.txt a1); AP2=$(tc "$RM" ap-2.txt a2); AP3=$(tc "$RM" ap-3.txt a3); AP4=$(tc "$RM" ap-4.txt a4)
+g push -q origin "$AP1:refs/heads/ap1" "$AP2:refs/heads/ap2" "$AP3:refs/heads/ap3" "$AP4:refs/heads/ap4" && g fetch -q origin
+for n in 1 2 3 4; do echo "OPEN ap$n main false CLEAN" >"$GHD/pr8$n"; done
+{ printf '81\t%s\t%s\tJosh: merge 81 (expired)\n' "$past" "$past"; printf '#HOLD-why 81\t%s\t%s\tJosh: merge 81\n' "$today" "$fut"
+  printf '82\t%s\t%s\tJosh: merge 82\n83\t%s\t%s\tJosh: merge 83\n' "$today" "$fut" "$today" "$fut"; } >>"$T/approvals.tsv"
+vc_run "$AP1" 81; vc_held 81 "$AP1" "no approval"; expect "train: a pass with no live approval row (expired or held) is HELD, not merged" $?
+printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-82-2026-12-09.md"; touch -t 202612090000 "$RV/pr-review-82-2026-12-09.md"
+printf '# Review\n## Recommendation\n**HOLD for Josh.** B1 first.\n' >"$RV/pr-review-81-82-2026-12-10.md"
+vc_run "$AP2" 82; vc_held 82 "$AP2" "review says hold (pr-review-81-82-2026-12-10.md)"
+expect "train: a pass whose newest review recommends hold is HELD, not merged, even with an approval" $?
+printf 'Recommendation: **hold**\n' >"$RV/pr-review-83-2026-12-09.md"; touch -t 202612090000 "$RV/pr-review-83-2026-12-09.md"
+printf 'Verdict: fixed. Recommendation: hold was lifted.\n\nRecommendation: approve (B1 fixed)\n' >"$RV/pr-review-83-2026-12-10.md"
+vc_run "$AP3" 83; grep -q "^[^ ]* $AP3 [^ ]* MERGED PR #83 merged by the train" "$GR" && grep -q "gh merge 83 $AP3" "$T/actions"
+expect "train: an approved pass whose newest review approves still merges" $?
+GAUSS_APPROVALS="$T/no-such-approvals.tsv" vc_run "$AP4" 84; vc_held 84 "$AP4" "no approval (approvals file unreadable"
+expect "train: a missing approvals file fails closed (HELD, not merged)" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }
@@ -1881,6 +1922,20 @@ out=$(df_line "$(hj stalled '"ours"')"); [[ "$out" == *"✗ data flow: our inges
 out=$(df_line "$(hj stale '"upstream"')"); [[ "$out" == *"✓ data flow: upstream gap (pipeline stale; notice only, no restart)"* ]]; expect "check: data flow upstream gap is a ✓ notice" $?
 out=$(df_line "$(hj fresh null)"); [[ "$out" == *"✓ data flow: fresh"* ]]; expect "check: data flow fresh" $?
 out=$(HEALTHJSON="" run check | plain | grep "data flow"); [[ "$out" == *"✗ data flow: /health has no data section"* ]]; expect "check: data flow ✗ when /health has no data section" $?
+
+# GAU-302: check's learning line reads the untracked candidate registry, falling back to ml/models/
+eval "$(sed -n '/^learning_line() {/,/^}/p' "$SCRIPT")"
+LC="$T/learn-co"; mkdir -p "$LC/ml/models" "$LC/data/ml"
+printf '{"models":[{"version":"kp-old","trained_at":"2026-10-12T04:41:00+00:00","status":"promoted","gate":{"passed":true}}]}' >"$LC/ml/models/registry.json"
+out=$(learning_line "$LC"); [[ "$out" == "ok last learning run 2026-10-12 04:41 UTC (kp-old, gate passed, promoted)" ]]
+expect "check: learning line falls back to ml/models/registry.json before the first run under data/ml (GAU-302)" $?
+printf '{"models":[{"version":"kp-new","trained_at":"2026-12-03T19:00:22+00:00","checked_at":"2026-12-10T19:00:05+00:00","status":"candidate","gate":{"passed":true}}]}' >"$LC/data/ml/registry.json"
+out=$(learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-10 19:00 UTC (kp-new, gate passed, candidate, trained 2026-12-03 19:00 UTC)" ]]
+expect "check: learning line reads data/ml and shows the last run, not only the last retrain (GAU-302)" $?
+mkdir -p "$T/learn-env"; printf '{"models":[{"version":"kp-env","trained_at":"2026-12-11T01:00:00+00:00","gate":{"passed":false}}]}' >"$T/learn-env/registry.json"
+out=$(GAUSS_ML_MODELS_DIR="$T/learn-env" learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-11 01:00 UTC (kp-env, gate FAILED, ?)" ]]
+expect "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)" $?
+out=$(learning_line "$T/learn-none"); [[ "$out" == "no no learning run recorded yet"* ]]; expect "check: learning line says no run when no registry exists" $?
 
 [ -z "$JUNIT" ] || junit_write gauss-services "$JUNIT"
 echo "gauss-services: $pass passed, $failed failed"
