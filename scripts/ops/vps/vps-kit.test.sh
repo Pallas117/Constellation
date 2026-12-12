@@ -161,7 +161,7 @@ printf '#!/bin/bash\necho "$*" >>"%s/systemctl.log"; [ "$1" = is-active ] && exi
 chmod +x "$SB"/*
 R="$MT/root"; mkdir -p "$R/etc/gauss" "$R/var/lib/gauss/mesh" "$R/var/lib/gauss/auth"
 REC_REAL=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R" bash "$M" receive-key 2>/dev/null); rc=$?
-[ $rc = 0 ] && [[ "$REC_REAL" =~ ^age1[a-z0-9]{58}$ ]] && [ "$(ls -l "$R/etc/gauss/migrate.key" | cut -c1-10)" = "-rw-------" ]
+[ $rc = 0 ] && { [[ "$REC_REAL" =~ ^age1[a-z0-9]{58}$ ]] || { [ "${#REC_REAL}" = 1959 ] && [[ "$REC_REAL" =~ ^age1pq1[a-z0-9]+$ ]]; }; } && [ "$(ls -l "$R/etc/gauss/migrate.key" | cut -c1-10)" = "-rw-------" ]
 expect "migrate receive-key creates a 0600 key and prints only the age1 recipient" $?
 { for k in AUTH_DB_PATH=auth/auth.db COMMERCE_DB_PATH=commerce/commerce.db MESH_STORE_PATH=mesh/devices.json MESH_BUNDLE_PATH=mesh/bundles GAUSS_BEDROCK_DIR=bedrock; do
   echo "${k%%=*}=$R/var/lib/gauss/${k#*=}"; done; echo "BETTER_AUTH_SECRET=NOTPRINTEDSECRET"; } >"$R/etc/gauss/hub.env"
