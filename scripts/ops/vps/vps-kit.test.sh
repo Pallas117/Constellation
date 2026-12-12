@@ -104,6 +104,10 @@ expect "migrate receive-key --dry-run exits 0 without root and changes nothing" 
 out=$(bash "$M" restore /var/tmp/gauss-migrate/x.tar.age "$(printf 'a%.0s' {1..64})" --dry-run 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$out" == *"systemctl stop gauss-hub"* && "$out" == *"before-migrate-"* && "$out" == *"systemctl start gauss-hub"* && "$out" == *'"vps"'* ]]
 expect "migrate restore --dry-run: verify, stop, move aside, keep device vps, start" $?
+out=$(bash "$M" restore /var/tmp/gauss-migrate/x.tar.age "$(printf 'a%.0s' {1..64})" --drop-passkeys --dry-run 2>&1); rc=$?
+[ $rc = 0 ] && [[ "$out" == *"would delete every passkey row from the incoming sign-in db"* ]] \
+  && ! bash "$M" send "$REC" josh@gauss-hub --drop-passkeys --dry-run >/dev/null 2>&1
+expect "migrate restore --drop-passkeys --dry-run plans deleting the incoming passkeys; send refuses the option" $?
 bad=0
 bash "$M" send age1short josh@gauss-hub --dry-run >/dev/null 2>&1 && bad=1
 bash "$M" send "AGE1${REC#age1}" josh@gauss-hub --dry-run >/dev/null 2>&1 && bad=1
@@ -130,7 +134,9 @@ for _ in $(seq 1 50); do curl -fsS -m 1 "http://127.0.0.1:$PORT/health" >/dev/nu
 AUTHDB="$MT/judith/auth.db"; mkdir -p "$MT/judith/mesh/bundles/judith" "$MT/judith/bedrock/archive" "$MT/judith/commerce"
 sqlite3 "$AUTHDB" "CREATE TABLE user(id TEXT, email TEXT, role TEXT); CREATE TABLE session(id TEXT, token TEXT); CREATE TABLE account(id TEXT);
   CREATE TABLE verification(id TEXT); INSERT INTO user VALUES('u1','a@example.invalid','admin'),('u2','b@example.invalid','user');
-  INSERT INTO session VALUES('s1','SESSIONTOKENPLAINTEXT'); INSERT INTO account VALUES('a1');" 2>/dev/null
+  INSERT INTO session VALUES('s1','SESSIONTOKENPLAINTEXT'); INSERT INTO account VALUES('a1');
+  CREATE TABLE passkey(id TEXT, userId TEXT, publicKey TEXT, credentialID TEXT);
+  INSERT INTO passkey VALUES('p1','u1','PASSKEYPUBLICKEY1','PASSKEYCREDID1'),('p2','u1','PASSKEYPUBLICKEY2','PASSKEYCREDID2');" 2>/dev/null
 sqlite3 "$MT/judith/commerce/commerce.db" "CREATE TABLE orgs(id TEXT); INSERT INTO orgs VALUES('o1'),('o2'),('o3');" 2>/dev/null
 echo '[{"name":"judith","owner":"u1","tokenHash":"h","enrolledAt":"2026-11-01T00:00:00Z"}]' >"$MT/judith/mesh/devices.json"
 echo 'ciphertext-bundle' >"$MT/judith/mesh/bundles/judith/b1.bundle"
@@ -192,6 +198,17 @@ expect "migrate restore keeps the VPS's own device vps (only that entry) when th
   && [ -z "$(find "$L" -mindepth 1 -type f -perm +077 2>/dev/null || find "$L" -mindepth 1 -type f -perm /077)" ] && [ -z "$(find "$L" -mindepth 1 -type d -perm +077 2>/dev/null || find "$L" -mindepth 1 -type d -perm /077)" ]
 expect "migrate restore stops and starts the hub (and the relay it stopped), wipes scratch, files 0600 and dirs 0700" $?
 [[ "$out" != *NOTPRINTEDSECRET* && "$out" != *a@example.invalid* ]]; expect "migrate restore never prints hub.env secrets or store contents" $?
+[ "$(sqlite3 "$L/auth/auth.db" 'SELECT count(*) FROM passkey;')" = 2 ] && [[ "$out" == *"2 passkey(s) came across"* && "$out" == *"--drop-passkeys"* ]] \
+  && [[ "$out" != *PASSKEYCREDID* && "$out" != *PASSKEYPUBLICKEY* ]]
+expect "migrate restore without --drop-passkeys keeps passkeys and says when to use --drop-passkeys (counts only)" $?
+R2="$MT/root2"; mkdir -p "$R2/etc/gauss" "$R2/var/lib/gauss"; cp -p "$R/etc/gauss/migrate.key" "$R2/etc/gauss/migrate.key"
+sed "s#$R/#$R2/#" "$R/etc/gauss/hub.env" >"$R2/etc/gauss/hub.env"
+out=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R2" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:$PORT/health" bash "$M" restore "$MT/to/$f" "$sum" --drop-passkeys 2>&1); rc=$?
+L2="$R2/var/lib/gauss"
+[ $rc = 0 ] && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM passkey;')" = 0 ] && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM user;')" = 2 ] \
+  && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] && [[ "$out" == *"dropped 2 passkey(s)"* ]] \
+  && ! grep -aq 'PASSKEYCREDID\|PASSKEYPUBLICKEY' "$L2/auth/auth.db" && [ -z "$(ls -A "$L2" | grep '^\.migrate\.')" ]
+expect "migrate restore --drop-passkeys deletes every passkey row from the restored sign-in db and keeps the accounts" $?
 [ $REAL_AGE = 1 ] || echo "    (age not installed here: round trip used a pass-through stand-in; real encryption UNVERIFIED)"
 { kill "$HPID"; wait "$HPID"; } 2>/dev/null
 

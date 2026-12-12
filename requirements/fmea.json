@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "rows": [
     {
       "id": "FM-01",
@@ -387,9 +387,11 @@
         "deploy: a fallback that fails to rebuild stops the deploy and is not left marked ready",
         "deploy with no fallback prepared or given: refused, live unchanged",
         "deploy --no-fallback: warns, deploys, leaves none",
-        "fallback status: none prepared is a warning"
+        "fallback status: none prepared is a warning",
+        "no fallback prepared: out of restarts only alerts",
+        "--emergency deploys without the checks, texts the phone and is recorded"
       ],
-      "gap": "A person can still deploy with none (--no-fallback, or --emergency); a failed refresh of the current fallback stops the deploy but leaves no fallback until `fallback prepare` succeeds (texted as FM-21)"
+      "gap": "A person can still deploy with none (--no-fallback warns; --emergency is texted and recorded, both tested); a failed refresh of the current fallback stops the deploy but leaves no fallback until `fallback prepare` succeeds (texted as FM-21)"
     },
     {
       "id": "FM-25",
@@ -441,9 +443,10 @@
       "residualLikelihood": 2,
       "verifiedBy": [
         "the mailbox enforces source, destination, lifetime and dedup, and keeps tombstones",
-        "two devices exchange a sealed bundle and a receipt through the hub routes"
+        "two devices exchange a sealed bundle and a receipt through the hub routes",
+        "[FM-27]"
       ],
-      "gap": "The queue-count and queue-byte limits (429) have no test; there is no per-sender quota, so one enrolled device can fill a destination's whole 512 MiB queue (several destinations can together exceed the host's free disk); no alert when a queue nears its cap. Found by the requirements audit 2026-11-17."
+      "gap": "The 2048-bundle and 512 MiB limits are tested on the store (BundleStore.put), not over HTTP: the upload route passes its 429 through unchanged (backend/mesh/router.ts:106-108). There is no per-sender quota, so one enrolled device can fill a destination's whole 512 MiB queue (several destinations can together exceed the host's free disk); no alert when a queue nears its cap. Found by the requirements audit 2026-11-17."
     },
     {
       "id": "FM-28",
@@ -480,6 +483,8 @@
         "auth backup: a corrupt or wrong file never counts and a missing database fails",
         "auth backup: restore keeps the old database aside and refuses a bad file",
         "auth backup: restore ends every session so an old session token is refused, and keeps accounts and credentials",
+        "auth backup: stale and interrupted .part files are removed",
+        "auth backup: keeps only the newest N copies",
         "backup: run makes one full encrypted archive and its manifest",
         "backup: no plaintext outside the temp dir, which is removed",
         "backup: bedrock is incremental: the next run carries only changed files, the databases every time",
@@ -487,7 +492,7 @@
         "backup check: a backup older than 30 h fails the check",
         "backup guard: texts when the last backup is over 30 h old"
       ],
-      "gap": "Data written after the last nightly copy is lost on restore (up to about 24 h). The restore drill needs the offline identity, so it runs only when a person brings the key (not nightly); until Josh does the one-time setup (docs/INSTALL.md §8) check reports backups as not set up and nothing runs. Real age encryption is exercised in the tests only where age is installed (a stand-in otherwise)."
+      "gap": "Data written after the last nightly copy is lost on restore (up to about 24 h). The restore drill needs the offline identity, so it runs only when a person brings the key (not nightly); until Josh does the one-time setup (docs/INSTALL.md §8) check reports backups as not set up and nothing runs. Real age encryption is exercised in the tests only where age is installed (a stand-in otherwise). Not pinned by a test: the default of 14 auth-backup copies (the retention test uses --keep 3) and the 36 h staleness warning."
     },
     {
       "id": "FM-30",
