@@ -596,6 +596,30 @@ check your own zone's current state with `argo dns check`, not from this page.
 | CAA (RFC 8659) | `CAA @` | `issue`/`issuewild` for each CA you use, plus `iodef` | any time; include every CA your certificate provider may renew with |
 | DNSSEC | DS at the parent | on for every zone | enable signing at the DNS host, then publish the DS at the registrar |
 
+## Texting as a Gauss identity (`argo text`, GAU-306)
+
+When Messages on this Mac is signed into a separate "Gauss" Apple ID, texts from it reach people as
+"Gauss", and their replies land in this Mac's Messages database.
+
+- `argo text inbox -from +60XXXXXXXXX[,team@example.com] [-since N]` prints new incoming **iMessages** from
+  those handles as JSON lines (`id`, `from`, `at`, `text`), oldest first. It ends with a `{"next": N}` line:
+  pass that `N` as `-since` next time.
+  - Read-only. It needs Full Disk Access for `~/.local/bin/argo`.
+  - SMS is never read: an SMS sender can be spoofed, while an iMessage is bound to an Apple ID.
+- `argo text send -to <handle> <message>` sends one iMessage, never SMS.
+  - Recipients: your alert handle (`argo phone`), or a handle listed in `~/.config/argo/text-allow`. That file
+    holds one handle per line, `#` comments allowed, and must be mode 600 or nothing is sent.
+  - The text is masked and recorded in `argo egress`. `argo egress off` holds it.
+- `argo text pump -spool <dir>` is for a LaunchAgent whose program is `argo` itself. Each run does two things:
+  - It writes new iMessages from your alert handle and the allow file to `<dir>/in/<rowid>.json`. The first
+    run only records where it starts, so older messages are never acted on.
+  - It sends each `<dir>/out/*.json` (`{"to","text"}`) to an allowed handle. A refused or broken file moves
+    to `out/failed`.
+- Why the split: macOS gives Full Disk Access and Messages automation to `argo`, and to any process `argo`
+  starts. So the handler only touches the spool, and Claude never runs with those grants.
+- Argo only reads and sends. Who may make Claude do what is decided by the caller (`gauss-text`, a local
+  tool), and the people on the team list are never in this repo.
+
 ## Linux and containers
 
 Argo also builds for Linux hosts (ground stations, GalacticOS, other edge Linux) as a 9.5 MB container: no shell, non-root, read-only.
