@@ -202,10 +202,14 @@ func relayCmd(cmd string, args []string, cfg Config, store Store, phone *Phone, 
 		if err != nil {
 			return err
 		}
-		for _, k := range rep.NewKeys {
-			fmt.Fprintln(out, "trusted new key (check this code with its owner):", k)
+		for _, k := range rep.Unpinned {
+			dev, code, _ := strings.Cut(k, " ")
+			fmt.Fprintf(out, "not trusted yet: the folder carries a key for %s, code %s\n  Check this code with its owner, then run: argo keys trust %s <folder> \"<code>\" (or argo keys trust %s with a Gauss hub)\n", dev, code, dev, dev)
 		}
 		fmt.Fprintf(out, "imported: received %d, confirmed %d, refused %d\n", rep.Received, rep.Delivered, rep.Rejected)
+		if rep.Held > 0 {
+			fmt.Fprintf(out, "held %d bundle%s from devices not trusted yet; import again after trusting them\n", rep.Held, plural(rep.Held))
+		}
 		for _, e := range rep.Errors {
 			fmt.Fprintln(out, "  ", e)
 		}
@@ -327,16 +331,22 @@ func keysCmd(ctx context.Context, r *Relay, args []string, out io.Writer) error 
 		}
 		fmt.Fprintln(out, "published", r.Keys.Public().Fingerprint())
 	case "trust":
-		if len(args) != 2 {
-			return errors.New("usage: argo keys trust <device>")
+		var k PeerKey
+		var err error
+		switch {
+		case len(args) == 2:
+			k, err = r.TrustNew(ctx, args[1])
+		case len(args) >= 4: // hub-less: the key in a carried folder, only with the code checked with its owner
+			k, err = r.TrustCarried(args[2], args[1], strings.Join(args[3:], " "))
+		default:
+			return errors.New("usage: argo keys trust <device> [<carried folder> <code>]")
 		}
-		k, err := r.TrustNew(ctx, args[1])
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "now trusting %s %s\n", k.Node, k.Fingerprint())
 	default:
-		return errors.New("usage: argo keys [list|publish|trust <device>]")
+		return errors.New("usage: argo keys [list|publish|trust <device> [<carried folder> <code>]]")
 	}
 	return nil
 }

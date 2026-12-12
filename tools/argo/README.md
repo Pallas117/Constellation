@@ -121,8 +121,8 @@ Then remove the `statusLine` and `claude()` lines above if you added them, and r
 | `argo send [-ttl 72h] DEVICE FILE` | Queue a file for another enrolled device (below): signed, encrypted to that device, kept until it confirms. Works offline |
 | `argo outbox` / `argo inbox` | What you sent and how far it got (queued, at hub, picked up, confirmed); what you received and where it was saved |
 | `argo sync` | Forward and fetch now (every tick does this too) |
-| `argo keys [list\|publish\|trust DEVICE]` | This device's key fingerprint; devices you trust and theirs; accept a device's new key after checking it |
-| `argo mule export\|import DIR` | Carry bundles on a drive to or from a device with no network |
+| `argo keys [list\|publish\|trust DEVICE [DIR CODE]]` | This device's key fingerprint; devices you trust and theirs; accept a device's new key after checking it (from Gauss, or with `DIR CODE` from a carried folder when the code matches) |
+| `argo mule export\|import DIR` | Carry bundles on a drive to or from a device with no network. Import never trusts the key in the folder: it names the device and its code and holds its bundles until you run `argo keys trust DEVICE DIR CODE` |
 | `argo link` | Link stability: availability, drops and recovery times over 24 h and 7 days |
 | `argo thirdparty [list\|check\|accept] [-json]` | Third parties (below): every outside service as a node with what it can see, its scopes, where its credential lives and where to revoke it. `check` exits 3 when a node is new, changed, removed, unregistered or can see local-class data |
 | `argo thirdparty seen [TOOL]` | Credits one use of a tool (or a Claude Code hook's JSON on stdin) to its node, or records the service as unregistered. Always exits 0 |
@@ -438,6 +438,9 @@ argo inbox                           # on ground-1: 2026-10-23 09:41  judith  ~/
 - **Paths.** The Gauss hub (`/api/mesh/bundles`, device token, tailnet only) holds ciphertext until the
   destination collects it, and keeps a tombstone so the sender can tell "picked up" from "lost". `argo mule`
   writes the queue plus this device's public key to a folder for someone to carry; the far side imports it.
+  The carried key is only reported, never pinned: whoever carried the folder could have swapped it. Check the
+  code with its owner, then `argo keys trust DEVICE DIR CODE`. Import reads only regular files (no symlinks),
+  at most 2 MiB per bundle and 8 KiB for the key.
 - **Reliability is end to end.** BPv7 has no custody transfer, so the sender keeps every bundle until the signed
   receipt arrives. It re-checks bundles the hub should hold every 10 min and uploads again any the hub lost. A
   receiver answers a duplicate with a fresh receipt, so a lost receipt never strands a sender. Every state change is

@@ -24,12 +24,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	rand2 "math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -553,7 +555,8 @@ type SyncReport struct {
 	Uploaded, Received, Delivered, Rejected, Expired int
 	HubUp                                            bool
 	Errors                                           []string
-	NewKeys                                          []string // "device FINGERPRINT" pinned from a carried folder
+	Held                                             int      // bundles left in a carried folder: sender not trusted yet
+	Unpinned                                         []string // "device FINGERPRINT" carried for a device not trusted yet (never pinned)
 }
 
 func (s SyncReport) String() string {
@@ -1171,10 +1174,59 @@ func (r *Relay) MuleExport(dir string) (int, error) {
 	return n, nil
 }
 
+// Caps for files read from a carried folder.
+const (
+	muleBundleMax = 2 * chunkSize
+	muleKeyMax    = 8 << 10
+)
+
+var (
+	errNotRegular = errors.New("not a regular file, skipped")
+	errTooLarge   = errors.New("too large, skipped")
+)
+
+// readCarried reads one file from a carried folder, at most max bytes. Only
+// regular files are read: symlinks, FIFOs, devices and directories are
+// skipped (os.Lstat, then O_NOFOLLOW|O_NONBLOCK and the same file checked
+// again on the open descriptor), and an oversized file is refused after at
+// most max+1 bytes, never read in full.
+func readCarried(path string, max int64) ([]byte, error) {
+	li, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !li.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	if li.Size() > max {
+		return nil, errTooLarge
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errNotRegular // swapped for a symlink since the Lstat
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
+		return nil, errNotRegular
+	}
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, errTooLarge
+	}
+	return b, nil
+}
+
 // MuleImport accepts the bundles in dir that are addressed to this device;
-// others are left for whoever they are for. A carried public key is trusted
-// only for a device not pinned yet (the same first-use rule as the hub
-// directory); a different key for a pinned device is reported, never used.
+// others are left for whoever they are for. A carried folder is never a
+// source of trust (VC-015): a carried public key for a device not pinned yet
+// is only reported (Unpinned, with its code) for the operator to check with
+// its owner and trust with `argo keys trust`; bundles from that device stay
+// in the folder (Held) like any from an unknown sender. A different key for a
+// pinned device is reported, never used.
 func (r *Relay) MuleImport(ctx context.Context, dir string) (SyncReport, error) {
 	st := r.load()
 	defer func() { _ = r.save(st) }()
@@ -1183,28 +1235,25 @@ func (r *Relay) MuleImport(ctx context.Context, dir string) (SyncReport, error) 
 	if err != nil {
 		return rep, err
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, muleKeyFile)); err == nil && len(b) < 8<<10 {
-		var k PeerKey
-		if json.Unmarshal(b, &k) == nil && deviceRE.MatchString(k.Node) && k.valid() == nil && k.Node != r.Keys.Name {
+	if k, err := readCarriedKey(dir); err == nil {
+		if k.Node != r.Keys.Name {
 			switch old, ok := st.Pins[k.Node]; {
 			case !ok:
-				st.Pins[k.Node] = k
-				rep.NewKeys = append(rep.NewKeys, k.Node+" "+k.Fingerprint())
+				rep.Unpinned = append(rep.Unpinned, k.Node+" "+k.Fingerprint())
 			case old.Fingerprint() != k.Fingerprint():
 				r.notify("Argo: key changed", fmt.Sprintf("The carried folder has a different key for %s (%s). Still trusting the old one.", k.Node, k.Fingerprint()))
 			}
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", muleKeyFile, err))
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".bundle") {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil || info.Size() > 2*chunkSize {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		raw, err := readCarried(filepath.Join(dir, e.Name()), muleBundleMax)
 		if err != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("%q: %v", e.Name(), err))
 			continue
 		}
 		if b, err := ParseBundle(raw); err != nil || b.Dest.Node() != r.me() {
@@ -1215,12 +1264,53 @@ func (r *Relay) MuleImport(ctx context.Context, dir string) (SyncReport, error) 
 			rep.Received++
 		case acceptReceipt:
 			rep.Delivered++
+		case acceptDeferred:
+			rep.Held++
 		case acceptRejected:
 			rep.Rejected++
 			rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", e.Name(), err))
 		}
 	}
 	return rep, nil
+}
+
+// readCarriedKey reads and checks the exporter's public key in a carried folder.
+func readCarriedKey(dir string) (PeerKey, error) {
+	var k PeerKey
+	b, err := readCarried(filepath.Join(dir, muleKeyFile), muleKeyMax)
+	if err != nil {
+		return k, err
+	}
+	if json.Unmarshal(b, &k) != nil || !deviceRE.MatchString(k.Node) || k.valid() != nil {
+		return k, errors.New("not a valid device key, ignored")
+	}
+	return k, nil
+}
+
+// TrustCarried pins the key in a carried folder for device, only when the
+// operator gives the code they checked with its owner. It is the hub-less
+// form of `argo keys trust` (TrustNew): an explicit act, never automatic.
+func (r *Relay) TrustCarried(dir, device, code string) (PeerKey, error) {
+	k, err := readCarriedKey(dir)
+	if err != nil {
+		return PeerKey{}, fmt.Errorf("%s: %w", muleKeyFile, err)
+	}
+	if k.Node != device {
+		return PeerKey{}, fmt.Errorf("the carried key is for %s, not %s", k.Node, device)
+	}
+	if device == r.Keys.Name {
+		return PeerKey{}, errors.New("that is this device")
+	}
+	norm := func(s string) string { return strings.ToUpper(strings.Join(strings.Fields(s), "")) }
+	if norm(code) == "" || norm(code) != norm(k.Fingerprint()) {
+		return PeerKey{}, fmt.Errorf("the carried key's code for %s does not match the code given; not trusted", device)
+	}
+	st := r.load()
+	if old, ok := st.Pins[device]; !ok || old.Fingerprint() != k.Fingerprint() {
+		st.forgetLinks(device)
+	}
+	st.Pins[device] = k
+	return k, r.save(st)
 }
 
 // ---- views ----
