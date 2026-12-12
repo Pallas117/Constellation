@@ -2,7 +2,8 @@ import { gseToGsm, magnitude, type Vector3 } from "../physics/coordinates.js";
 import { detectL1Structures, type L1Sample as StructureSample, type L1Structures } from "../physics/l1-structures.js";
 import type { DataSource, SourceStatus } from "../types.js";
 import { freshnessMs } from "../../shared/policy/freshness.js";
-import { buildL1Series, checkDensity, type DensityCheck, type L1Sample } from "./rtsw-series.js";
+import { fetchSwpcJsonConditional } from "./swpc-fetch.js";
+import { buildL1Series, buildMagSeries, checkDensity, type DensityCheck, type L1Sample, type MagSample } from "./rtsw-series.js";
 
 const SOURCE: DataSource = "noaa-swpc";
 
@@ -26,7 +27,21 @@ export interface KpReading {
   /** Start of the Kp interval (3-hourly) or the estimate's minute. */
   observedAt: string | null;
   kind: "estimated-1m" | "planetary-3h";
+  /** Who published it; absent means NOAA SWPC. GFZ Potsdam is the fallback and cross-check (GAU-301). */
+  source?: KpSource;
+  /** GFZ only: "pre" (nowcast) or "def" (definitive); null when GFZ gave no status. */
+  gfzStatus?: "pre" | "def" | null;
+  /** Attribution the publisher asks for (GFZ: CC BY 4.0). */
+  attribution?: string;
+  /**
+   * Newest running-estimate minute while that estimate is updating (GAU-293): the value is current as of then.
+   * observedAt keeps its meaning, so a completed Kp that still wins the max() is not read as 3 h old.
+   * Null when the estimate is missing or has stopped updating.
+   */
+  asOf?: string | null;
 }
+
+export type KpSource = "noaa-swpc" | "gfz-potsdam";
 
 export interface NOAAReadout {
   /** Measurement time: the older of the paired wind and mag samples, so freshness is never overstated. */
@@ -42,8 +57,14 @@ export interface NOAAReadout {
   /** Null when neither Kp product had a valid value: the L1 values still stand (GAU-232). */
   kp: number | null;
   kpReading?: KpReading;
+  /** NOAA's last completed 3-hour Kp, for the GFZ cross-check (GAU-301); null when none. */
+  kpCompleted?: KpReading | null;
   /** The last 3 h of validated 1-minute L1 samples, oldest first. */
   series?: L1Sample[];
+  /** The same spacecraft's last 3 h of IMF minutes, oldest first, up to its newest mag minute (GAU-293). */
+  magSeries?: MagSample[];
+  /** When the field on this readout was measured, when that is newer than `timestamp` (GAU-293). */
+  magObservedAt?: string | null;
   /** Set when another L1 spacecraft disagrees on density by more than 2x. */
   densityCheck?: DensityCheck | null;
   /** True when no velocity vector was published and the flow was assumed anti-sunward from the speed. */
@@ -100,12 +121,9 @@ const finite = (v: unknown): number | null => {
 };
 
 async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!response.ok) {
-    // Name the product, never the URL: status messages are shown in the UI and logged.
-    throw new Error(`NOAA SWPC ${new URL(url).pathname.split("/").pop()} returned HTTP ${response.status}`);
-  }
-  return response.json();
+  // Conditional GET (GAU-293): polled every 20 s, mostly answered 304 with the last parsed body.
+  // Name the product, never the URL: status messages are shown in the UI and logged.
+  return fetchSwpcJsonConditional(url, `NOAA SWPC ${new URL(url).pathname.split("/").pop()}`);
 }
 
 /** Kp is 0–9. Anything else is a fill or a fault, and is skipped rather than clamped to a quiet value. */
@@ -166,12 +184,15 @@ const KP_1M_MAX_AGE_MS = freshnessMs("kp_estimated_1m");
 export function currentKp(estimate: KpReading | null, completed: KpReading | null, nowMs: number): KpReading | null {
   const start = completed?.observedAt ? Date.parse(completed.observedAt) : NaN;
   const recent = completed && Number.isFinite(start) && nowMs - start <= KP_3H_MAX_AGE_MS ? completed : null;
-  if (!estimate) return recent ?? completed;
-  if (!recent) return estimate;
-  const estimatedAt = estimate.observedAt ? Date.parse(estimate.observedAt) : NaN;
+  const estimatedAt = estimate?.observedAt ? Date.parse(estimate.observedAt) : NaN;
   const updating = Number.isFinite(estimatedAt) && nowMs - estimatedAt <= KP_1M_MAX_AGE_MS;
-  if (!updating) return recent;
-  return estimate.value > recent.value ? estimate : recent;
+  // asOf (GAU-293) only labels the choice; it never changes which reading wins.
+  const asOf = updating ? (estimate?.observedAt ?? null) : null;
+  const pick = (r: KpReading | null): KpReading | null => (r ? { ...r, asOf } : null);
+  if (!estimate) return pick(recent ?? completed);
+  if (!recent) return pick(estimate);
+  if (!updating) return pick(recent);
+  return pick(estimate.value > recent.value ? estimate : recent);
 }
 
 export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout | null> {
@@ -187,7 +208,8 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
     const all = buildL1Series(windData, magData);
     const latest = all.at(-1);
     // Judge how recent the completed Kp is against now, not against the newest L1 sample.
-    const kp = currentKp(latestKp1m(kp1mData), latestKp(kpData), nowMs);
+    const kpCompleted = latestKp(kpData);
+    const kp = currentKp(latestKp1m(kp1mData), kpCompleted, nowMs);
     if (!latest) throw new Error("NOAA RTSW: no complete, plausible wind+mag record");
 
     const timestamp = new Date(latest.t).toISOString();
@@ -201,6 +223,11 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
       to: timestamp,
       structures: detectL1Structures(structureSamples(all)),
     };
+    // The field from the newest mag minute: the plasma file lags the mag file by minutes, and
+    // a Bz held back to the last paired minute is minutes out of date (GAU-293).
+    const magSeries = buildMagSeries(magData, latest.spacecraft).filter((m) => m.t > latest.t - SERIES_KEEP_MS && m.t <= nowMs);
+    const newestMag = magSeries.at(-1);
+    const fieldAhead = newestMag && newestMag.t > latest.t && newestMag.t - latest.t <= RTSW_MAX_AGE_MS ? newestMag : null;
     const densityCheck = checkDensity(windData, latest.spacecraft, latest.t);
     const ageMs = nowMs - latest.t;
     const current = ageMs <= RTSW_MAX_AGE_MS;
@@ -224,11 +251,15 @@ export async function fetchNoaaReadout(nowMs = Date.now()): Promise<NOAAReadout 
       density: latest.density,
       velocityGse: latest.velocityGse,
       velocityGsm: latest.velocityGsm,
-      // RTSW publishes native GSE and GSM components; no local conversion is needed.
-      magneticFieldGse: latest.magneticFieldGse,
-      magneticFieldGsm: latest.magneticFieldGsm,
+      // RTSW publishes native GSE and GSM components; no local conversion is needed. The field
+      // is the newest mag minute; `timestamp` stays the older paired time, so freshness is not overstated.
+      magneticFieldGse: fieldAhead ? fieldAhead.magneticFieldGse : latest.magneticFieldGse,
+      magneticFieldGsm: fieldAhead ? fieldAhead.magneticFieldGsm : latest.magneticFieldGsm,
+      magObservedAt: fieldAhead ? new Date(fieldAhead.t).toISOString() : null,
+      magSeries,
       kp: kp?.value ?? null,
       kpReading: kp ?? undefined,
+      kpCompleted,
       series,
       densityCheck,
       velocityAssumed: latest.velocityAssumed === true,

@@ -44,3 +44,10 @@ test("CSV rows with unparseable times are skipped, and compact times are UTC (GA
   assert.equal(rows[0].timestamp, "2024-06-04T23:26:53.000Z");
   assert.equal(rows[0].particleFlux, 140);
 });
+
+test("a point dated well in the future is not current; small clock skew is tolerated (bug sweep 2026-12-09)", () => {
+  const future = new Date(Date.now() + 60 * 60_000).toISOString();
+  assert.equal(measuredDrivers({ ...live!, timestamp: future }), null, "an hour ahead is a bad timestamp");
+  const skewed = new Date(Date.now() + 60_000).toISOString();
+  assert.deepEqual(measuredDrivers({ ...live!, timestamp: skewed }), { kp: 3.3, bz: -4, speed: 480 });
+});

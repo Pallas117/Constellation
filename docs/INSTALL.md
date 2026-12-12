@@ -14,9 +14,15 @@ reference is [`docs/api/openapi.json`](api/openapi.json) (OpenAPI 3.1). Anything
 - **State** lives in two SQLite files and local directories (section 8). No external database
   or cloud service is needed.
 - **Network**: outbound HTTPS only, to the public data providers: `services.swpc.noaa.gov`
-  (NOAA SWPC: L1 solar wind, GOES, Kp, Kyoto Dst), `vires.services` (ESA), `cdaweb.gsfc.nasa.gov`
+  (NOAA SWPC: L1 solar wind, GOES, Kp, Kyoto Dst), `kp.gfz.de` (GFZ Potsdam Kp, fallback and
+  cross-check), `vires.services` (ESA), `cdaweb.gsfc.nasa.gov`
   and `lasp.colorado.edu` (NASA MMS), `darts.isas.jaxa.jp` (JAXA ERG). No inbound port is needed;
   you choose who can reach the web app.
+
+**Where it runs.** Today the live copy runs on a Mac (Judith) through `scripts/ops/gauss-services.sh`. The always-on hub is a
+Linux VPS on the tailnet, set up by `scripts/ops/vps/bootstrap.sh`; moving the live data there is the cutover in
+[`scripts/ops/vps/README.md` §9](../scripts/ops/vps/README.md) (GAU-282). On the VPS the stores live under `/var/lib/gauss`
+and the settings in `/etc/gauss/hub.env`, not in the checkout.
 
 ## 2. Prerequisites
 

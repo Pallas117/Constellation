@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Train and evaluate the Kp 3-hour-ahead forecaster on NASA OMNI2 hourly data (GAU-113).
 
-  python3 ml/train/train_kp.py              train + evaluate -> candidate in ml/models/
-  python3 ml/train/train_kp.py --promote F  promote candidate file F, only if it passed the gate
+  python3 ml/train/train_kp.py              train + evaluate -> candidate in data/ml/ (untracked)
+  python3 ml/train/train_kp.py --promote F  copy candidate F into ml/models/ and point promoted.json
+                                            at it, only if it passed the gate (then open a PR)
   python3 ml/train/train_kp.py --skip-if-unchanged
                                             report the existing candidate instead of retraining when
                                             the data, training code and libraries are unchanged
@@ -10,12 +11,19 @@
 Time-ordered splits (no shuffling across time): train 2010-2019, validate 2020-2021,
 test 2022-2024. Training never promotes a model by itself (GAU-38 guardrail); promotion is
 an explicit step that refuses a candidate that failed the gate.
+
+Where files go (GAU-302): training writes candidates and their registry to an untracked,
+gitignored directory, $GAUSS_ML_MODELS_DIR (absolute path) or else <repo>/data/ml/, so the nightly
+run never dirties git-tracked files in the live deploy checkout. ml/models/ holds only promoted,
+reviewed models and is written by --promote alone.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -47,7 +55,31 @@ SPLITS: Dict[str, range] = {
 }
 SEEDS = (0, 1, 2, 3, 4)
 GATE_MAE_IMPROVEMENT = 0.05  # must beat persistence MAE by at least 5%
-REGISTRY = MODELS_DIR / "registry.json"
+REGISTRY = MODELS_DIR / "registry.json"  # promoted models only (git-tracked, reviewed in a PR)
+REPO_DIR = ML_DIR.parent
+CANDIDATES_ENV = "GAUSS_ML_MODELS_DIR"
+RESERVED_NAMES = ("registry.json", "promoted.json")
+
+
+def candidates_dir() -> Path:
+  """Where training writes candidates and their registry: never the git-tracked ml/models/ (GAU-302).
+
+  $GAUSS_ML_MODELS_DIR when set (must be absolute and outside ml/models/), else <repo>/data/ml/,
+  which .gitignore excludes.
+  """
+  raw = os.environ.get(CANDIDATES_ENV, "").strip()
+  path = Path(raw).expanduser() if raw else REPO_DIR / "data" / "ml"
+  if not path.is_absolute():
+    raise SystemExit(f"{CANDIDATES_ENV} must be an absolute path")
+  models = MODELS_DIR.resolve()
+  resolved = path.resolve()
+  if resolved == models or models in resolved.parents:
+    raise SystemExit(f"{CANDIDATES_ENV} must not point into ml/models/: only --promote writes there")
+  return path
+
+
+def candidate_registry() -> Path:
+  return candidates_dir() / "registry.json"
 
 
 def newell_vec(speed: np.ndarray, by: np.ndarray, bz: np.ndarray) -> np.ndarray:
@@ -213,18 +245,68 @@ def training_fingerprint(checksums: Dict[str, str], code: str) -> str:
   return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
-def already_trained(registry: Dict, version: str, fingerprint: str):
-  """The registry entry for this exact training, if its model file is still there."""
+def already_trained(registry: Dict, version: str, fingerprint: str, directory: Path = None):
+  """The candidate-registry entry for this exact training, if its model file is still there."""
   if not fingerprint:
     return None
+  directory = candidates_dir() if directory is None else directory
   for m in registry.get("models", []):
-    if m.get("version") == version and m.get("fingerprint") == fingerprint and (MODELS_DIR / m.get("file", "")).is_file():
+    if m.get("version") == version and m.get("fingerprint") == fingerprint and (directory / m.get("file", "")).is_file():
       return m
   return None
 
 
-def load_registry() -> Dict:
-  return json.loads(REGISTRY.read_text()) if REGISTRY.exists() else {"models": []}
+def load_registry(path: Path = None) -> Dict:
+  """A registry file (default: the candidate registry); empty when it doesn't exist yet."""
+  path = candidate_registry() if path is None else path
+  return json.loads(path.read_text()) if path.exists() else {"models": []}
+
+
+def write_registry(path: Path, registry: Dict) -> None:
+  path.parent.mkdir(parents=True, exist_ok=True)
+  tmp = path.with_name(path.name + ".tmp")
+  tmp.write_text(json.dumps(registry, indent=2) + "\n")
+  tmp.replace(path)  # atomic: a reader never sees half a registry
+
+
+def save_candidate(spec: Dict, fingerprint: str) -> Path:
+  """Write a trained spec and its registry entry to the candidate directory (never ml/models/)."""
+  directory = candidates_dir()
+  directory.mkdir(parents=True, exist_ok=True)
+  out = directory / f"{spec['version']}.json"
+  out.write_text(json.dumps(spec, separators=(",", ":")))
+  reg_path = directory / "registry.json"
+  registry = load_registry(reg_path)
+  for m in registry["models"]:
+    # Legacy entries recorded as "ready" without any data or model: say what they are.
+    if m.get("status") in ("ready", "bootstrap") and not m.get("metrics", {}).get("samples"):
+      m["status"] = "invalid-no-training-data"
+  trained_at = spec["training"]["trained_at"]
+  registry["models"] = [m for m in registry["models"] if m.get("version") != spec["version"]] + [{
+    "version": spec["version"],
+    "file": out.name,
+    "trained_at": trained_at,
+    "checked_at": trained_at,
+    "status": "candidate",
+    "fingerprint": fingerprint,
+    "gate": spec["gate"],
+    "metrics": {"test": spec["metrics"]["test"], "validation": spec["metrics"]["validation"]},
+  }]
+  write_registry(reg_path, registry)
+  return out
+
+
+def mark_checked(version: str) -> None:
+  """Stamp the candidate entry with this run's time, so "last learning run" means the last run,
+  not the last retrain (the nightly run skips retraining when nothing changed)."""
+  reg_path = candidate_registry()
+  registry = load_registry(reg_path)
+  for m in registry["models"]:
+    if m.get("version") == version:
+      m["checked_at"] = datetime.now(tz=timezone.utc).isoformat()
+  # The entry being checked moves last: readers take models[-1] as the latest run.
+  registry["models"].sort(key=lambda m: m.get("version") == version)
+  write_registry(reg_path, registry)
 
 
 def train(skip_if_unchanged: bool = False) -> None:
@@ -236,6 +318,7 @@ def train(skip_if_unchanged: bool = False) -> None:
   if skip_if_unchanged:
     done = already_trained(load_registry(), version, fingerprint)
     if done:
+      mark_checked(version)
       print(json.dumps({"version": version, "unchanged": True, "gate": done["gate"],
                         "test": done["metrics"]["test"]}, indent=2))
       return
@@ -298,53 +381,65 @@ def train(skip_if_unchanged: bool = False) -> None:
     },
   })
 
-  MODELS_DIR.mkdir(parents=True, exist_ok=True)
-  out = MODELS_DIR / f"{version}.json"
-  out.write_text(json.dumps(spec, separators=(",", ":")))
-  registry = load_registry()
-  for m in registry["models"]:
-    # Legacy entries recorded as "ready" without any data or model: say what they are.
-    if m.get("status") in ("ready", "bootstrap") and not m.get("metrics", {}).get("samples"):
-      m["status"] = "invalid-no-training-data"
-  registry["models"] = [m for m in registry["models"] if m.get("version") != version] + [{
-    "version": version,
-    "file": out.name,
-    "trained_at": spec["training"]["trained_at"],
-    "status": "candidate",
-    "fingerprint": fingerprint,
-    "gate": gate,
-    "metrics": {"test": t, "validation": metrics["validation"]},
-  }]
-  REGISTRY.write_text(json.dumps(registry, indent=2) + "\n")
+  out = save_candidate(spec, fingerprint)
   print(json.dumps({"version": version, "gate": gate, "test": t}, indent=2))
   return out
 
 
-def promote(file_name: str) -> None:
-  path = MODELS_DIR / Path(file_name).name
-  spec = json.loads(path.read_text())
+def promote(file_name: str) -> Path:
+  """Copy a gate-passing candidate into ml/models/, record it in the tracked registry and point
+  promoted.json at it. The only writer of ml/models/: commit the result in a reviewed PR."""
+  name = Path(file_name).name  # a bare name: no path from the command line is followed
+  if not name.endswith(".json") or name in RESERVED_NAMES:
+    raise SystemExit(f"refusing to promote {name!r}: not a model file")
+  source = candidates_dir() / name
+  if not source.is_file():
+    source = MODELS_DIR / name  # re-promoting a model that is already in ml/models/
+  if not source.is_file():
+    raise SystemExit(f"no candidate {name} in {candidates_dir()} or ml/models/")
+  spec = json.loads(source.read_text())
   if not spec.get("gate", {}).get("passed"):
     raise SystemExit(f"refusing to promote {spec.get('version')}: it did not pass the promotion gate")
   KpForecaster(spec)  # must load with this code's feature set
-  registry = load_registry()
+  path = MODELS_DIR / name
+  MODELS_DIR.mkdir(parents=True, exist_ok=True)
+  if source.resolve() != path.resolve():
+    shutil.copyfile(source, path)
+  cand_path = candidate_registry()
+  candidates = load_registry(cand_path)
+  entry = next((dict(m) for m in candidates["models"] if m.get("version") == spec["version"]), None) or {
+    "version": spec["version"],
+    "file": name,
+    "trained_at": spec.get("training", {}).get("trained_at"),
+    "gate": spec["gate"],
+    "metrics": {k: spec.get("metrics", {}).get(k) for k in ("test", "validation")},
+  }
+  entry.update(file=name, status="promoted")
+  entry.pop("checked_at", None)  # nightly bookkeeping stays out of the reviewed registry
+  registry = load_registry(REGISTRY)
   for m in registry["models"]:
     if m.get("status") == "promoted":
       m["status"] = "retired"
-    if m.get("version") == spec["version"]:
-      m["status"] = "promoted"
-  REGISTRY.write_text(json.dumps(registry, indent=2) + "\n")
+  registry["models"] = [m for m in registry["models"] if m.get("version") != spec["version"]] + [entry]
+  write_registry(REGISTRY, registry)
+  if cand_path.exists():
+    for m in candidates["models"]:
+      m["status"] = "promoted" if m.get("version") == spec["version"] else (
+        "retired" if m.get("status") == "promoted" else m.get("status"))
+    write_registry(cand_path, candidates)
   PROMOTED_POINTER.write_text(json.dumps({
     "file": path.name,
     "version": spec["version"],
     "promoted_at": datetime.now(tz=timezone.utc).isoformat(),
     "gate": spec["gate"],
   }, indent=2) + "\n")
-  print(f"promoted {spec['version']}")
+  print(f"promoted {spec['version']} -> ml/models/{name}; commit ml/models/ in a reviewed PR")
+  return path
 
 
 if __name__ == "__main__":
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-  parser.add_argument("--promote", metavar="FILE", help="promote a gate-passing candidate in ml/models/")
+  parser.add_argument("--promote", metavar="FILE", help="copy a gate-passing candidate (a file name in data/ml/) into ml/models/")
   parser.add_argument("--skip-if-unchanged", action="store_true",
                       help="don't retrain when this exact data, code and library set is already registered")
   args = parser.parse_args()

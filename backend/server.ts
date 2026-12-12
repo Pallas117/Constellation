@@ -73,12 +73,14 @@ import { EnvironmentHistory } from "./trust/environment.js";
 import { createEvidenceRouter } from "./trust/evidence-router.js";
 import { createFundingRouter } from "./funding/router.js";
 import { getL1Structures } from "./adapters/noaa-swpc.js";
+import { envNumber, envPort } from "./lib/env-number.js";
+import { fieldAges } from "./lib/data-flow.js";
 
 const app = express();
 const cyberTiger = new CyberTigerDaemon();
 // What the backend starts on boot; GAU-228 parks some of it on small hosts (backend/lib/boot-switches.ts).
 const switches = bootSwitches();
-const selfHealer = new SelfHealerAgent({ proxyPort: Number(process.env.PROXY_PORT ?? 3001) });
+const selfHealer = new SelfHealerAgent({ proxyPort: envPort(process.env.PROXY_PORT, 3001) });
 
 // Forward self-healer events into CyberTiger event stream for HUD visibility
 selfHealer.on("heal-event", (evt) => {
@@ -223,9 +225,9 @@ async function fetchMmsFromDb(
   return null;
 }
 
-async function currentTpms() {
+async function currentTpms(pipeline = worker.getPipelineLatency()) {
   return readTpms({
-    pipeline: worker.getPipelineLatency(),
+    pipeline,
     failedWrites: bedrock.failedWrites,
     rejectedPoints: bedrock.rejectedPoints,
     deadLettered: bedrock.deadLettered,
@@ -238,11 +240,16 @@ async function currentTpms() {
 
 app.get("/health", asyncRoute(async (_req, res) => {
   // Public: overall TPM status and the ids of red measures only, no values. GAU-122.
-  const tpms = await currentTpms();
+  // `ok` is liveness only (the guard and systemd restart on it): a NOAA outage must never flip it.
+  // `data` (GAU-301) says whether data flows and whose fault a gap is; its ages come from the same
+  // timestamps the public /api/feed/space-weather/latest point carries, so nothing new is exposed.
+  const pipeline = worker.getPipelineLatency();
+  const tpms = await currentTpms(pipeline);
   res.json({
     ok: true,
     timestamp: new Date().toISOString(),
     tpm: { status: overall(tpms), red: tpms.filter((t) => t.status === "red").map((t) => t.id) },
+    data: { verdict: pipeline.status, cause: selfHealer.dataFlow().cause, ageMs: fieldAges(worker.getLatestCanonical(), Date.now()) },
   });
 }));
 
@@ -752,11 +759,14 @@ trackLiveness(wsMmsRecon);
 
 type AuthedSocket = WebSocket & { auth?: AuthContext };
 
-let broadcastCount = 0;
+// One tick counter per topic: with a shared counter, SAT-mode throttling (every 3rd tick) could
+// starve one topic whenever the other was sent on interleaved ticks (bug sweep 2026-12-09 #6).
+const broadcastCounts = new Map<string, number>();
 
 function broadcast(wss: WebSocketServer, topic: string, payload: unknown): void {
   const link = linkGuardian.getStatus();
-  broadcastCount++;
+  const broadcastCount = (broadcastCounts.get(topic) ?? 0) + 1;
+  broadcastCounts.set(topic, broadcastCount);
 
   // Satellite (SAT) Mode Throttling: Only broadcast every 3rd tick (~3s frequency) to save bandwidth
   if (link.mode === "SAT" && broadcastCount % 3 !== 0) {
@@ -813,6 +823,10 @@ wsMmsRecon.on("connection", (socket: AuthedSocket, _req: http.IncomingMessage, a
 
 const worker = new IngestionWorker(
   (result: IngestionTickResult) => {
+    // GAU-301: feed the watchdog (L1 ticks, L2 bedrock writes, L3 forecast) so it can tell our stall from an upstream gap.
+    selfHealer.notifyCanonicalTick({ verdict: result.pipeline?.status, upstreamFailing: result.upstreamFailing });
+    if (result.persisted) selfHealer.notifyBedrockWrite();
+    if (result.anomalyForecast) selfHealer.notifyForecast(result.anomalyForecast);
     if (result.canonicalPoint) {
       broadcast(wsSpaceWeather, "space-weather", result.canonicalPoint);
     }
@@ -835,7 +849,7 @@ selfHealer.register({
   },
 });
 
-const swapIntervalMs = Number(process.env.SWAP_BALANCE_INTERVAL_MS ?? 45_000);
+const swapIntervalMs = envNumber(process.env.SWAP_BALANCE_INTERVAL_MS, 45_000, { min: 1_000 });
 let swapInterval: NodeJS.Timeout | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 let stopRetention: (() => void) | null = null;
@@ -843,7 +857,7 @@ let backendStarted = false;
 
 export async function startBackend(options?: { host?: string; port?: number }): Promise<{ app: express.Express; server: http.Server; host: string; port: number }> {
   const host = (options?.host ?? ((process.env.PROXY_HOST ?? "127.0.0.1").trim())) || "127.0.0.1";
-  const port = options?.port ?? Number(process.env.PROXY_PORT ?? 3001);
+  const port = options?.port ?? envPort(process.env.PROXY_PORT, 3001);
 
   if (server.listening) {
     const address = server.address();

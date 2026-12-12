@@ -405,6 +405,7 @@
               "dstDerivedFrom": { "type": "array", "items": { "type": "string" }, "description": "Fields dst was derived from; empty when measured" },
               "kpKind": { "enum": ["estimated-1m", "planetary-3h"], "description": "estimated-1m is current; planetary-3h lags up to 3 h" },
               "kpObservedAt": { "type": ["string", "null"], "format": "date-time", "description": "When the Kp value was observed, UTC" },
+              "kpAsOf": { "type": ["string", "null"], "format": "date-time", "description": "Newest NOAA running-estimate minute while it is updating: the Kp value is current as of then, UTC (GAU-293)" },
               "dstObservedAt": { "type": ["string", "null"], "format": "date-time", "description": "Hour of the measured Kyoto Dst; absent when dst is modelled" }
             }
           },
@@ -679,7 +680,7 @@
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 128,
-            "description": "A processor radiation profile from backend/trust/profiles.ts (gauss.processor-profiles/0.2): nvidia-jetson-tx2, nvidia-jetson-xavier-nx, nvidia-jetson-agx-xavier-industrial, nvidia-jetson-orin-nx. nvidia-jetson-agx-orin and nvidia-h100 are known but have no published test data (MISSING), so they give an unknown upsetRisk that says so. Any other id gives an unknown upsetRisk, not an error."
+            "description": "A processor radiation profile from backend/trust/profiles.ts (gauss.processor-profiles/0.3): nvidia-jetson-tx2, nvidia-jetson-xavier-nx, nvidia-jetson-agx-xavier-industrial, nvidia-jetson-orin-nx, nvidia-jetson-agx-orin. nvidia-h100 is known but has no published test data (MISSING), so it gives an unknown upsetRisk that says so. Any other id gives an unknown upsetRisk, not an error."
           },
           "modelArtifact": {
             "oneOf": [{ "$ref": "#/components/schemas/ModelArtifact" }, { "type": "null" }],
@@ -939,9 +940,30 @@
       },
       "Health": {
         "type": "object",
-        "required": ["ok", "timestamp", "tpm"],
+        "required": ["ok", "timestamp", "tpm", "data"],
         "properties": {
-          "ok": { "const": true, "description": "Always true when the process answers" },
+          "ok": { "const": true, "description": "Always true when the process answers (liveness only; an upstream outage never changes it)" },
+          "data": {
+            "type": "object",
+            "required": ["verdict", "cause", "ageMs"],
+            "description": "Data flow (GAU-301). Ages come from the timestamps the public latest point already carries.",
+            "properties": {
+              "verdict": { "enum": ["fresh", "degraded", "stale", "stalled"], "description": "Pipeline verdict (backend/lib/pipeline-timing.ts)" },
+              "cause": { "enum": ["ours", "upstream", null], "description": "ours: our ingest loop or bedrock writes stalled (reset, bounded, and alerted). upstream: fetches failing or upstream data old (notice only, never a restart). null: nothing to report or too early to tell." },
+              "ageMs": {
+                "type": "object",
+                "required": ["l1", "xray", "particles", "kp", "dst"],
+                "description": "Age in ms of the newest measurement behind each field; null when unknown or expired",
+                "properties": {
+                  "l1": { "type": ["integer", "null"] },
+                  "xray": { "type": ["integer", "null"] },
+                  "particles": { "type": ["integer", "null"] },
+                  "kp": { "type": ["integer", "null"] },
+                  "dst": { "type": ["integer", "null"] }
+                }
+              }
+            }
+          },
           "timestamp": { "type": "string", "format": "date-time", "description": "Server time, UTC" },
           "tpm": {
             "type": "object",

@@ -51,7 +51,7 @@ export interface ScaleReading {
 
 /** One input sense-check (GAU-136); mirrors backend/types.ts. */
 export interface SenseCheck {
-  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales";
+  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales" | "kp-gfz-crosscheck";
   /** "unknown" when there was nothing current to check, never "pass". */
   status: "pass" | "flag" | "unknown";
   reason: string;
@@ -81,6 +81,8 @@ export interface XrayReading {
   flareClass: string;
   satellite: string | null;
   timestamp: string;
+  /** "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: 'primary' | 'secondary';
 }
 
 export interface NoaaAlert {
@@ -127,7 +129,12 @@ export interface CanonicalSpaceWeatherPoint {
     kp: number | null;
     dst: number;
     kpKind?: "estimated-1m" | "planetary-3h";
+    /** Publisher of kp: absent or "noaa-swpc" for NOAA SWPC, "gfz-potsdam" for the GFZ fallback (GAU-301). */
+    kpSource?: "noaa-swpc" | "gfz-potsdam";
+    kpGfzStatus?: "pre" | "def" | null;
     kpObservedAt?: string | null;
+    /** Newest NOAA running-estimate minute while it is updating: Kp is current as of then (GAU-293). */
+    kpAsOf?: string | null;
     dstObservedAt?: string | null;
   };
   /** Values not measured as published, with the method and inputs (GAU-63). */
@@ -142,7 +149,7 @@ export interface CanonicalSpaceWeatherPoint {
   };
   alerts: {
     /** Bz-driven geomagnetic nowcast. */
-    stormTier: "quiet" | "watch" | "warning" | "severe";
+    stormTier: "unknown" | "quiet" | "watch" | "warning" | "severe";
     reason: string;
     /** NOAA S-scale from GOES ≥10 MeV protons: the radiation stream (bit errors, detector hits). */
     radiation?: ScaleReading;
@@ -266,4 +273,6 @@ export interface ParticleReading {
   energy: string;
   satellite: string | null;
   timestamp: string;
+  /** "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: 'primary' | 'secondary';
 }

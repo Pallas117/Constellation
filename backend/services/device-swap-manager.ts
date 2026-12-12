@@ -1,4 +1,5 @@
 import { bedrock } from "../lib/local-db.js";
+import { envNumber } from "../lib/env-number.js";
 import { listDevices, updateDeviceStatus } from "./device-registry.js";
 import type { DeviceRecord, DeviceSwapAssignment } from "../types.js";
 
@@ -8,9 +9,9 @@ export interface SwapRequest {
   thermalThresholdC?: number;
 }
 
-const DEFAULT_THERMAL_THRESHOLD = Number(process.env.DEVICE_SWAP_THERMAL_THRESHOLD_C ?? 70);
-const DEFAULT_COMPUTE_LOAD = Number(process.env.DEVICE_SWAP_DEFAULT_COMPUTE_PERCENT ?? 70);
-const DEFAULT_POWER_BUDGET = Number(process.env.DEVICE_SWAP_DEFAULT_POWER_W ?? 120);
+const DEFAULT_THERMAL_THRESHOLD = envNumber(process.env.DEVICE_SWAP_THERMAL_THRESHOLD_C, 70, { min: 0, max: 150 });
+const DEFAULT_COMPUTE_LOAD = envNumber(process.env.DEVICE_SWAP_DEFAULT_COMPUTE_PERCENT, 70, { min: 0, max: 100 });
+const DEFAULT_POWER_BUDGET = envNumber(process.env.DEVICE_SWAP_DEFAULT_POWER_W, 120, { min: 0 });
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));

@@ -113,6 +113,8 @@ message XrayReading {
   optional string flare_class = 3;
   optional string satellite = 4;
   optional string timestamp = 5;
+  // "primary" or "secondary": the SWPC GOES product the value came from (GAU-301).
+  optional string role = 6;
 }
 
 // Integral flux, particles cm^-2 s^-1 sr^-1 (pfu for protons).
@@ -121,6 +123,8 @@ message ParticleReading {
   optional string energy = 2;
   optional string satellite = 3;
   optional string timestamp = 4;
+  // "primary" or "secondary": the SWPC GOES product the value came from (GAU-301).
+  optional string role = 5;
 }
 
 message NoaaAlert {
@@ -155,6 +159,8 @@ message DensityDisagreement {
   optional double reference_density = 4;
   optional double ratio = 5;
   optional double minutes = 6;
+  // True when the operational spacecraft is the outlier; false when the reference is (GAU-293).
+  optional bool active_is_outlier = 7;
 }
 
 message CanonicalPoint {
@@ -196,6 +202,12 @@ message CanonicalPoint {
     optional string kp_kind = 5;
     optional string kp_observed_at = 6;
     optional string dst_observed_at = 7;
+    // Publisher of kp: absent or "noaa-swpc", or "gfz-potsdam" for the GFZ fallback (GAU-301).
+    optional string kp_source = 8;
+    // GFZ status of a GFZ kp: "pre" (nowcast) or "def" (definitive).
+    optional string kp_gfz_status = 9;
+    // Newest running-estimate minute while it is updating: kp is current as of then (GAU-293).
+    optional string kp_as_of = 10;
   }
   Indices indices = 8;
 

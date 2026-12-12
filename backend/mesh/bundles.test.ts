@@ -254,3 +254,16 @@ test("two devices exchange a sealed bundle and a receipt through the hub routes"
     assert.equal((await fetch(`${base}/bundles`, auth(judith))).status, 401);
   });
 });
+
+test("an expired bundle is never served or acked, even before list() sweeps (bug sweep 2026-12-09 #7)", () => {
+  let now = FIXTURE_NOW;
+  const store = new BundleStore(null, () => now);
+  const enrolled = (d: string) => d === "judith" || d === "ground-1";
+  const chunk = fixture("file-chunk.bundle");
+  const id = manifest.bundles.find((b) => b.file === "file-chunk.bundle")!.id!;
+  assert.equal(store.put("judith", chunk, enrolled).ok, true);
+  assert.deepEqual(store.get("ground-1", id), chunk);
+  now = new Date(FIXTURE_NOW.getTime() + 72 * 3_600_000); // past the 48 h lifetime
+  assert.equal(store.get("ground-1", id), null);
+  assert.equal(store.ack("ground-1", id), false);
+});

@@ -90,6 +90,51 @@ test("profiles: Gauss's own checks of the Orin NX tables hold (GAU-58)", () => {
   assert.equal(hi12.toPrecision(3), "1.05e-9");
 });
 
+test("profiles: the AGX Orin values reproduce Slater et al. Tables 1–2 (σ × fluence = printed events; zero-event rows are 1/fluence upper limits) (GAU-58, GAU-245)", () => {
+  const agx = findProfile("nvidia-jetson-agx-orin")!;
+  assert.deepEqual(agx.campaigns.map((c) => c.energyMeV), [200, 100]);
+  for (const c of agx.campaigns) {
+    assert.equal(c.url, "https://doi.org/10.1109/REDW61050.2023.10265818");
+    assert.equal(c.particle, "proton");
+    assert.match(c.facility, /^ProNova Solutions Proton Center/);
+  }
+  // Event counts as printed in Tables 1 (data errors) and 2 (SEFIs), 200 MeV then 100 MeV, row by row.
+  const printed = [
+    [28, 18, 0, 3, 8, 0, 10, 0, 10],
+    [5, 34, 0, 3, 7, 0, 10, 0, 10],
+  ];
+  agx.campaigns.forEach((c, i) => {
+    c.results.forEach((r, j) => {
+      assert.equal(r.unit, "cm²/device");
+      assert.equal(r.range, null, "the tables print no spread");
+      const n = printed[i][j];
+      assert.ok(r.events.startsWith(`${n}`), `${c.energyMeV} MeV ${r.condition} ${r.effect}: ${n} events`);
+      if (n === 0) {
+        assert.equal(r.upperLimit, true);
+        // The paper's upper limit is 1 / fluence (3 significant figures).
+        assert.ok(Math.abs(r.value * r.fluence! - 1) < 0.005, `${r.condition}: upper limit = 1/fluence`);
+        assert.match(r.events, /63% one-sided limit; the 95% limit is /);
+      } else {
+        assert.equal(r.upperLimit, undefined);
+        assert.ok(Math.abs(r.value * r.fluence! - n) <= 0.005 * n, `${c.energyMeV} MeV ${r.condition} ${r.effect}: σ × fluence ${(r.value * r.fluence!).toFixed(3)} = ${n}`);
+      }
+    });
+  });
+  // Table 2's Total rows (200 MeV: 11, 10, 10; 100 MeV: 10, 10, 10) = app crash + OS related per configuration.
+  const totals = agx.campaigns.map((c, i) =>
+    ["Sobel", "Sobel with NFS", "Sobel with NFS and SMM"].map((cfg) =>
+      c.results.reduce((a, r, j) => a + (r.effect === "SEFI" && r.condition.startsWith(`${cfg},`) ? printed[i][j] : 0), 0),
+    ),
+  );
+  assert.deepEqual(totals, [[11, 10, 10], [10, 10, 10]]);
+  // Hand check: 95% one-sided zero-event limit for 2.33e10 p/cm² is −ln 0.05 / 2.33e10 = 1.29e-10 cm².
+  assert.match(agx.campaigns[0].results[2].events, /95% limit is 1\.29e-10 cm²\/device/);
+  const band = upsetRiskField("nvidia-jetson-agx-orin", quiet, FETCHED);
+  assert.deepEqual(band.value?.effects, ["SDC", "SEFI"]);
+  assert.match(band.value!.uncertainty, /power mode used in the beam test is not stated/);
+  assert.match(band.source, /200 MeV protons \| .*100 MeV protons/);
+});
+
 test("profiles: a profile without a cited source, or without proton data, is never used (GAU-58)", () => {
   const base = PROFILES[0];
   const uncited: ProcessorProfile = { ...base, id: "uncited", campaigns: base.campaigns.map((c) => ({ ...c, url: "" })) };

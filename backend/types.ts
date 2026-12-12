@@ -7,6 +7,7 @@ export type DataSource =
   | "goes-swpc"
   | "glotec-swpc"
   | "kyoto-dst"
+  | "gfz-kp"
   | "model-nowcast"
   | "synthetic-nowcast";
 
@@ -103,6 +104,12 @@ export interface DensityDisagreement {
   referenceDensity: number;
   ratio: number;
   minutes: number;
+  /**
+   * True when the operational spacecraft is the odd one out: it disagrees with every other
+   * spacecraft that could be compared (with only one other, there is no tie-breaker, so true).
+   * False when another spacecraft agrees with it and `reference` is the outlier (GAU-293).
+   */
+  activeIsOutlier?: boolean;
 }
 
 export interface CanonicalSpaceWeatherPoint {
@@ -151,6 +158,15 @@ export interface CanonicalSpaceWeatherPoint {
     /** "estimated-1m" (current) or "planetary-3h" (lags up to 3 h). */
     kpKind?: "estimated-1m" | "planetary-3h";
     kpObservedAt?: string | null;
+    /** Publisher of kp: absent or "noaa-swpc" for NOAA SWPC, "gfz-potsdam" for the GFZ fallback (GAU-301). */
+    kpSource?: "noaa-swpc" | "gfz-potsdam";
+    /** GFZ status of a GFZ kp: "pre" (nowcast) or "def" (definitive). */
+    kpGfzStatus?: "pre" | "def" | null;
+    /**
+     * Newest NOAA running-estimate minute while it is updating: the Kp value is current as of then (GAU-293).
+     * kpObservedAt stays the interval start for a completed Kp; judge "is Kp current" by this when present.
+     */
+    kpAsOf?: string | null;
     /** Hour of the measured Kyoto Dst; absent when dst is modelled. */
     dstObservedAt?: string | null;
   };
@@ -166,7 +182,7 @@ export interface CanonicalSpaceWeatherPoint {
   };
   alerts: {
     /** Bz-driven geomagnetic nowcast (mhd-nowcast stormTier). */
-    stormTier: "quiet" | "watch" | "warning" | "severe";
+    stormTier: "unknown" | "quiet" | "watch" | "warning" | "severe";
     reason: string;
     /** NOAA S-scale from GOES ≥10 MeV protons: the radiation stream (bit errors, detector hits). */
     radiation?: ScaleReading;
@@ -271,7 +287,7 @@ export interface DerivedField {
 }
 
 export interface SenseCheck {
-  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales";
+  id: "l1-field-magnitude" | "l1-plasma-tracking" | "goes-proton-spectrum" | "goes-proton-channels" | "goes-xray" | "noaa-scales" | "kp-gfz-crosscheck";
   /** "unknown" when there was nothing current to check, never "pass". */
   status: "pass" | "flag" | "unknown";
   reason: string;
@@ -315,6 +331,8 @@ export interface XrayReading {
   satellite: string | null;
   /** Measurement time (UTC). */
   timestamp: string;
+  /** SWPC product the value came from: "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: GoesRole;
 }
 
 export interface NoaaAlert {
@@ -332,7 +350,12 @@ export interface ParticleReading {
   satellite: string | null;
   /** Measurement time (UTC). */
   timestamp: string;
+  /** SWPC product the value came from: "secondary" when the primary GOES product was missing or stale (GAU-301). */
+  role?: GoesRole;
 }
+
+/** SWPC publishes each GOES product for a primary and a secondary satellite (json/goes/{primary,secondary}/). */
+export type GoesRole = "primary" | "secondary";
 
 export interface SourceStatus {
   source: DataSource;
@@ -430,5 +453,9 @@ export interface IngestionTickResult {
   } | null;
   anomalyForecast?: AnomalyForecastResponse | null;
   pipeline?: PipelineLatencySnapshot;
+  /** The point reached bedrock this tick (false: write failed, or a replay that never persists). GAU-301. */
+  persisted?: boolean;
+  /** Some upstream fetch is in a failure run (backoff) at the end of this tick. GAU-301. */
+  upstreamFailing?: boolean;
 }
 

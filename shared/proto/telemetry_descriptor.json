@@ -663,6 +663,11 @@
                   "oneof": [
                     "timestamp"
                   ]
+                },
+                "_role": {
+                  "oneof": [
+                    "role"
+                  ]
                 }
               },
               "fields": {
@@ -700,6 +705,13 @@
                   "options": {
                     "proto3_optional": true
                   }
+                },
+                "role": {
+                  "type": "string",
+                  "id": 6,
+                  "options": {
+                    "proto3_optional": true
+                  }
                 }
               }
             },
@@ -723,6 +735,11 @@
                 "_timestamp": {
                   "oneof": [
                     "timestamp"
+                  ]
+                },
+                "_role": {
+                  "oneof": [
+                    "role"
                   ]
                 }
               },
@@ -751,6 +768,13 @@
                 "timestamp": {
                   "type": "string",
                   "id": 4,
+                  "options": {
+                    "proto3_optional": true
+                  }
+                },
+                "role": {
+                  "type": "string",
+                  "id": 5,
                   "options": {
                     "proto3_optional": true
                   }
@@ -965,6 +989,11 @@
                   "oneof": [
                     "minutes"
                   ]
+                },
+                "_activeIsOutlier": {
+                  "oneof": [
+                    "activeIsOutlier"
+                  ]
                 }
               },
               "fields": {
@@ -1006,6 +1035,13 @@
                 "minutes": {
                   "type": "double",
                   "id": 6,
+                  "options": {
+                    "proto3_optional": true
+                  }
+                },
+                "activeIsOutlier": {
+                  "type": "bool",
+                  "id": 7,
                   "options": {
                     "proto3_optional": true
                   }
@@ -1343,6 +1379,21 @@
                       "oneof": [
                         "dstObservedAt"
                       ]
+                    },
+                    "_kpSource": {
+                      "oneof": [
+                        "kpSource"
+                      ]
+                    },
+                    "_kpGfzStatus": {
+                      "oneof": [
+                        "kpGfzStatus"
+                      ]
+                    },
+                    "_kpAsOf": {
+                      "oneof": [
+                        "kpAsOf"
+                      ]
                     }
                   },
                   "fields": {
@@ -1389,6 +1440,27 @@
                     "dstObservedAt": {
                       "type": "string",
                       "id": 7,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpSource": {
+                      "type": "string",
+                      "id": 8,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpGfzStatus": {
+                      "type": "string",
+                      "id": 9,
+                      "options": {
+                        "proto3_optional": true
+                      }
+                    },
+                    "kpAsOf": {
+                      "type": "string",
+                      "id": 10,
                       "options": {
                         "proto3_optional": true
                       }

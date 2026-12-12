@@ -32,7 +32,7 @@ if [ "$report" = 1 ] && [ -z "$(git branch -r --contains "$sha" 2>/dev/null)" ];
   exit 2
 fi
 
-log=$(mktemp -t argo-ci)
+log=$(mktemp "${TMPDIR:-/tmp}/argo-ci.XXXXXX")
 trap 'rm -f "$log"' EXIT
 start=$(date +%s)
 bash ./check.sh 2>&1 | tee "$log"

@@ -112,6 +112,46 @@ mapping that names a missing column, or gives only some of latDeg/lonDeg/altKm, 
 whole file with the reason, before anything is judged. Check the mapping on the first rows
 before the full run.
 
+### Yamcs CSV exports (part of GAU-14)
+
+A customer on Yamcs can export the parameter archive to CSV and send that file; Gauss reads it
+offline (no network, no Yamcs credentials) with a mapping of schema
+`gauss.yamcs-csv-mapping/0.1`, `"format": "yamcs-csv"`. The CLI picks the reader from the
+mapping, so the command in step 5 is unchanged. Example (synthetic fixture):
+`backend/trust/fixtures/yamcs-synthetic-mapping.json`, adapter `backend/trust/ingest-yamcs.ts`.
+
+```json
+{
+  "schema": "gauss.yamcs-csv-mapping/0.1",
+  "id": "acme-yamcs",
+  "version": "1.0.0",
+  "format": "yamcs-csv",
+  "parameters": {
+    "/acme/ai/label": "output",
+    "/acme/ai/confidence": "confidence",
+    "/acme/ai/model": "modelId"
+  },
+  "constants": { "spacecraftId": "ACME-1" }
+}
+```
+
+- `parameters` maps each Yamcs parameter, by its exact header name (normally the fully qualified
+  name), to a record field. Several parameters may feed `output`; every other field takes one.
+  The other generic rules apply (spacecraftId and modelId need a parameter or a constant).
+- Time: the generation-time column is found by name ("Generation Time", "generationTime",
+  "gentime", any case). A file with only a reception time is rejected unless the mapping sets
+  `allowReceptionTime: true`, and the customer agrees that ground reception time stands for the
+  inference time (the report then warns). For any other header, such as a bare "Time", set
+  `timeColumn` to the exact name once the customer confirms which time it holds.
+- An empty cell is missing: confidence absent, output value null, no position. Nothing is
+  filled in. A partly empty position rejects the row.
+- Columns not in the mapping are ignored and listed in a warning; a mapped parameter that is
+  missing or repeated in the header fails the whole file.
+- Rejected rows give their row number and their line in the file (the CLI prints both; the
+  pack keeps the row number).
+- UNVERIFIED: the header names above have not been checked against a real Yamcs export; they
+  vary by Yamcs version and export path. Check the customer's first rows before the full run.
+
 ## 5. Run the ingest
 
 ```bash

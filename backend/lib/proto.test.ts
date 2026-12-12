@@ -32,7 +32,7 @@ const full: Full<CanonicalSpaceWeatherPoint> = {
     speed: 512.4,
     dynamicPressure: 2.98,
   },
-  densityCheck: { spacecraft: "DSCOVR", density: 30.2, reference: "ACE", referenceDensity: 6.1, ratio: 4.95, minutes: 42 },
+  densityCheck: { spacecraft: "DSCOVR", density: 30.2, reference: "ACE", referenceDensity: 6.1, ratio: 4.95, minutes: 42, activeIsOutlier: true },
   source: "noaa-swpc",
   rho: 6.8,
   velocity: { x: -511.9, y: 12.25, z: -3.5, magnitude: 512.4 },
@@ -46,6 +46,9 @@ const full: Full<CanonicalSpaceWeatherPoint> = {
     dstDerivedFrom: ["solarWind.speed", "magneticField.z", "solarWind.dynamicPressure"],
     kpKind: "estimated-1m",
     kpObservedAt: "2026-10-31T03:59:00Z",
+    kpSource: "gfz-potsdam",
+    kpGfzStatus: "pre",
+    kpAsOf: "2026-10-31T03:59:00Z",
     dstObservedAt: "2026-10-31T03:00:00Z",
   },
   derived: [{ field: "velocity", method: "gse-from-speed-angles", derivedFrom: ["speed", "lon", "lat"] }],
@@ -58,7 +61,7 @@ const full: Full<CanonicalSpaceWeatherPoint> = {
     geomagnetic: scale("G2", "planetary Kp 6"),
     radioBlackout: scale("R2", "GOES 0.1-0.8 nm 5.1e-5 W m^-2"),
   },
-  xray: { value: 5.1e-5, band: "0.1-0.8nm", flareClass: "M5.1", satellite: "GOES-19", timestamp: "2026-10-31T03:59:00Z" },
+  xray: { value: 5.1e-5, band: "0.1-0.8nm", flareClass: "M5.1", satellite: "GOES-19", timestamp: "2026-10-31T03:59:00Z", role: "secondary" },
   ionosphere: {
     source: "glotec-swpc",
     observedAt: "2026-10-31T03:45:00.000Z",
@@ -78,8 +81,8 @@ const full: Full<CanonicalSpaceWeatherPoint> = {
   noaaAlerts: [{ productId: "K06W", issuedAt: "2026-10-31T02:10:00Z", headline: "WARNING: Geomagnetic K-index of 6 expected" }],
   quality: { outlier: true, stale: false, interpolated: true, extrapolated: false, lowConfidence: true, tier: 1 },
   particles: {
-    protons: { value: 152.5, energy: ">=10 MeV", satellite: "GOES-19", timestamp: "2026-10-31T03:55:00Z" },
-    electrons: { value: 1250.75, energy: ">=2 MeV", satellite: "GOES-19", timestamp: "2026-10-31T03:55:00Z" },
+    protons: { value: 152.5, energy: ">=10 MeV", satellite: "GOES-19", timestamp: "2026-10-31T03:55:00Z", role: "secondary" },
+    electrons: { value: 1250.75, energy: ">=2 MeV", satellite: "GOES-18", timestamp: "2026-10-31T03:55:00Z", role: "primary" },
   },
   uncertainty: {
     speed: { lower: 498.1, upper: 526.7, sigma: 7.15 },

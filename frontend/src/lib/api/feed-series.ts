@@ -93,10 +93,12 @@ export interface Bucketed {
  * Bucket width is a whole number of minutes; returns it for the chart label.
  */
 export function bucketMeans<T extends Timestamped>(
-  series: readonly T[],
+  input: readonly T[],
   pick: (p: T) => Record<string, number>,
   maxBuckets = 720,
 ): { buckets: Bucketed[]; bucketMs: number } {
+  // A point with an unparseable time would make `first` or the span NaN and empty the chart.
+  const series = input.filter((p) => Number.isFinite(time(p)));
   if (series.length === 0) return { buckets: [], bucketMs: 60_000 };
   const first = time(series[0]);
   const span = time(series[series.length - 1]) - first;

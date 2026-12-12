@@ -17,6 +17,7 @@ NASA SP-2016-6105 Rev 2), [WORKTREE_ARCHITECTURE.md](WORKTREE_ARCHITECTURE.md) (
  ────────────────                 ──────────                                    ──────────────────
  NOAA SWPC / RTSW (L1) ─┐   ┌──────────────────────────────────────────────┐
  Kyoto Dst ─────────────┤   │ backend (Express 4 + ws, Node 26, :3001)     │◄── browser: frontend (Vite/React/r3f)
+ GFZ Potsdam Kp ────────┤   │                                              │
  GOES particles ────────┼──►│  ingest worker → canonical feed → bedrock    │       served on :8080, same-origin /api
  SWPC products ─────────┤   │  API_POLICY (RBAC) · better-auth · CyberTiger│◄── org API keys: /api/v1 data API
  ESA HAPI (Swarm) ──────┤   │  trust records · evidence packs · mesh hub   │◄── Argo agents: /api/mesh (device token)
@@ -25,6 +26,12 @@ NASA SP-2016-6105 Rev 2), [WORKTREE_ARCHITECTURE.md](WORKTREE_ARCHITECTURE.md) (
                             gauss-brain memory sidecar   ml infer server
                             (/api/rag, GAUSS_MEMORY_URL)  (ml/infer, LOCAL_INFER_URL)
 ```
+
+Source redundancy (GAU-301): GOES values fall back from SWPC's primary-satellite products to the
+secondary satellite's (same host) when the primary is missing or stale, labelled per value; Kp falls
+back from NOAA SWPC to GFZ Potsdam (kp.gfz.de, CC BY 4.0), which also cross-checks NOAA's completed
+Kp: a disagreement over 1 Kp unit lowers confidence, never an alert tier. L1 solar wind is still
+NOAA SWPC only (FMEA FM-31).
 
 Runtimes: Node 26 (`frontend/`, `backend/`, `shared/`, `scripts/`), Go standard library
 (`tools/argo/`), Python (`ml/`), Cloudflare Worker (`website/`). The C++ MHD core
@@ -101,7 +108,7 @@ WebSockets: `/ws/feed/space-weather`, `/ws/feed/mms-reconnection` (`backend/lib/
 Pending, not on main yet: canonical-telemetry validation at the sink (GAU-244, PR #277).
 
 ### 3.4 Trust records and evidence (`backend/trust/`)
-Customer inference logs (CSV/JSON/JSONL) → `ingestLog` (`ingest.ts`, mappings in `mappings/`) →
+Customer inference logs (CSV/JSON/JSONL; Yamcs CSV exports through `ingest-yamcs.ts`) → `ingestLog` (`ingest.ts`, mappings in `mappings/`) →
 `buildTrustRecord` (`record.ts`) over an `EnvironmentHistory` (`environment.ts`; replay from
 `backend/replay/` or the live feed; `orbit.ts` L-shell, `saa.ts` SAA flag) → `buildEvidencePack`
 (`evidence.ts`, PDF via `evidence-pdf.ts`) → Ed25519 signing (`signing.ts`, keys unlocked by

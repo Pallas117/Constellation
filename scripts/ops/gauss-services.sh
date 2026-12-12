@@ -11,12 +11,15 @@
 #   scripts/ops/gauss-services.sh tailnet on|off           share Gauss on your tailnet only (tailscale serve)
 #   scripts/ops/gauss-services.sh awake setup|on|off       keep running with the lid closed (setup: once, asks for sudo)
 #   scripts/ops/gauss-services.sh restart                  restart services
+#   scripts/ops/gauss-services.sh stop                     stop the backend and site and keep them stopped (also after a reboot); the guard, memory service, Argo and nightly job keep running
+#   scripts/ops/gauss-services.sh start                    undo stop: load the backend and site again and wait for /health
 #   scripts/ops/gauss-services.sh uninstall                unload + remove agents
 #   scripts/ops/gauss-services.sh dev <checkout-dir>        run a dev/R&D checkout beside live (:3101 API, :5174 site)
 #   scripts/ops/gauss-services.sh fallback prepare <dir> [sha]|on|off|status   cold-standby last-known-good build
 #   scripts/ops/gauss-services.sh deploy <commit> [fallback-dir] [--emergency <reason>] [--no-fallback]   switch live to <commit>; rolls back by itself if it doesn't come up
 #   scripts/ops/gauss-services.sh gates record <checkout-dir>|list   run the five gates on a clean checkout; deploy needs a passing record
-#   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit>   hand a gate run to the queue; the session can then be archived
+#   scripts/ops/gauss-services.sh gates record --from-box <commit>   queue a deploy record from the gatebox's full gate (a commit on origin/main; nothing heavy runs here)
+#   scripts/ops/gauss-services.sh gates enqueue <checkout-dir>|<commit> [--from-box]   hand a gate run to the queue; the session can then be archived
 #   scripts/ops/gauss-services.sh gates queue | priority <pr|sha> front|back | waiting   see/reorder the train, list passes waiting for a person
 #   scripts/ops/gauss-services.sh gates result <checkout-dir>|<commit>|status   the queue's one-line result (exit 0 passed, 1 failed, 3 queued)
 #   scripts/ops/gauss-services.sh gates why <commit>       why that commit's gate failed: what failed by name, the known cause and its fix
@@ -137,6 +140,7 @@ WATCH_KICKS="$WATCH_DIR/watch-kicks"         # "<label> <epoch>" per watchdog re
 WATCH_MAX_KICKS=3
 DEPLOY_LOCK="$WATCH_DIR/deploying" # held by deploy; the guard leaves the services alone meanwhile
 DEPLOY_WAIT="${GAUSS_DEPLOY_WAIT:-90}" # seconds a deploy waits for the services to come up
+STOPPED="$WATCH_DIR/services-stopped" # written by `stop` (GAU-282 cutover): the guard, deploy and failover leave the services down
 DEPLOY_HISTORY="$WATCH_DIR/deploy-history.jsonl" # every deploy and rollback; never rotated (a line per deploy)
 DEPLOY_EMERGENCY="" # set by `deploy --emergency <reason>`
 CARRY_CHECKOUT_SCRIPT="" # private snapshot retained across activation and rollback
@@ -204,7 +208,8 @@ limited() { # limited <seconds> <command...>: run it in its own process group; p
 # Gatebox (GAU-207 sizing, GAU-223): an Oracle Always Free VM on the tailnet runs the Linux-portable
 # gates (npm ci, npm test, quality:full, build) on the exact commit, fetched from public GitHub, through
 # the gate user's forced command (scripts/ops/gatebox/cloud-init.yaml). The ops tests and the VCRM need
-# macOS, so a deploy record still comes from this Mac; the gatebox screens first, so a commit that fails
+# macOS, so a deploy record comes from this Mac, or from the gatebox's full gate with merge and ops trust
+# (`--from-box`, below); the gatebox screens first, so a commit that fails
 # there is FAILED without taking this Mac's memory (16 of 70 guarded gate runs failed, 29 Oct-5 Nov,
 # `argo scale`). Off unless a host is set: GAUSS_GATEBOX or one line in $WATCH_DIR/gatebox (a tailnet name).
 # gatebox_load reads both lines; the runner calls it again for every request (24 Nov: a runner started
@@ -230,15 +235,33 @@ TAILSCALE="${GAUSS_TAILSCALE:-tailscale}"
 # that need this Mac are small). With "merge" (GAUSS_GATEBOX_TRUST, or the second line of
 # $WATCH_DIR/gatebox), a merge-train request (--pr) the gatebox passed on its exact head runs only
 # test:ops here, as a small job that may start on battery and at memory warn, and the train may then
-# merge it under its usual rules. It writes NO deploy record: `deploy` still needs the full gates on
-# this Mac (the VCRM is checked here). Anything else (no --pr, gatebox unreachable, a pass line that
+# merge it under its usual rules. It writes NO deploy record: `deploy` needs the full gates on this Mac,
+# or a `--from-box` record from the gatebox's full gate (which also needs "ops" below; REQ-OPS-018). Anything else (no --pr, gatebox unreachable, a pass line that
 # does not name the commit) runs the full gates here, as before. Off by default.
 # Ops tests on the gatebox too (GAU-239, 25 Nov: after a gatebox pass the ops step here still waited for
 # memory, swap > 4 GB). With "ops" as well (GAUSS_GATEBOX_OPS, or the third line of $WATCH_DIR/gatebox), a
 # merge-only request asks the gatebox for "<repo> <sha> ops": after its gates it runs test:ops in a git
 # checkout of the commit when it has every tool, and prints "ops rc=N in S s on <sha>". Only rc=0 naming
 # this commit, with "0 failed", skips the ops step here; anything else (an older gauss-gate-run, "ops
-# skipped: no <tool>", a failure there) runs the ops tests here as before. Needs "merge"; off by default.
+# skipped: no <tool>") runs the ops tests here as before. Needs "merge"; off by default.
+# A failure there is FAILED (VS-001, 3 Dec 2026): "ops rc=N ... on <sha>" with N > 0, or "0 failed" missing
+# from a pass, is the PR's own failure, so its code is never run again here as josh (and Argo's swap guard
+# deferred those runs anyway). The Mac runs the ops tests only when the gatebox can't say: unreachable, an
+# older gauss-gate-run, a tool missing, or a line naming no or another commit. GAUSS_OPS_MAC_FALLBACK=1 (an
+# emergency override, off by default) brings back the old retry here after a gatebox ops failure.
+GATES_OPS_MAC_FALLBACK="${GAUSS_OPS_MAC_FALLBACK:-0}"
+# Deploy records from the gatebox (3 Dec 2026, Josh): `gates record --from-box <sha>` (or `gates enqueue <sha>
+# --from-box`) queues a commit on origin/main for gauss-gate-run v4's "full" request: gates, test:ops,
+# test:ui:gate and npm run verify (the VCRM) on the box, as the gate user, from public GitHub. The runner
+# writes the record by tree, exactly like `gates record`, only when the log's last attempt says all of it for
+# this commit: "gates rc=0 ... on <sha>", "ops rc=0 ... on <sha>" with 0 failed, verify's "✔ Test suite",
+# "✔ Production build", a full VCRM and "VERIFY PASSED at <sha prefix>", then "full rc=0 ... on <sha>
+# tree=<tree>" naming the tree this repo computes for the commit. Nothing runs here (no npm, no checkout),
+# so a candidate's code never runs on this Mac (GAU-258). The commit must be on origin/main when queued and
+# again when the record is written; deploy checks that a third time. Anything less (unreachable, v3 box, no
+# browser dir, a line that names another commit or tree) is ERROR with no record: then gate it here.
+# Needs both trust lines, "merge" and "ops" (gatebox_ops), checked at enqueue and again by the runner before
+# the gatebox is asked (#394 review B2, 9 Dec 2026): a host-only file is screening only, never a deploy record.
 gatebox_load() { # gatebox_load: set GATEBOX (addresses), GATEBOX_TRUST and GATEBOX_OPS from the environment or $WATCH_DIR/gatebox, as they are now
   GATEBOX="${GAUSS_GATEBOX:-$(head -1 "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
   GATEBOX_TRUST="${GAUSS_GATEBOX_TRUST:-$(sed -n 2p "$WATCH_DIR/gatebox" 2>/dev/null || true)}"
@@ -253,6 +276,55 @@ gatebox_ops_ok() { # gatebox_ops_ok <sha> <log>: 0 when the gatebox's ops tests 
   counts=$(grep -Eo 'gauss-services: [0-9]+ passed, [0-9]+ failed' "$2" 2>/dev/null | tail -1)
   [[ "$last" == "ops rc=0 "*" on $1" && "$counts" == *", 0 failed" ]] || return 1
   echo "${counts#gauss-services: }"
+}
+gatebox_ops_failed() { # gatebox_ops_failed <sha> <log>: 0 when the gatebox's ops tests failed on that exact commit; prints what it said
+  local last counts
+  last=$(grep -E '^ops rc=' "$2" 2>/dev/null | tail -1)
+  counts=$(grep -Eo 'gauss-services: [0-9]+ passed, [0-9]+ failed' "$2" 2>/dev/null | tail -1)
+  [[ "$last" =~ ^ops\ rc=([0-9]+)\ in\ [0-9]+\ s\ on\ ([0-9a-f]{40})$ ]] && [ "${BASH_REMATCH[2]}" = "$1" ] || return 1
+  if [ "${BASH_REMATCH[1]}" != 0 ] || { [ -n "$counts" ] && [[ "$counts" != *", 0 failed" ]]; }; then
+    echo "$last${counts:+ (${counts#gauss-services: })}"; return 0
+  fi
+  return 1
+}
+gatebox_record() { # gatebox_record <sha> <tree> <log> <by>: write the deploy record from a gatebox full pass; prints its summary
+  local json
+  json=$(python3 -Ic '
+import json, re, sys
+sha, tree, path, by, at, host, runner = sys.argv[1:8]
+text = open(path, encoding="utf-8", errors="replace").read()
+lines = text.splitlines()
+def idx(pat):
+    hits = [i for i, l in enumerate(lines) if re.match(pat, l)]
+    return hits[-1] if hits else None
+g, o, f = idx(r"^gates rc="), idx(r"^ops rc="), idx(r"^full rc=")
+why = []
+if g is None or not re.fullmatch(r"gates rc=0 in \d+ s on " + sha, lines[g]): why.append("no gates pass on this commit")
+if o is None or not re.fullmatch(r"ops rc=0 in \d+ s on " + sha, lines[o]): why.append("no ops pass on this commit")
+if f is None or not re.fullmatch(r"full rc=0 in \d+ s on " + sha + " tree=" + tree, lines[f]): why.append("no full pass naming this commit and tree")
+if why or not (g < o < f): sys.exit("gatebox log does not vouch: " + ("; ".join(why) or "lines out of order"))
+ops = "\n".join(lines[g + 1:o]); v = "\n".join(lines[o + 1:f])
+def last(pat, t, conv=int):
+    m = re.findall(pat, t, re.M)
+    return conv(m[-1]) if m else None
+ok = lambda name: re.search(r"^✔ " + re.escape(name) + r"$", v, re.M) is not None
+vcrm, passed_at = last(r"VCRM: (\d+/\d+)", v, str), last(r"VERIFY PASSED at (\w+)", v, str)
+r = {"sha": sha, "tree": tree, "by": by, "at": at, "platform": "linux", "via": "gatebox", "host": host, "runner": runner, "log": path,
+     "test_ops": {"exit": 0, "pass": last(r"gauss-services: (\d+) passed", ops), "fail": last(r"gauss-services: \d+ passed, (\d+) failed", ops), "go_ok": len(re.findall(r"^ok\s", ops, re.M))},
+     "test": {"exit": 0 if ok("Test suite") else 1, "tests": last(r"^\S* ?tests (\d+)$", v), "pass": last(r"^\S* ?pass (\d+)$", v), "fail": last(r"^\S* ?fail (\d+)$", v), "via": "verify"},
+     "build": {"exit": 0 if ok("Production build") else 1, "via": "verify"},
+     "quality": {"exit": 0, "via": "gatebox gates"}, "ui": {"exit": 0, "via": "gatebox full"},
+     "verify": {"exit": 0, "vcrm": vcrm, "fmea": last(r"FMEA: (\d+/\d+)", v, str), "passed_at": passed_at},
+     "failing": {"tests": [], "requirements": [], "quality": []}}
+full_vcrm = bool(vcrm) and vcrm.split("/")[0] == vcrm.split("/")[1] and vcrm.split("/")[1] != "0"
+r["passed"] = r["test"]["exit"] == 0 and r["build"]["exit"] == 0 and r["test"]["fail"] == 0 and r["test_ops"]["fail"] == 0 \
+    and r["test_ops"]["pass"] is not None and full_vcrm and bool(passed_at) and len(passed_at) >= 7 and sha.startswith(passed_at)
+if not r["passed"]: sys.exit("gatebox log does not vouch: verify output incomplete (test suite, build, VCRM %s, VERIFY PASSED at %s)" % (vcrm, passed_at))
+print(json.dumps(r, ensure_ascii=False))
+' "$1" "$2" "$3" "$4" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${GATEBOX%% *}" "$(gates_runner_src 2>/dev/null || true)" 2>&1) || { echo "$json"; return 1; }
+  mkdir -p "$GATES_DIR"; printf '%s\n' "$json" >"$GATES_DIR/$2.json.$$" && mv -f "$GATES_DIR/$2.json.$$" "$GATES_DIR/$2.json" || return 1
+  gate_record "$2" >/dev/null || { echo "the record did not read back as passing"; return 1; }
+  gates_summary "$GATES_DIR/$2.json"
 }
 # Several addresses (19 Nov: Talos on a fixed LAN IP dropped off when it changed network, and every gate
 # fell back to this Mac: 85 min on battery, paused by Argo on an 8 W charger, against ~3 min on Talos).
@@ -794,6 +866,42 @@ kick() { # kick <label> <reason>: rate-limited launchctl kickstart, logged and a
   fi
 }
 
+# GAU-301 L2: /health `data` says whether data flows and whose fault a gap is. Prints "<verdict> <cause>"
+# (cause: ours|upstream|none), or nothing when the answer is missing or not in the documented enums.
+health_data() {
+  curl -s -m 5 http://127.0.0.1:3001/health 2>/dev/null | python3 -Ic '
+import json, sys
+try:
+    d = json.load(sys.stdin)["data"]
+    v, c = d["verdict"], d["cause"]
+    if v in ("fresh", "degraded", "stale", "stalled") and c in ("ours", "upstream", None):
+        print(v, c or "none")
+except Exception:
+    pass
+' 2>/dev/null || true
+}
+# Our stall (backend says cause=ours on 2 checks in a row) texts the phone; the backend already resets its
+# own ingestion (at most 3 an hour). An upstream gap is logged once per 30 min and never texted, restarted
+# or failed over: a NOAA outage is not ours to fix.
+data_flow_watch() {
+  local verdict cause strikes="$WATCH_DIR/data-ours.strikes" stamp="$WATCH_DIR/alerts/data-upstream"
+  read -r verdict cause < <(health_data) || true
+  if [ "${cause:-}" != ours ]; then rm -f "$strikes"; fi
+  case "${cause:-}" in
+    ours)
+      echo x >>"$strikes"
+      [ "$(wc -l <"$strikes" | tr -d ' ')" -ge 2 ] || return 0
+      phone -key data-ours -every 30m "Gauss: data flow stalled" \
+        "The backend reports its own ingest stalled (pipeline $verdict) on 2 checks in a row. It resets ingestion itself, at most 3 times an hour. Check backend.log." ;;
+    upstream)
+      [ -n "$(find "$stamp" -mmin -30 2>/dev/null)" ] && return 0
+      mkdir -p "$WATCH_DIR/alerts" 2>/dev/null && touch "$stamp" 2>/dev/null || true
+      echo "$(date '+%F %T') data flow: upstream gap (pipeline $verdict); no restart"
+      event data_upstream_gap backend "upstream gap (pipeline $verdict); notice only, no restart" verdict="$verdict" ;;
+  esac
+  return 0
+}
+
 watch_peers() {
   mkdir -p "$(dirname "$GUARD_HEARTBEAT")"; touch "$GUARD_HEARTBEAT"
   local age awake; awake=$(awake_min)
@@ -816,13 +924,16 @@ watch_peers() {
   # A deploy restarts them on purpose and rolls back by itself. A lock left by a
   # deploy that died stops counting after 30 min.
   if [ -d "$DEPLOY_LOCK" ] && [ "$(mtime_age_min "$DEPLOY_LOCK")" -lt 30 ]; then return 0; fi
+  # Stopped on purpose (`stop`): never restart or fail over. Unloaded agents are skipped below anyway;
+  # this also covers one loaded by hand while the stop is meant to hold.
+  [ -f "$STOPPED" ] && return 0
   local svc url strikes prefix=uk.lightbound.gauss
   fallback_active && prefix=uk.lightbound.gauss-fallback
   for svc in backend:http://127.0.0.1:3001/health frontend:http://127.0.0.1:8080/; do
     url=${svc#*:}; svc=$prefix-${svc%%:*}
     loaded "$svc" || continue
     strikes="$WATCH_DIR/$svc.strikes"
-    if [ "$(code "$url")" = 200 ]; then rm -f "$strikes"; continue; fi
+    if [ "$(code "$url")" = 200 ]; then rm -f "$strikes"; [ "${svc##*-}" = backend ] && data_flow_watch; continue; fi
     echo x >>"$strikes"
     [ "$(wc -l <"$strikes" | tr -d ' ')" -ge 2 ] || continue
     rm -f "$strikes"
@@ -840,6 +951,48 @@ watch_peers() {
 # gone, and bootstrapping too early fails with error 5, so wait for it.
 unload() { launchctl bootout "$UID_DOMAIN/$1" 2>/dev/null || true; local _; for _ in $(seq 1 20); do loaded "$1" || break; sleep 0.5; done; }
 reload() { unload "$1"; launchctl bootstrap "$UID_DOMAIN" "$2"; } # reload <label> <plist>
+
+# stop / start (GAU-282 cutover): take only the backend and site down, and keep them down. launchctl disable
+# survives logout and reboot (an agent in LaunchAgents would otherwise load again at login); the STOPPED file
+# tells the guard, deploy and failover to leave them alone. The guard, memory service, Argo and the nightly
+# job are not touched. A fallback serving on the same ports is taken down too, so nothing answers :3001.
+services_stop() {
+  local l i
+  mkdir -p "$WATCH_DIR"
+  echo "$(date '+%F %T') by $(deployer)" >"$STOPPED"
+  for l in "${SERVICES[@]}"; do launchctl disable "$UID_DOMAIN/$l" 2>/dev/null || true; unload "$l"; rm -f "$WATCH_DIR/$l.strikes"; done
+  for l in "${FALLBACK_LABELS[@]}"; do loaded "$l" && unload "$l"; done
+  rm -f "$FALLBACK_STATE/active"
+  for l in "${SERVICES[@]}"; do loaded "$l" && { echo "stop: $l is still loaded (launchctl bootout failed)" >&2; event services_stop services "stop failed: $l still loaded"; return 1; }; done
+  # Nothing of ours is loaded; wait (up to 20 s) for the ports to close.
+  for ((i = 0; i < (DEPLOY_WAIT < 20 ? DEPLOY_WAIT : 20); i++)); do [ "$(code http://127.0.0.1:3001/health)" = down ] && break; sleep 1; done
+  if [ "$(code http://127.0.0.1:3001/health)" != down ]; then
+    echo "stop: the agents are unloaded but something still answers http://127.0.0.1:3001/health (a dev run?)." >&2
+    event services_stop services "stopped by hand; :3001 still answers"
+    return 1
+  fi
+  event services_stop services "stopped by hand"
+  echo "Backend and site stopped; they stay stopped after a reboot until: $0 start"
+  echo "Still running: the guard, memory service, Argo and the nightly job."
+}
+
+services_start() {
+  local l i
+  for l in "${SERVICES[@]}"; do
+    [ -f "$AGENTS/$l.plist" ] || { echo "start: no $AGENTS/$l.plist: run '$0 install <checkout-dir>'" >&2; return 1; }
+  done
+  rm -f "$STOPPED"
+  for l in "${SERVICES[@]}"; do
+    launchctl enable "$UID_DOMAIN/$l" 2>/dev/null || true
+    rm -f "$WATCH_DIR/$l.strikes"
+    reload "$l" "$AGENTS/$l.plist" || { echo "start: couldn't load $l" >&2; event services_start services "start failed: $l"; return 1; }
+  done
+  # A fresh set of restarts for the guard, as after `fallback off`.
+  [ -f "$WATCH_KICKS" ] && { grep -Ev '^uk\.lightbound\.gauss-(backend|frontend) ' "$WATCH_KICKS" >"$WATCH_KICKS.tmp" || true; mv "$WATCH_KICKS.tmp" "$WATCH_KICKS"; }
+  for ((i = 0; i < DEPLOY_WAIT; i++)); do [ "$(code http://127.0.0.1:3001/health)" = 200 ] && break; sleep 1; done
+  event services_start services "started by hand"
+  health
+}
 
 # Fallback: a cold standby (built, not loaded, so it costs disk, not memory). Its
 # plists live in FALLBACK_STATE, not LaunchAgents, so a reboot always brings up live.
@@ -877,6 +1030,7 @@ fallback_watch() { # awake guard: text when the standby goes bad, not only once 
 }
 
 fallback_on() { # fallback_on <reason>: swap live for the fallback on the same ports
+  [ -f "$STOPPED" ] && { echo "The services were stopped on purpose ($(cat "$STOPPED" 2>/dev/null)): '$0 start' first." >&2; return 1; }
   fallback_ready || { echo "No fallback prepared: $0 fallback prepare <dir>" >&2; return 1; }
   local sha=$READY_SHA dir=$READY_DIR l
   for l in "${SERVICES[@]}"; do unload "$l"; done
@@ -889,6 +1043,7 @@ fallback_on() { # fallback_on <reason>: swap live for the fallback on the same p
 }
 
 fallback_off() { # back to live; the guard gets a fresh set of restarts for it
+  [ -f "$STOPPED" ] && { echo "The services were stopped on purpose ($(cat "$STOPPED" 2>/dev/null)): '$0 start' brings live back." >&2; return 1; }
   local l; for l in "${FALLBACK_LABELS[@]}"; do unload "$l"; done
   for l in "${SERVICES[@]}"; do
     rm -f "$WATCH_DIR/$l.strikes"
@@ -1292,17 +1447,23 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
   # --final: the PR can merge now (Josh approved it, or its conflict was resolved), so gate it even if
   # it already passed and was held for a person with nothing of its own changed since (train_waits).
   gates_resolve "${1:?usage: $0 gates enqueue <checkout-dir>|<commit> [--pr N [--final]]}" || return 1
-  local sha=$G_SHA tree=$G_TREE f pr="" final=""
+  local sha=$G_SHA tree=$G_TREE f pr="" final="" frombox=""
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --pr) pr=${2:-}; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: $0 gates enqueue <checkout-dir>|<commit> --pr <number> [--final]" >&2; return 2; }; shift 2 ;;
       --final) final=1; shift ;;
+      --from-box) frombox=1; shift ;;
       "") shift ;;
-      *) echo "unknown option $1 (expected --pr N [--final])" >&2; return 2 ;;
+      *) echo "unknown option $1 (expected --pr N [--final], or --from-box)" >&2; return 2 ;;
     esac
   done
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
+  if [ -n "$frombox" ]; then # a deploy record from the gatebox: merged code only (checked again before the record is written)
+    [ -z "$pr" ] || { echo "--from-box is for deploy records of commits on origin/main, not for PRs (--pr)" >&2; return 2; }
+    gatebox_ops || { echo "Refused: --from-box needs the gatebox file's merge and ops trust lines (lines 2 and 3 of $WATCH_DIR/gatebox, or GAUSS_GATEBOX_TRUST=merge and GAUSS_GATEBOX_OPS=ops); a deploy record is more trust than a merge. To gate it on this Mac: gates enqueue ${sha:0:7}" >&2; return 1; }
+    gates_on_main "$G_REPO" "$sha" || { echo "Refused: ${sha:0:7} is not on origin/main; a gatebox deploy record is for merged code only." >&2; return 1; }
+  fi
   [ -z "$final" ] || rm -f "$GATES_DIR/held/$pr" # the wait is over: this run is the one before the merge
   if gate_record "$tree" >/dev/null; then
     if [ -z "$pr" ]; then
@@ -1332,10 +1493,14 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
       { grep -v -e '^pr=' -e '^final=' "$f"; echo "pr=$pr"; [ -z "$final" ] || echo "final=1"; } >"$f.tmp" && [ -f "$f" ] && mv -f "$f.tmp" "$f" \
         && echo "It is on the merge train for PR #$pr now." || rm -f "$f.tmp"
     fi
+    if [ -n "$frombox" ] && [ -z "$(req_get "$f" pr)" ] && [ "$(req_get "$f" frombox)" != 1 ]; then
+      req_set "$f" frombox 1 && echo "Its record will come from the gatebox's full gate now."
+    fi
   else
     f="$GATES_QUEUE/$(python3 -Ic 'import time; print("%.6f" % time.time())')-$tree.req"
     printf 'sha=%s\ntree=%s\nrepo=%s\nnode=%s\nby=%s\nqueued=%s\npr=%s\n' "$sha" "$tree" "$G_REPO" "$NODE" "$(deployer)" "$(date +%s)" "$pr" >"$f.tmp"
     [ -z "$final" ] || echo "final=1" >>"$f.tmp"
+    [ -z "$frombox" ] || echo "frombox=1" >>"$f.tmp"
     mv "$f.tmp" "$f"
     event gates_queued "${sha:0:7}" "gate run queued for ${sha:0:7}" sha="$sha" tree="$tree" by="$(deployer)"
     gates_supersede "$sha" "$f"
@@ -1504,6 +1669,8 @@ gatebox_hosts_ok() { # gatebox_hosts_ok: every configured address is a plain hos
   [ -r "$GATEBOX_KEY" ] || { echo "gatebox: no key at $GATEBOX_KEY"; return 1; }
 }
 gatebox_fallback() { # gatebox_fallback <sha> <why>: say it, and text once per 6 h that gates run on this Mac
+  # A from-box request never falls back to this Mac: it ends ERROR with no record (gates_from_box).
+  [ -z "${GATES_FROM_BOX:-}" ] || { echo "$(date '+%F %T') gatebox could not run the full gate on ${1:0:7} ($2); from box: nothing runs here"; return 0; }
   echo "$(date '+%F %T') gatebox could not screen ${1:0:7} ($2); gating here"
   phone -key gatebox-fallback -every 6h "Gates on the Mac" "Talos could not check ${1:0:7} ($2), so the Mac runs it. Check: gauss-services.sh gates box"
 }
@@ -1536,7 +1703,8 @@ gatebox_tscheck_seen() { # gatebox_tscheck_seen <file>: 0 when the file holds th
 }
 gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gatebox failed the commit (result written); 2 it passed that exact commit; 1 it said nothing: gate it here; 3 Tailscale SSH wants an approval: keep it queued
   local sha=$1 tree=$2 ops=${3:-} tok=${4:-} log att rc=0 last host n try=0 t0 now st stw delay ping err
-  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops")
+  GATEBOX_OPS_PASSED="" # set to the commit when the gatebox also passed its ops tests ("ops" or "full")
+  GATEBOX_FULL_PASSED="" # set to the commit when the gatebox's full gate (UI, verify) passed it on its tree ("full")
   [ -n "$GATEBOX" ] || return 1
   n=$(gatebox_hosts_ok) || { echo "$n; gating here"; return 1; }
   host=$(gatebox_reach) || return 1
@@ -1586,9 +1754,32 @@ gates_prescreen() { # gates_prescreen <sha> <tree> [ops] [run token]: 0 the gate
     # A pass counts for merging only when the line names this commit (gauss-gate-run prints "... on <sha>").
     if [[ "$last" == *" on $sha" ]]; then
       echo "$(date '+%F %T') gatebox passed ${sha:0:7} ($last)"
-      if [ "$ops" = ops ]; then
+      if [ "$ops" = ops ] || [ "$ops" = full ]; then
         if n=$(gatebox_ops_ok "$sha" "$att"); then GATEBOX_OPS_PASSED=$sha; echo "$(date '+%F %T') gatebox ops tests passed ${sha:0:7} ($n)"
-        else n=$(grep -E '^ops (rc=|skipped)' "$att" | tail -1); echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"; fi
+        elif n=$(gatebox_ops_failed "$sha" "$att"); then
+          if [ "$GATES_OPS_MAC_FALLBACK" = 1 ] && [ "$ops" = ops ]; then
+            echo "$(date '+%F %T') gatebox ops tests: $n; GAUSS_OPS_MAC_FALLBACK=1: ops tests here"
+          else # VS-001: the PR's own failure; its code is not run again here
+            event gates-gatebox gates "ops tests failed on the gatebox" sha="$sha" host="$host"
+            local what; what=$(gates_log_findings brief "$att")
+            gates_result "$sha" "$tree" FAILED "test:ops on gatebox $host: $n${what:+; $what}; nothing ran here; log $log"
+            return 0
+          fi
+        else n=$(grep -E '^ops (rc=|skipped)' "$att" | tail -1)
+          if [ "$ops" = ops ]; then echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}; ops tests here"
+          else echo "$(date '+%F %T') gatebox ops tests: ${n:-no ops line (an older gauss-gate-run?)}"; fi
+        fi
+      fi
+      if [ "$ops" = full ] && [ "$GATEBOX_OPS_PASSED" = "$sha" ]; then
+        n=$(grep -E '^full (rc=|skipped)' "$att" | tail -1)
+        if [ "$n" = "${n%% tree=*} tree=$tree" ] && [[ "$n" =~ ^full\ rc=0\ in\ [0-9]+\ s\ on\ $sha\ tree= ]]; then
+          GATEBOX_FULL_PASSED=$sha; echo "$(date '+%F %T') gatebox full gate passed ${sha:0:7} ($n)"
+        elif [[ "$n" =~ ^full\ rc=([0-9]+)\ in\ [0-9]+\ s\ on\ ([0-9a-f]{40})\  ]] && [ "${BASH_REMATCH[1]}" != 0 ] && [ "${BASH_REMATCH[2]}" = "$sha" ]; then
+          event gates-gatebox gates "full gate failed on the gatebox" sha="$sha" host="$host"
+          local what; what=$(gates_log_findings brief "$att")
+          gates_result "$sha" "$tree" FAILED "full gate on gatebox $host (test:ui:gate, verify): ${n%% tree=*}${what:+; $what}; nothing ran here; log $log"
+          return 0
+        else echo "$(date '+%F %T') gatebox full gate: ${n:-no full line (an older gauss-gate-run?)}"; fi
       fi
       return 2
     fi
@@ -1828,6 +2019,15 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       gates_result "$sha" "$tree" SKIPPED "stale: main has moved past ${sha:0:7}"
       rm -f "$req"; tail -1 "$GATES_RESULTS"; continue
     fi
+    # A deploy record from the gatebox's full gate (--from-box): nothing runs here, so no claude-heavy wait.
+    if [ "$(req_get "$req" frombox)" = 1 ] && [ -z "$(req_get "$req" pr)" ]; then
+      echo "$(date '+%F %T') ${sha:0:7}: deploy record from the gatebox's full gate (nothing runs here) ..."
+      tok=$(printf '%s|%s' "${req##*/}" "$queued" | shasum | cut -c1-16)
+      gates_from_box "$req" "$sha" "$tree" "$tok" || true
+      line=$(tail -1 "$GATES_RESULTS"); echo "$line"
+      [ "$(cut -d' ' -f4 <<<"$line")" != PASSED ] || gates_after_pass "$sha"
+      continue
+    fi
     merge_only=0
     if gatebox_trusted && [ -n "$(req_get "$req" pr)" ]; then
       # Merge main in first, so the gatebox screens the head that would land (run-one checks it again).
@@ -1835,10 +2035,12 @@ gates_run() { # gates_run [--once]: work through the queue, oldest first, then e
       sha=$(req_get "$req" sha); tree=$(req_get "$req" tree); merge_only=1
     fi
     # A deferred request keeps the gatebox's pass of this exact commit: no second screen when it comes back.
-    # (Its ops pass is not remembered, so a deferred merge-only request runs the ops tests here: more, never less.)
+    # Its ops pass is read again from the gatebox log (only a pass on this commit counts); without one, a deferred
+    # merge-only request runs the ops tests here (an older or tool-less gatebox: more, never less).
     # One run token per request: a reconnect attaches to the gatebox's job, a new request may rerun it.
     tok=$(printf '%s|%s' "${req##*/}" "$queued" | shasum | cut -c1-16)
-    if [ "$(req_get "$req" screened)" = "$sha" ]; then screened=2
+    if [ "$(req_get "$req" screened)" = "$sha" ]; then screened=2; GATEBOX_OPS_PASSED=""
+      if [ "$merge_only" = 1 ] && gatebox_ops && gatebox_ops_ok "$sha" "$GATES_DIR/logs/gatebox-${sha:0:12}.log" >/dev/null; then GATEBOX_OPS_PASSED=$sha; fi
     else
       screened=0; gates_prescreen "$sha" "$tree" "$([ "$merge_only" = 1 ] && gatebox_ops && echo ops)" "$tok" || screened=$?
       if [ "$screened" = 0 ]; then rm -f "$req"; tail -1 "$GATES_RESULTS"; continue; fi
@@ -1988,15 +2190,67 @@ gates_run_one() { # gates_run_one <request>: check out, install if the lockfile 
   [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true # a pass stands whether or not it merged
 }
 
+# Merge-only passes and the VCRM (11 Dec 2026, Josh: "Yes do both"). A merge-only pass never ran `npm run verify`, so a
+# renamed test broke main at b67db2e: REQ-OPS-011 named a vps test that no longer existed (fixed by #414). verify itself is
+# the whole suite, the build and Playwright, and a candidate's code never runs here (GAU-258), so the runner checks the part
+# merge-only evidence lacks: every verifiedBy entry in requirements/requirements.json and requirements/fmea.json must name a
+# test in the commit's own test files (or a "[REQ-ID]" tag they carry), read from git as data. Test outcomes are the gatebox's
+# npm test and the ops tests. A name built at run time matches its template (`${x} lost pings`, "... $var ..."); Go names
+# match "func TestX("; Playwright's "describe › test" matches each part. On the last 60 main commits it flagged exactly
+# 27fcb45e and b67db2e. A head without the baseline fails only when main has one (a test repo has none).
+gates_vcrm() { # gates_vcrm <git dir> <sha>: 0 and "VCRM n/n" when every verifiedBy entry names a test at <sha>; else prints what is missing
+  if ! git --git-dir="$1" cat-file -e "$2:requirements/requirements.json" 2>/dev/null; then
+    git --git-dir="$1" cat-file -e "refs/remotes/origin/main:requirements/requirements.json" 2>/dev/null \
+      && { echo "requirements/requirements.json is missing at ${2:0:7}"; return 1; }
+    echo "VCRM n/a (no requirements baseline)"; return 0
+  fi
+  python3 -Ic '
+import json, re, subprocess, sys
+gd, sha = sys.argv[1:3]
+def show(path, need=True):
+    p = subprocess.run(["git", "--git-dir=" + gd, "show", sha + ":" + path], capture_output=True)
+    if p.returncode and need: sys.exit(path + " is unreadable at " + sha[:7])
+    return p.stdout if not p.returncode else None
+try:
+    reqs = json.loads(show("requirements/requirements.json"))["requirements"]
+    fm = show("requirements/fmea.json", False); fmea = json.loads(fm)["rows"] if fm else []
+except (ValueError, KeyError, TypeError) as e:
+    sys.exit("requirements baseline does not parse at %s (%s)" % (sha[:7], e))
+names = subprocess.run(["git", "--git-dir=" + gd, "ls-tree", "-r", "--name-only", sha], capture_output=True, check=True).stdout.decode().splitlines()
+files = [f for f in names if re.search(r"(\.test\.(ts|tsx|mjs|js|sh)|_test\.go|\.spec\.ts)$", f)]
+text = subprocess.run(["git", "--git-dir=" + gd, "cat-file", "--batch"], input="".join("%s:%s\n" % (sha, f) for f in files).encode(),
+                      capture_output=True, check=True).stdout.decode("utf-8", "replace")
+text += "\n" + re.sub(r"\\(.)", r"\1", text) # escaped quotes in the source
+pats = []
+for a, b in re.findall(r"`([^`\n]*\$\{[^`\n]*)`|\"([^\"\n]*\$[{A-Za-z_][^\"\n]*)\"", text):
+    parts = re.split(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*", a or b)
+    if sum(len(p) for p in parts) >= 8: pats.append(re.compile(".+".join(map(re.escape, parts)), re.S))
+def found(n):
+    if n in text: return True
+    if re.fullmatch(r"Test\w+(/.*)?", n) and ("func " + n.split("/")[0] + "(") in text: return True
+    if " \u203a " in n: return all(found(p) for p in n.split(" \u203a "))
+    return any(p.fullmatch(n) for p in pats)
+rows = [(r.get("id", "?"), r.get("verifiedBy") or []) for r in reqs if r.get("method") == "T"] + [(r.get("id", "?"), r.get("verifiedBy") or []) for r in fmea]
+miss = [(i, n) for i, ns in rows for n in ns if not found(n)]
+if miss:
+    i, n = miss[0]
+    sys.exit("%s: test not found (renamed or removed?): \"%s\"%s" % (i, n, " (and %d more)" % (len(miss) - 1) if len(miss) > 1 else ""))
+t = sum(1 for r in reqs if r.get("method") == "T")
+print("VCRM %d/%d" % (t, t))
+' "$1" "$2" 2>&1 | tail -1
+  return "${PIPESTATUS[0]}"
+}
+
 gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo>: the part of a gate only this Mac can run
   # After a gatebox pass on this exact commit (GAU-239). No install: the ops tests are bash and Go.
   # The result is for merging only; no deploy record ($GATES_DIR/<tree>.json) is written.
-  local req=$1 co=$2 sha=$3 tree=$4 pr=$5 repo=$6 rc=0 hold=0 log counts
+  local req=$1 co=$2 sha=$3 tree=$4 pr=$5 repo=$6 rc=0 hold=0 log counts vcrm
   if [ "${7:-}" = box ]; then # the gatebox ran test:ops too: use it only if its log still says so for this commit
     log="$GATES_DIR/logs/gatebox-${sha:0:12}.log"
     if counts=$(gatebox_ops_ok "$sha" "$log"); then
       rm -f "$req"
-      gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build, test:ops $counts); nothing ran here"
+      vcrm=$(gates_vcrm "$repo" "$sha") || { gates_result "$sha" "$tree" FAILED "verify (VCRM) on ${sha:0:7}: $vcrm; the gatebox and its ops tests passed"; return 1; }
+      gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build, test:ops $counts); nothing ran here; $vcrm"
       [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true
       return
     fi
@@ -2019,8 +2273,44 @@ gates_ops_only() { # gates_ops_only <request> <checkout> <sha> <tree> <pr> <repo
     gates_result "$sha" "$tree" FAILED "test:ops here (exit $rc${counts:+; $counts}) after a gatebox pass; log $log"
     return 1
   fi
-  gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build); here test:ops ${counts#gauss-services: }"
+  vcrm=$(gates_vcrm "$repo" "$sha") || { gates_result "$sha" "$tree" FAILED "verify (VCRM) on ${sha:0:7}: $vcrm; the gatebox and test:ops here passed"; return 1; }
+  gates_result "$sha" "$tree" PASSED "merge only, no deploy record: gatebox $GATEBOX passed ${sha:0:7} (npm ci, test, quality:full, build); here test:ops ${counts#gauss-services: }, $vcrm"
   [ -z "$pr" ] || train_merge "$pr" "$sha" "$tree" "$repo" || true
+}
+
+gates_on_main() { # gates_on_main <git dir> <sha>: 0 when <sha> is on origin/main (fetched first; main is never rewritten, so
+  # a stale origin/main can only say no to a commit that is on main, never yes to one that is not)
+  GIT_TERMINAL_PROMPT=0 perl -e 'alarm shift; exec @ARGV' 30 git --git-dir="$1" fetch -q origin 2>/dev/null \
+    || echo "(git fetch failed; checking against the origin/main already here)" >&2
+  git --git-dir="$1" merge-base --is-ancestor "$2" refs/remotes/origin/main 2>/dev/null
+}
+
+gates_from_box() { # gates_from_box <request> <sha> <tree> <run token>: the deploy record from the gatebox's full gate; nothing runs here
+  local req=$1 sha=$2 tree=$3 tok=$4 repo by rc=0 out why att GATES_FROM_BOX=1
+  repo=$(req_get "$req" repo); by=$(req_get "$req" by)
+  # Trust may have gone since the request was queued (#394 review B2): no record, and the gatebox is not asked.
+  if ! gatebox_ops; then
+    rm -f "$req"; gates_result "$sha" "$tree" ERROR "from box: gatebox not trusted for deploy records (needs the merge and ops lines of the gatebox file); nothing ran. To gate it on this Mac: gates enqueue ${sha:0:7}"
+    return 1
+  fi
+  if ! gates_on_main "$repo" "$sha" || [ "$(git --git-dir="$repo" rev-parse -q --verify "$sha^{tree}" 2>/dev/null)" != "$tree" ]; then
+    rm -f "$req"; gates_result "$sha" "$tree" ERROR "from box: ${sha:0:7} is not on origin/main (a gatebox deploy record is for merged code only); nothing ran"
+    return 1
+  fi
+  gates_prescreen "$sha" "$tree" full "$tok" || rc=$?
+  rm -f "$req"
+  [ "$rc" != 0 ] || return 1 # FAILED on the gatebox: result written
+  att="$GATES_DIR/logs/gatebox-${sha:0:12}.log.attempt"
+  if [ "$rc" = 2 ] && [ "${GATEBOX_FULL_PASSED:-}" = "$sha" ]; then
+    if out=$(gatebox_record "$sha" "$tree" "$att" "${by:-$(deployer)} via gatebox"); then
+      gates_result "$sha" "$tree" PASSED "${out#PASSED }; deploy record from gatebox ${GATEBOX%% *} (gates, test:ops, test:ui:gate, verify); nothing ran here"
+      return 0
+    fi
+    why=$out
+  elif [ "$rc" = 2 ]; then why=$(grep -E '^(full (rc=|skipped)|ops (rc=|skipped))' "$att" 2>/dev/null | tail -1); why=${why:-no full line (an older gauss-gate-run?)}
+  else why="the gatebox did not run it (off, unreachable or not ready)"; fi
+  gates_result "$sha" "$tree" ERROR "from box: no deploy record for ${sha:0:7}: ${why%% tree=*}; nothing ran here. To gate it on this Mac: gates enqueue ${sha:0:7}"
+  return 1
 }
 
 # The merge train (Josh 2026-11-03, "make fixes to merge train always"): overnight, main moved
@@ -2039,6 +2329,43 @@ TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's me
 TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
 # VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
 TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
+# Approvals and reviews (11 Dec 2026, Josh: "Yes do both"): an automatic merge also needs Josh's approval row and no
+# newest review saying hold, the same two rules a session meets by hand. Rows are gauss-approve's (~/gauss/bin/gauss-approve,
+# the one writer; GAUSS_APPROVALS is its own override): "<pr>\t<date>\t<expiry>\t<Josh's words>", held rows start
+# "#HOLD"; a live row is today <= expiry. Reviews are the train reviewer's pr-review-<n>[-<n>...]-YYYY-MM-DD*.md, the
+# files claude-guard-hook's review guard reads; the newest naming the PR decides (mtime, then name). Neither tool has a
+# reusable check (gauss-approve's list creates a missing file; the guard is a hook), so the formats are read here.
+TRAIN_APPROVALS="${GAUSS_APPROVALS:-$HOME/.claude/merge-approvals.tsv}"
+TRAIN_REVIEWS="${GAUSS_REVIEWS_DIR:-$HOME/Documents/Claude outputs}"
+train_approved() { # train_approved <pr>: 0 with a live approval row; else prints why not. An unreadable file is no approval.
+  [ -r "$TRAIN_APPROVALS" ] && [ -f "$TRAIN_APPROVALS" ] || { echo "no approval (approvals file unreadable: $TRAIN_APPROVALS)"; return 1; }
+  local t; t=$(date +%F)
+  awk -F'\t' -v n="$1" -v t="$t" 'BEGIN { d = "^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$" }
+    $1 == n && $2 ~ d && $3 ~ d && $2 <= t && $3 >= t && $4 ~ /[^[:space:]]/ { f = 1 } END { exit !f }' "$TRAIN_APPROVALS" 2>/dev/null \
+    || { echo "no approval for PR #$1 (gauss-approve add $1 -- \"<Josh's words>\")"; return 1; }
+}
+train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
+  local f name best="" rec
+  for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    [[ "$name" =~ ^pr-review-([0-9-]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [[ "-${BASH_REMATCH[1]}-" == *"-$1-"* ]] || continue
+    if [ -z "$best" ] || ! [ "$best" -nt "$f" ]; then best=$f; fi # the glob is sorted: on equal mtimes the later name wins
+  done
+  [ -n "$best" ] || return 1
+  [ -r "$best" ] || { echo "${best##*/}, unreadable"; return 0; } # fail closed
+  # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
+  rec=$(awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
+    match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
+    END { sub(/^[^a-z]*/, "", rec); print rec }' "$best" 2>/dev/null) || { echo "${best##*/}, unreadable"; return 0; }
+  [[ "$rec" == hold* ]] || return 1
+  echo "${best##*/}"
+}
+train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
+  local why
+  why=$(train_approved "$1") || { echo "$why"; return 1; }
+  if why=$(train_review_hold "$1"); then echo "review says hold ($why)"; return 1; fi
+}
 
 train_pr() { # train_pr <pr>: "state head branch base draft merge-state" on one line, or fail
   gh pr view "$1" --repo "$TRAIN_REPO" --json state,headRefOid,headRefName,baseRefName,isDraft,mergeStateStatus \
@@ -2199,6 +2526,11 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
   fi
   if ! train_enforced; then
     gates_result "$sha" "$tree" HELD "passed, not merged: server-side current-base and tested-tree enforcement required"
+    return 1
+  fi
+  if ! why=$(train_may_merge "$pr"); then # waits for Josh (approval) or for a review that approves
+    gates_result "$sha" "$tree" HELD "passed, not merged: $why"
+    train_note "$pr" person "$sha" "$(train_change "$repo" "$sha")" "${why%% (*}"
     return 1
   fi
   local mout mrc=0 # a hung call over the hotspot must not stall the runner; keep GitHub's reason
@@ -2409,6 +2741,26 @@ else:
 # its own share back). Only a URL counts: the Mesh page's code names the ".ts.net" suffix itself
 # (lib/mesh-onboarding.ts), and a bare 'ts.net' match failed every deploy of main on 2026-10-31.
 tailnet_api_in() { grep -rEqs 'https?://[A-Za-z0-9.-]+\.ts\.net' "$1"; }
+# learning_line <checkout>: "ok|no <text>" for check. The nightly run records candidates in
+# $GAUSS_ML_MODELS_DIR or <checkout>/data/ml (untracked, GAU-302); the git-tracked ml/models/registry.json
+# holds promoted models only and is read as a fallback before the first run under this layout.
+# checked_at = the last run (an unchanged night skips retraining); trained_at = the last retrain.
+learning_line() {
+  local reg="${GAUSS_ML_MODELS_DIR:-$1/data/ml}/registry.json"
+  [ -f "$reg" ] || reg="$1/ml/models/registry.json"
+  python3 -Ic '
+import json, sys
+try:
+    m = json.load(open(sys.argv[1]))["models"][-1]
+    gate = "gate passed" if (m.get("gate") or {}).get("passed") else "gate FAILED" if m.get("gate") else "no gate"
+    when = lambda t: t[:16].replace("T", " ")
+    ran, trained = m.get("checked_at") or m["trained_at"], m["trained_at"]
+    extra = "" if ran == trained else ", trained %s UTC" % when(trained)
+    print("ok last learning run %s UTC (%s, %s, %s%s)" % (when(ran), m["version"], gate, m.get("status", "?"), extra))
+except Exception:
+    print("no no learning run recorded yet (runs nightly at 03:00)")
+' "$reg" 2>/dev/null || echo "no no learning run recorded yet"
+}
 
 deploy_ready() { # deploy_ready <dir> <seconds>: poll until the services answer, or give up
   local dir=$1 waited=0
@@ -2474,6 +2826,7 @@ deploy() { # deploy <commit> [fallback-dir]
   local live sha prev level fbdir=${2:-} _
   live=$(live_dir) && [ -d "$live" ] || { echo "No live install ($AGENTS/uk.lightbound.gauss-backend.plist): run install first" >&2; return 1; }
   fallback_active && { echo "The fallback is serving now: fix live and '$0 fallback off' before deploying." >&2; return 1; }
+  [ -f "$STOPPED" ] && { echo "The services were stopped on purpose ($(cat "$STOPPED" 2>/dev/null)): '$0 start' before deploying." >&2; return 1; }
   git -C "$live" fetch -q origin 2>/dev/null || echo "(git fetch failed; using the commits already in $live)"
   sha=$(git -C "$live" rev-parse -q --verify "${1:?usage: $0 deploy <commit> [fallback-dir]}^{commit}") \
     || { echo "Unknown commit '$1' in $live." >&2; return 1; }
@@ -2503,7 +2856,7 @@ deploy() { # deploy <commit> [fallback-dir]
   local dirty; dirty=$(git -C "$live" status --porcelain --untracked-files=no | cut -c4- | grep -Ev '^(data|ml/models)/' || true)
   # Edits under .claude/ or docs/ (agent notes, docs) are saved as patches and restored, not a reason to stop.
   # Anything else, or a rename or delete, still refuses.
-  if [ -n "$dirty" ] && ! printf '%s\n' "$dirty" | grep -Evq '^(\.claude|docs)/'; then
+  if [ -n "$dirty" ] && ! printf '%s\n' "$dirty" | grep -Evc '^(\.claude|docs)/' >/dev/null; then
     local saved="$LOGS/live-local-changes/$(date +%Y%m%d-%H%M%S)" f n=0
     mkdir -p "$saved" && while IFS= read -r f; do
       git -C "$live" diff HEAD -- "$f" >"$saved/$(printf '%s' "$f" | tr '/' '_').patch" \
@@ -2894,6 +3247,17 @@ except Exception:
   item "${fresh%% *}" "${fresh#* }"
 }
 
+data_flow_item() { # GAU-301: /health data; an upstream gap is a ✓ notice, only our own stall is ✗
+  local verdict cause
+  read -r verdict cause < <(health_data) || true
+  case "${cause:-}" in
+    ours) item no "data flow: our ingest stalled (pipeline $verdict; the backend resets it, at most 3 an hour)" ;;
+    upstream) item ok "data flow: upstream gap (pipeline $verdict; notice only, no restart)" ;;
+    none) item ok "data flow: $verdict" ;;
+    *) item no "data flow: /health has no data section" ;;
+  esac
+}
+
 check() { # pre-demo checklist
   local fail=0 ok
   network_item
@@ -2923,6 +3287,7 @@ check() { # pre-demo checklist
     item $ok "shared on your tailnet: $PUBLIC_URL (open it on your phone to confirm)"
   fi
   space_weather_item
+  data_flow_item
   # || true: with the backend not loaded, launchctl fails and pipefail + set -e would end the checklist here.
   local dir; dir=$(launchctl print "$UID_DOMAIN/uk.lightbound.gauss-backend" 2>/dev/null | awk -F'= ' '/working directory =/ && !d {print $2; d=1}' || true)
   local report; report=$(python3 -Ic '
@@ -2937,15 +3302,7 @@ except Exception:
     print("no Argo has not reported to Gauss")
 ' "$dir/data/mesh/devices.json" 2>/dev/null || echo "no Argo has not reported to Gauss")
   item "${report%% *}" "${report#* }"
-  local learned; learned=$(python3 -Ic '
-import json, sys
-try:
-    m = json.load(open(sys.argv[1]))["models"][-1]
-    gate = "gate passed" if (m.get("gate") or {}).get("passed") else "gate FAILED" if m.get("gate") else "no gate"
-    print("ok last learning run %s UTC (%s, %s, %s)" % (m["trained_at"][:16].replace("T", " "), m["version"], gate, m.get("status", "?")))
-except Exception:
-    print("no no learning run recorded yet (runs nightly at 03:00)")
-' "$dir/ml/models/registry.json" 2>/dev/null || echo "no no learning run recorded yet")
+  local learned; learned=$(learning_line "$dir")
   item "${learned%% *}" "${learned#* }"
   # Memory service (gauss-brain, LaunchAgents from its scripts/memory-services.sh).
   # The backend reads GAUSS_MEMORY_URL from its checkout's .env (e.g. :3022 for the operator instance);
@@ -2977,6 +3334,7 @@ except Exception:
 
 case "${1:-}" in
   install)
+    [ ! -f "$STOPPED" ] || { echo "The services were stopped on purpose ($(cat "$STOPPED")): '$0 start' first." >&2; exit 1; }
     dir="$(cd "${2:?usage: $0 install <checkout-dir>}" && pwd)"
     install_agents "$dir"
     sleep 8
@@ -3022,6 +3380,13 @@ case "${1:-}" in
     printf 'awake    %s\n' "$(awake_state | cut -d' ' -f2-)"
     printf 'fallback %s\n' "$(fallback_state | cut -d' ' -f2-)"
     printf 'deploy   %s\n' "$(deploy_state | cut -d' ' -f2-)"
+    [ ! -f "$STOPPED" ] || printf 'stopped  on purpose since %s (%s start)\n' "$(cat "$STOPPED")" "$0"
+    ;;
+  stop)
+    services_stop
+    ;;
+  start)
+    services_start
     ;;
   restart)
     # Live runs prebuilt JS (#194): after a checkout, restarting alone would run the old .js. Rebuild first.
@@ -3054,12 +3419,14 @@ case "${1:-}" in
     ;;
   gates)
     case "${2:-}" in
-      record) gates_record "${3:-}" ;;
+      record) if [ "${3:-}" = --from-box ]; then gates_enqueue "${4:?usage: $0 gates record --from-box <commit on origin/main>}" --from-box; else gates_record "${3:-}"; fi ;;
       enqueue) gates_enqueue "${@:3}" ;;
       run) gates_run "${3:-}" ;;
       run-one) gates_run_one "${3:?}" "${4:-}" "${5:-}" "${6:-}" ;;
       result) if [ "${3:-}" = status ]; then gates_status; else gates_show_result "${3:-}"; fi ;;
       passed) gates_passed "${3:-}" ;;
+      may-merge) [[ "${3:-}" =~ ^[0-9]+$ ]] || { echo "usage: $0 gates may-merge <pr>" >&2; exit 2; } # for merge hooks: exit 0 = approved, no review hold
+        train_may_merge "$3" && echo "PR #$3 may merge: live approval, no review says hold" ;;
       why) gates_why "${3:-}" ;;
       restart) gates_restart ;;
       pin) gates_pin "${3:-status}" ;;
@@ -3092,7 +3459,7 @@ case "${1:-}" in
     echo "Gauss services removed. Logs kept in $LOGS."
     ;;
   *)
-    sed -n '2,28p' "$0"
+    sed -n '2,33p' "$0"
     exit 2
     ;;
 esac
