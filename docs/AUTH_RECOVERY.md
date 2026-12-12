@@ -29,6 +29,7 @@ What to do when someone can't sign in, a device is lost, or the sign-in database
 1. Revoke that device's passkey from another device signed in with a passkey (account settings). If the owner has no other passkey, use the break glass:
    - `npm run auth:set-role -- <email> user` takes operator and admin powers away at once (a stolen session keeps only the viewer role); the role goes back once the person has signed in again on a device they trust;
    - `npm run auth:reset-passkeys -- <email>` deletes all of that account's passkeys and ends all its sessions (prints counts only), so the stolen device's passkey and any session it holds stop working. The owner signs in with their password or SSO and registers new passkeys.
+   - **Order matters (review of #421, 12 Dec 2026):** with no passkeys left, the next fresh sign-in may enrol the first passkey without a passkey check. If the lost device may hold the saved password, a thief could enrol theirs first. So: (1) lower the role with `auth:set-role` first; (2) change the account's password from a trusted device (account settings), or for SSO sign the account out of all sessions at the identity provider; (3) only then run `auth:reset-passkeys`; (4) give the role back only after the owner has registered a new passkey on a device they trust.
 2. Remove its Tailscale node (admin console) and expire its key.
 3. If it held an Argo device token, revoke the device on `/mesh` (staff or admin) and enrol it again with a new token.
 4. Check the CyberTiger log for sign-ins from that device after the loss.
