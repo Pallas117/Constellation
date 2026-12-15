@@ -57,6 +57,26 @@ test("readiness: verification is 0 when a mapped test is skipped or missing, low
   assert.ok(single.parts.verification.score > 0 && single.parts.verification.score < 30);
 });
 
+test("readiness: a [REQ-ID] tag counts every tagged test, for verification, test bodies and FMEA (GAU-292)", () => {
+  const tagged = {
+    outcomes: new Map([["[REQ-TST-001] alpha works", "pass"], ["[REQ-TST-001] alpha fails safe", "pass"]] as const),
+    testFiles: [{ path: "backend/alpha.test.ts", text: `test("[REQ-TST-001] alpha works", () => {});\ntest("[REQ-TST-001] alpha fails safe", () => {});\n` }],
+  };
+  const full = computeReadiness(input([req({ verifiedBy: ["[REQ-TST-001]"] })], { ...tagged, outcomes: new Map(tagged.outcomes) })).requirements[0];
+  assert.equal(full.parts.verification.score, 30, "two tagged tests earn the two-test score");
+  assert.equal(full.score, 100, "the tagged tests' file counts as a key path in the docs");
+  const fmea = computeReadiness(input([req({ verifiedBy: ["[REQ-TST-001]"] })], {
+    ...tagged,
+    outcomes: new Map([["[REQ-TST-001] alpha works", "pass"], ["[REQ-TST-001] alpha fails safe", "fail"]]),
+    fmea: [fm({ verifiedBy: ["[REQ-TST-001] alpha fails safe"] })],
+  })).requirements[0];
+  assert.equal(fmea.parts.verification.score, 0);
+  assert.ok(fmea.parts.verification.todo.includes('fail: "[REQ-TST-001] alpha fails safe"'));
+  assert.ok(fmea.parts.failureAnalysis.todo.includes("FM-99 cites a test that did not pass"), "an FMEA row naming one tagged test is found");
+  const none = computeReadiness(input([req({ verifiedBy: ["[REQ-TST-009]"] })], { ...tagged, outcomes: new Map(tagged.outcomes) })).requirements[0];
+  assert.deepEqual(none.parts.verification.todo, ['missing: "[REQ-TST-009]"']);
+});
+
 test("readiness: non-T methods score on present evidence paths, 0 when one is missing", () => {
   const ok = computeReadiness(input([req({ method: "I", verifiedBy: undefined, evidence: ["docs/ARCHITECTURE.md"] })])).requirements[0];
   assert.equal(ok.parts.verification.score, 18);

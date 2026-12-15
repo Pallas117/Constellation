@@ -44,7 +44,8 @@ Result: **passed**. Training only writes a candidate; promotion is a separate, d
 
 ## Retrain and promote
 ```
-python3 ml/train/train_kp.py                  # candidate + metrics + gate in registry.json
-python3 ml/train/train_kp.py --promote FILE   # only if the gate passed
+python3 ml/train/train_kp.py                  # candidate + metrics + gate in data/ml/registry.json (untracked)
+python3 ml/train/train_kp.py --promote FILE   # only if the gate passed: copies FILE into ml/models/
 python3 -I ml/tests/test_kp_model.py
 ```
+Training (and the nightly run, `ml/train/nightly.py`) writes only to `$GAUSS_ML_MODELS_DIR`, else `data/ml/`, which is gitignored (GAU-302): the nightly job runs in the live deploy checkout and must never dirty it. This directory holds promoted models only; `--promote` is its one writer, so run it in a branch worktree and commit `ml/models/` in a reviewed PR.

@@ -96,6 +96,26 @@ export function mergeOutcomes(...reports: Map<string, TestOutcome>[]): Map<strin
   return out;
 }
 
+/** A verifiedBy entry such as "[REQ-SEC-003]" or "[FM-07]": a tag, not a test name. */
+const TAG_REF = /^\[[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\]$/;
+
+/**
+ * The tests one verifiedBy entry points at. An exact name matches that test only. A tag entry
+ * ("[REQ-SEC-003]") matches every test whose name contains the tag, brackets included, so
+ * "[REQ-SEC-0031]" is not a match and a test can be reworded without breaking traceability
+ * (GAU-292). An empty list means nothing matched.
+ */
+export function resolveRef(ref: string, outcomes: Map<string, TestOutcome>): Array<{ name: string; outcome: TestOutcome }> {
+  if (!TAG_REF.test(ref)) {
+    const outcome = outcomes.get(ref);
+    return outcome ? [{ name: ref, outcome }] : [];
+  }
+  return [...outcomes].filter(([name]) => name.includes(ref)).map(([name, outcome]) => ({ name, outcome }));
+}
+
+const missingRef = (ref: string) =>
+  TAG_REF.test(ref) ? `no test carries the tag "${ref}"` : `test not found (renamed or removed?): "${ref}"`;
+
 export function validateBaseline(baseline: Baseline): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
@@ -122,12 +142,17 @@ export function buildMatrix(
     const problems: string[] = [];
     const evidence: RowResult["evidence"] = [];
     if (r.method === "T") {
-      for (const name of r.verifiedBy ?? []) {
-        const outcome = outcomes.get(name);
-        evidence.push({ ref: name, outcome: outcome ?? "missing" });
-        if (!outcome) problems.push(`test not found (renamed or removed?): "${name}"`);
-        else if (outcome === "fail") problems.push(`test failed: "${name}"`);
-        else if (outcome === "skipped") problems.push(`test skipped: "${name}"`);
+      for (const ref of r.verifiedBy ?? []) {
+        const matches = resolveRef(ref, outcomes);
+        if (!matches.length) {
+          evidence.push({ ref, outcome: "missing" });
+          problems.push(missingRef(ref));
+        }
+        for (const { name, outcome } of matches) {
+          evidence.push({ ref: name === ref ? name : `${ref} → ${name}`, outcome });
+          if (outcome === "fail") problems.push(`test failed: "${name}"`);
+          else if (outcome === "skipped") problems.push(`test skipped: "${name}"`);
+        }
       }
     } else {
       for (const path of r.evidence ?? []) {
@@ -207,10 +232,10 @@ export const HIGH_RESIDUAL_RISK = 12;
 export function buildFmea(rows: FmeaRow[], outcomes: Map<string, TestOutcome>): FmeaResult[] {
   return rows.map((r) => {
     const problems: string[] = [];
-    for (const name of r.verifiedBy) {
-      const o = outcomes.get(name);
-      if (!o) problems.push(`test not found (renamed or removed?): "${name}"`);
-      else if (o !== "pass") problems.push(`test ${o}: "${name}"`);
+    for (const ref of r.verifiedBy) {
+      const matches = resolveRef(ref, outcomes);
+      if (!matches.length) problems.push(missingRef(ref));
+      for (const { name, outcome } of matches) if (outcome !== "pass") problems.push(`test ${outcome}: "${name}"`);
     }
     for (const [k, v] of [["severity", r.severity], ["likelihood", r.likelihood], ["residualLikelihood", r.residualLikelihood]] as const) {
       if (!Number.isInteger(v) || v < 1 || v > 5) problems.push(`${k} must be an integer 1-5`);

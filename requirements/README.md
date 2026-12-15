@@ -9,7 +9,7 @@ This folder holds the Constellation requirements baseline. It follows the NASA S
   - its `parent` (Linear issue);
   - an `owner`;
   - a verification `method`: **T**est, **A**nalysis, **I**nspection or **D**emonstration;
-  - its evidence: exact test names in `verifiedBy` for T, or repo paths in `evidence` for A, I and D.
+  - its evidence: exact test names, or `[REQ-ID]` tags, in `verifiedBy` for T (a tag entry such as `"[REQ-SEC-003]"` matches every test whose name carries that tag, brackets included, so a test can be reworded without breaking the VCRM; the worst outcome among them counts and no match is a failure), or repo paths in `evidence` for A, I and D.
 - **`npm run verify`:** the local gate. GitHub Actions is billing-locked, so this is what a commit must pass before merge or deploy. It checks:
   - the baseline is well-formed;
   - the full test suite passes;
@@ -26,7 +26,7 @@ The gate fails if a mapped test fails, is skipped, or **no longer exists**, so r
 ## Adding a requirement
 
 1. Write the "shall" statement and link its Linear parent.
-2. Write or identify the test, and put its exact name in `verifiedBy`.
+2. Write or identify the test, and put its exact name in `verifiedBy`, or start its name with the requirement tag (`test("[REQ-SEC-003] ...")`) and list the tag. Prefer tags for new tests.
 3. Run `npm run verify`.
 
 ## Implementation readiness score

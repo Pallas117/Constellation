@@ -43,6 +43,8 @@ bun.lockb
 
 # ML training data (downloaded, never committed)
 ml/data/
+# Nightly training candidates and their registry (GAU-302): only train_kp.py --promote writes ml/models/.
+data/ml/
 __pycache__/
 
 # Argo device registry (hashed tokens + last reports)

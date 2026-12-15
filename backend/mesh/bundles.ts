@@ -19,6 +19,11 @@ export const MAX_BUNDLE_BYTES = 2 * 1024 * 1024; // Argo sends 1 MiB chunks plus
 export const MAX_LIFETIME_MS = 30 * 24 * 3600 * 1000;
 export const MAX_QUEUE_BUNDLES = 2048;
 export const MAX_QUEUE_BYTES = 512 * 1024 * 1024;
+// VC-010: a destination's quota alone lets one uploader fill many destinations
+// and so the whole store. Cap what one uploader has queued across all
+// destinations, and everything queued.
+export const MAX_UPLOADER_BYTES = 512 * 1024 * 1024;
+export const MAX_STORE_BYTES = 2 * 1024 * 1024 * 1024;
 const CLOCK_SKEW_MS = 24 * 3600 * 1000;
 const FLAG_FRAGMENT = 0x1;
 export const BUNDLE_ID_RE = /^[0-9a-f]{32}$/;
@@ -222,6 +227,14 @@ export type PutResult =
 
 export type BundleState = "queued" | "picked-up" | "unknown";
 
+/** Byte caps across destinations (tests inject small ones). */
+export interface RelayLimits {
+  /** Bytes one uploader may have queued across all destinations. */
+  uploaderBytes: number;
+  /** Bytes queued in the whole store. */
+  totalBytes: number;
+}
+
 /**
  * Bundles live as files under dir/<dest>/<id>.bundle (0600) with one JSON
  * index. dir null keeps everything in memory (tests).
@@ -229,11 +242,14 @@ export type BundleState = "queued" | "picked-up" | "unknown";
 export class BundleStore {
   private index: Index = { queued: [], taken: [] };
   private mem = new Map<string, Buffer>();
+  private readonly limits: RelayLimits;
 
   constructor(
     private readonly dir: string | null,
     private readonly clock: () => Date = () => new Date(),
+    limits: Partial<RelayLimits> = {},
   ) {
+    this.limits = { uploaderBytes: limits.uploaderBytes ?? MAX_UPLOADER_BYTES, totalBytes: limits.totalBytes ?? MAX_STORE_BYTES };
     if (dir && fs.existsSync(path.join(dir, "index.json"))) {
       this.index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")) as Index;
     }
@@ -294,6 +310,18 @@ export class BundleStore {
     const bytes = queue.reduce((sum, b) => sum + b.size, 0);
     if (queue.length >= MAX_QUEUE_BUNDLES || bytes + raw.length > MAX_QUEUE_BYTES) {
       return { ok: false, status: 429, error: "Destination mailbox is full; retry later" };
+    }
+    let uploaderBytes = 0;
+    let totalBytes = 0;
+    for (const b of this.index.queued) {
+      totalBytes += b.size;
+      if (b.from === uploader) uploaderBytes += b.size;
+    }
+    if (uploaderBytes + raw.length > this.limits.uploaderBytes) {
+      return { ok: false, status: 429, error: "This device's relay quota is full; retry later" };
+    }
+    if (totalBytes + raw.length > this.limits.totalBytes) {
+      return { ok: false, status: 429, error: "Relay store is full; retry later" };
     }
     const entry: QueuedBundle = { id: p.id, dest, from: uploader, size: raw.length, receivedAt: now.toISOString(), expiresAt: new Date(expires).toISOString() };
     if (this.dir) {

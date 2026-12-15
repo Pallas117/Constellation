@@ -178,6 +178,84 @@ not metered.
 
 Back up nightly and before every upgrade. `scripts/ops/auth-backup.sh backup` does the sign-in database for you (a checked, private copy; 14 kept), and `scripts/ops/auth-backup.sh verify` is the restore test. Recovery steps: [AUTH_RECOVERY.md](AUTH_RECOVERY.md).
 
+### Nightly encrypted, off-host backups (`scripts/ops/backup-all.sh`)
+
+`backup-all.sh nightly` backs up every store above except `.env`, encrypts it and copies it to a
+second machine. It runs at 02:00 from the `uk.lightbound.gauss-backup` agent that
+`gauss-services.sh install` writes (`gauss-services.sh backup nightly`: under claude-heavy, a
+`backup_run` or `backup_failed` event, and a text at once on failure), and at 02:30 UTC on the hub
+from `scripts/ops/vps/systemd/gauss-backup.timer` (a failure runs `gauss-backup-alert.service`).
+Until it is configured it only prints "not set up". After the GAU-282 cutover the hub is the
+primary: while live is stopped on Judith, its agent takes one final archive of the frozen stores
+and then only reports the hub's freshness.
+
+- `run`: consistent copies (sign-in via `auth-backup.sh`, commerce via `sqlite3 .backup`, the mesh
+  store and bundles, and the bedrock files changed since the last run; a full copy every 7 runs),
+  staged in a private temporary folder that is removed afterwards, then
+  `tar | age -r <recipient>` into `gauss-<UTC>-full|incr.tar.age`. Its manifest beside it lists
+  names, sizes, sha256 and row counts, never contents; a copy (`MANIFEST.txt`, naming the full
+  archive an incremental builds on) is inside the archive. The newest 14 are kept, plus the archives
+  back to the full one they build on.
+- `ship`: copies new archives (ciphertext only) over ssh with `StrictHostKeyChecking=yes` to Talos,
+  whose key runs only `scripts/ops/backup-receive.sh`, then checks every archive it shipped is
+  still there. The receiver refuses future-dated names and prunes by its own arrival order, never
+  by the sender's names, so a stolen ship key cannot evict the last 14 days.
+- `verify [--remote] [--identity <key file>]`: checks sha256 against the manifest (and the copy on
+  Talos). With the private key, it also runs a full restore drill in a temporary folder.
+- `age`: hours since the last run and ship, and for each `watch=` host the age of its newest
+  archive on Talos. `gauss-services.sh check` fails, and the guard texts, when any is over 30 h
+  old, shipping failed twice in a row, an archive was evicted from Talos, or no `ship_target` is set.
+
+The private age key is never on a backup host (Judith or the hub) or on Talos. Keep it offline,
+two copies (for example a USB key in a safe and the password manager); a second recipient (a second
+offline key) means losing one key loses nothing. `backup-all.sh` refuses to run while any file
+beside its config holds one. `BETTER_AUTH_SECRET` and `DEVICE_AUTH_SECRET` are NOT in the backup
+(it never reads `.env` or hub.env): keep both offline with the age key. A restore without the
+original `DEVICE_AUTH_SECRET` breaks every registered device.
+
+One-time setup:
+
+1. On an offline machine (or in gauss-keys): `age-keygen -o gauss-backup.key`. Note the public
+   recipient it prints (`age1...`). Keep the key file offline. Never copy it to Judith's config
+   folder, the hub or Talos.
+2. On Talos, as the user that will hold the backups: one folder per backup host
+   (`install -d -m 0700 ~/gauss-backups/hub ~/gauss-backups/judith`), copy
+   `scripts/ops/backup-receive.sh` to `~/bin/backup-receive.sh`, and add one line to
+   `~/.ssh/authorized_keys` per backup host's own new key (`ssh-keygen -t ed25519 -f <config dir>/ship_key -N ''`
+   on that host), plus Judith's watch key (`-f <config dir>/watch_key`), which can only ask for a
+   host's newest arrival:
+   `command="/home/<user>/bin/backup-receive.sh /home/<user>/gauss-backups/hub 14",restrict ssh-ed25519 AAAA... gauss-backup@hub`
+   `command="/home/<user>/bin/backup-receive.sh /home/<user>/gauss-backups/judith 14",restrict ssh-ed25519 AAAA... gauss-backup@judith`
+   `command="/home/<user>/bin/backup-receive.sh --watch /home/<user>/gauss-backups",restrict ssh-ed25519 AAAA... gauss-watch@judith`
+   The receiver's keep (14) must be at least the host's `keep`.
+3. On the backup host, write the config (macOS:
+   `~/Library/Application Support/Gauss/backup/backup.conf`; hub: `/etc/gauss/backup/backup.conf`,
+   readable by `gauss`):
+
+   ```
+   recipient=age1...                 # public only; add a second line for a second key
+   ship_target=<user>@talos          # the tailnet name
+   ship_key=<config dir>/ship_key
+   known_hosts=<config dir>/known_hosts   # Talos's host key, checked by hand once
+   watch=hub                         # Judith only: alert when the hub's nightly copy stops arriving
+   watch_key=<config dir>/watch_key
+   ```
+
+4. Judith: `scripts/ops/gauss-services.sh install <live checkout>` (or the next deploy) loads the
+   agent. Hub: `bootstrap.sh` installs `gauss-backup.service`, `gauss-backup.timer` and
+   `gauss-backup-alert.service` without enabling them; enable the timer only after Judith's
+   `watch=hub` line is in place (`gauss-services.sh check` then shows the hub's age):
+   `systemctl enable --now gauss-backup.timer`. Whether the hub's own failure text (argo notify)
+   reaches the phone is not yet tested end to end; Judith's watch is the tested alert.
+5. Test it: `backup-all.sh nightly`, then `backup-all.sh verify --remote`, then once with the key
+   brought in: `backup-all.sh verify --identity <key file>` (remove the key again afterwards).
+
+Restore from an archive: decrypt with the offline key
+(`age -d -i <key> gauss-<UTC>-full.tar.age | tar -x`, then each later `incr` archive in order for
+bedrock; files deleted between archives come back), stop the services, put back
+`BETTER_AUTH_SECRET` and `DEVICE_AUTH_SECRET` from their offline copies, and use
+`auth-backup.sh restore auth/auth.db` and the steps below.
+
 ```sh
 sqlite3 .auth.db ".backup '<backup dir>/auth.db'"                # consistent copy while running
 sqlite3 "$COMMERCE_DB_PATH" ".backup '<backup dir>/commerce.db'"

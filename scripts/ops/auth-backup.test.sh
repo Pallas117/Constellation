@@ -53,6 +53,39 @@ grep -aq 'tok-live-\|tok-reset-' "$f" && bad "a token is still in the backup fil
 [ "$(sqlite3 "$f" 'SELECT count(*) FROM account WHERE password LIKE '"'"'hash-%'"'"';')" = 3 ] && ok || bad "credentials lost in backup"
 [ "$(sqlite3 "$db" 'SELECT count(*) FROM session;')" = 2 ] && ok || bad "backup must not touch the live database's sessions"
 
+# 1b2. OAuth provider tokens (Google SSO access/refresh/id tokens on account rows) never stay in a copy or a restore (GAU-305).
+section "auth backup: a copy and a restore hold no OAuth provider token, and work when the account table has no token columns"
+od="$t/oauth/.auth.db"; mkdir -p "$t/oauth"
+sqlite3 "$od" "
+  CREATE TABLE user (id TEXT PRIMARY KEY, email TEXT, role TEXT);
+  CREATE TABLE session (id TEXT PRIMARY KEY, userId TEXT, token TEXT);
+  CREATE TABLE account (id TEXT PRIMARY KEY, userId TEXT, providerId TEXT, password TEXT,
+    accessToken TEXT, refreshToken TEXT, idToken TEXT, accessTokenExpiresAt INTEGER);
+  INSERT INTO user VALUES ('u1','a@example.test','admin'),('u2','g@example.test','user');
+  INSERT INTO account VALUES ('a1','u1','credential','hash-a1',NULL,NULL,NULL,NULL),
+    ('a2','u2','google',NULL,'oauth-access-AAAA','oauth-refresh-RRRR','oauth-idtok-IIII',1);
+"
+out=$("$S" backup --db "$od" --dir "$t/b-oauth" 2>&1); rc=$?
+[ $rc -eq 0 ] && ok || bad "backup with OAuth token columns exit $rc: $out"
+of=$(ls "$t/b-oauth"/auth-*.db 2>/dev/null | sed -n 1p)
+[ -n "$of" ] && [ "$(sqlite3 "$of" 'SELECT count(*) FROM account WHERE accessToken IS NOT NULL OR refreshToken IS NOT NULL OR idToken IS NOT NULL;')" = 0 ] && ok \
+  || bad "backup still holds OAuth provider tokens"
+[ -n "$of" ] && grep -aq 'oauth-access-\|oauth-refresh-\|oauth-idtok-' "$of" && bad "an OAuth token is still in the backup file's bytes" || ok
+[ -n "$of" ] && [ "$(sqlite3 "$of" "SELECT count(*) FROM account WHERE providerId='google' AND userId='u2';")" = 1 ] \
+  && [ "$(sqlite3 "$of" "SELECT password FROM account WHERE id='a1';")" = hash-a1 ] && ok || bad "backup lost the SSO account link or a password hash"
+[ "$(sqlite3 "$od" "SELECT refreshToken FROM account WHERE id='a2';")" = oauth-refresh-RRRR ] && ok || bad "backup must not touch the live database's tokens"
+out=$("$S" restore "$od" --db "$t/oauth/restored.db" 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$(sqlite3 "$t/oauth/restored.db" 'SELECT count(*) FROM account WHERE accessToken IS NOT NULL OR refreshToken IS NOT NULL OR idToken IS NOT NULL;')" = 0 ] \
+  && ok || bad "restore of an old copy brought OAuth tokens back ($rc): $out"
+grep -aq 'oauth-access-\|oauth-refresh-\|oauth-idtok-' "$t/oauth/restored.db" && bad "an OAuth token is still in the restored file's bytes" || ok
+# Only some token columns (older schema): still works, clears what is there.
+sqlite3 "$t/oauth/partial.db" "CREATE TABLE user (id TEXT, role TEXT); CREATE TABLE session (id TEXT); CREATE TABLE account (id TEXT, accessToken TEXT);
+  INSERT INTO account VALUES ('a1','oauth-access-PPPP');"
+"$S" restore "$t/oauth/partial.db" --db "$t/oauth/partial-restored.db" >/dev/null 2>&1 \
+  && [ "$(sqlite3 "$t/oauth/partial-restored.db" 'SELECT count(*) FROM account WHERE accessToken IS NOT NULL;')" = 0 ] && ok || bad "partial token columns not cleared"
+# No token columns at all (the main fixture above): the scrub must not fail.
+"$S" backup --db "$db" --dir "$t/b-notok" >/dev/null 2>&1 && ok || bad "backup of an account table without token columns should work"
+
 # 1c. A killed run leaves no .part (it holds live tokens); stale ones are removed at start; real backups are not touched.
 section "auth backup: stale and interrupted .part files are removed"
 d2="$t/backups-part"; mkdir -p "$d2"

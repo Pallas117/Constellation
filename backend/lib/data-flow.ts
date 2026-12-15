@@ -82,7 +82,8 @@ export function fieldAges(point: CanonicalSpaceWeatherPoint | null, nowMs: numbe
     l1: ageMs(point.observedAt, nowMs),
     xray: ageMs(point.xray?.timestamp, nowMs),
     particles: p.length > 0 ? Math.min(...p) : null,
-    kp: ageMs(point.indices?.kpObservedAt, nowMs),
+    // GAU-293: kpAsOf (the running estimate's last update) when present; kpObservedAt is the 3-h interval start.
+    kp: ageMs(point.indices?.kpAsOf ?? point.indices?.kpObservedAt, nowMs),
     dst: ageMs(point.indices?.dstObservedAt, nowMs),
   };
 }

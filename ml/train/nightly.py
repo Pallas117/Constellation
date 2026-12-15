@@ -2,9 +2,11 @@
 """Nightly learning run for the always-on Gauss install (GAU-113, GAU-127).
 
 Retrains the Kp 3 h forecaster (ml/train/train_kp.py) on NASA OMNI2 history and records the new
-*candidate* with its held-out metrics and promotion-gate result in ml/models/registry.json.
+*candidate* with its held-out metrics and promotion-gate result in the candidate registry,
+$GAUSS_ML_MODELS_DIR/registry.json or else data/ml/registry.json (untracked, gitignored: GAU-302,
+so the run never dirties git-tracked files in the live deploy checkout).
 It never promotes: GAU-38 forbids automatic production model promotion. Review the gate, then run
-`python3 ml/train/train_kp.py --promote FILE`.
+`python3 ml/train/train_kp.py --promote FILE`, which copies the candidate into ml/models/ for a PR.
 
 Skips itself while `gauss-services.sh balance` has paused learning to save battery
 (~/Library/Application Support/Gauss/learning-paused).
@@ -123,7 +125,7 @@ def main() -> int:
     gate_passed=out["gate"]["passed"],
     test_mae=out["test"]["mae"],
     test_mae_persistence=out["test"]["mae_persistence"],
-    note="candidate only; promote deliberately with train_kp.py --promote",
+    note="candidate only (data/ml, untracked); promote deliberately with train_kp.py --promote",
   )
   log.update(run_usage(started))
   print(json.dumps(log))

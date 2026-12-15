@@ -96,7 +96,7 @@ class SkipIfUnchangedTest(unittest.TestCase):
                                  "fingerprint": "fp1", "gate": {"passed": True}, "metrics": {"test": {"mae": 0.6}}}]}
 
   def found(self, version, fingerprint):
-    with mock.patch.object(train_kp, "MODELS_DIR", self.models):
+    with mock.patch.dict("os.environ", {"GAUSS_ML_MODELS_DIR": str(self.models)}):
       return train_kp.already_trained(self.registry, version, fingerprint)
 
   def test_same_version_and_fingerprint_is_skipped(self):

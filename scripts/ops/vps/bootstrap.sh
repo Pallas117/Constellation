@@ -251,6 +251,11 @@ else
 fi
 run install -m 0644 "$HERE/systemd/gauss-hub.service" /etc/systemd/system/gauss-hub.service
 run install -m 0644 "$HERE/systemd/argo-relay.service" /etc/systemd/system/argo-relay.service
+# Nightly encrypted backup (GAU-301 L4): installed, not enabled. It needs /etc/gauss/backup/backup.conf with
+# PUBLIC recipients and Talos's pinned key first (docs/INSTALL.md §8); then systemctl enable --now gauss-backup.timer.
+for u in gauss-backup.service gauss-backup.timer gauss-backup-alert.service; do
+  run install -m 0644 "$HERE/systemd/$u" "/etc/systemd/system/$u"
+done
 run systemctl daemon-reload
 run systemctl enable --now gauss-hub.service
 if [ "$DRY" = 0 ]; then

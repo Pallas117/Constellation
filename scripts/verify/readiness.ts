@@ -15,6 +15,7 @@
  */
 import {
   HIGH_RESIDUAL_RISK,
+  resolveRef,
   validateBaseline,
   type Baseline,
   type FmeaRow,
@@ -151,7 +152,7 @@ function verification(r: Requirement, input: ReadinessInput): Part {
     }
     return { score: 18, max, reason: `method ${r.method}: ${paths.length} evidence path(s) present, no automated test`, todo: ["add an automated test (method T) to earn the full part"] };
   }
-  const names = r.verifiedBy ?? [];
+  const names = testNames(r.verifiedBy, input);
   const bad = names.filter((n) => input.outcomes.get(n) !== "pass");
   if (!names.length || bad.length) {
     return { score: 0, max, reason: "a mapped test failed, was skipped or was not found", todo: bad.map((n) => `${input.outcomes.get(n) ?? "missing"}: "${n}"`) };
@@ -159,6 +160,14 @@ function verification(r: Requirement, input: ReadinessInput): Part {
   return names.length >= 2
     ? { score: max, max, reason: `${names.length} tests passed`, todo: [] }
     : { score: 22, max, reason: "1 test passed", todo: ["add a second test (a failure case or boundary) for full marks"] };
+}
+
+/** verifiedBy entries as concrete test names: a "[REQ-ID]" tag becomes every test carrying it; an entry matching nothing stays, so it reads as missing. */
+function testNames(refs: string[] | undefined, input: ReadinessInput): string[] {
+  return (refs ?? []).flatMap((ref) => {
+    const hits = resolveRef(ref, input.outcomes).map((m) => m.name);
+    return hits.length ? hits : [ref];
+  });
 }
 
 interface Facts {
@@ -171,7 +180,7 @@ interface Facts {
 function gather(r: Requirement, input: ReadinessInput): Facts {
   const files = new Set<string>();
   let ownText = r.statement;
-  for (const n of r.verifiedBy ?? []) {
+  for (const n of testNames(r.verifiedBy, input)) {
     const { file, body } = testBody(input.testFiles, n);
     if (file) files.add(file);
     ownText += `\n${body}`;
@@ -205,14 +214,14 @@ function endToEnd(f: Facts, input: ReadinessInput): Part {
 
 function failureAnalysis(r: Requirement, input: ReadinessInput): Part {
   const max = PART_MAX.failureAnalysis;
-  const mine = new Set(r.verifiedBy ?? []);
-  const rows = input.fmea.filter((row) => row.verifiedBy.some((n) => mine.has(n)));
+  const mine = new Set(testNames(r.verifiedBy, input));
+  const rows = input.fmea.filter((row) => testNames(row.verifiedBy, input).some((n) => mine.has(n)));
   if (!rows.length) return { score: max, max, reason: "no FMEA row cites its tests", todo: [] };
   const todo: string[] = [];
   let ok = 0;
   let high = 0;
   for (const row of rows) {
-    const broken = row.verifiedBy.some((n) => input.outcomes.get(n) !== "pass");
+    const broken = testNames(row.verifiedBy, input).some((n) => input.outcomes.get(n) !== "pass");
     if (row.gap) todo.push(`${row.id} open gap: ${row.gap}`);
     else if (broken) todo.push(`${row.id} cites a test that did not pass`);
     else ok++;

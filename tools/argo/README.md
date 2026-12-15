@@ -59,7 +59,8 @@ Optional extras:
 - **Power-save mode** (`powersave.go`). On battery, on a charger that can't carry the load, or on plain 5 V USB, Argo
   enters power-save at once and leaves after 10 healthy minutes. While on it holds heavy work (guard reason
   `power-save`, with the charger advice), runs its probes, guard sampling and mesh reports 3x slower (a broken link still
-  probes and reports at once), quits an allowlisted menu-bar app only when it is idle by its own state (Cloudflare WARP's
+  probes and reports at once; the full probe, which every report follows, is capped at 11 min so a report always lands
+  inside Gauss's 15-min staleness line, and mesh-heal's `uplink_down_since` triggers a probe on the next tick), quits an allowlisted menu-bar app only when it is idle by its own state (Cloudflare WARP's
   app when `warp-cli status` says Disconnected; the daemon stays) and relaunches it afterwards, and texts once per 6 h.
   Settings that need admin rights are only suggested, with the exact command, in `argo doctor` and `argo power-save status`
   (`sudo pmset -b powernap 0`, `sudo pmset -b displaysleep 2`, `sudo pmset -a lowpowermode 1`; Linux: `powerprofilesctl`,
@@ -386,6 +387,17 @@ is credited yet. Design: `argo-self-healing-design-2026-10-31.md` in claude-outp
 paused (`wait_s`, `pause_s` in `jobs.jsonl`). `argo scale` sums that: lost hours are the demand this host
 turned away, and a job's p90 peak sets the RAM a runner needs. It only reports what ran under the guard;
 GPU training and other unmeasured work are listed as MISSING, not estimated. Run it on each mesh host.
+
+### Device needs (GAU-309)
+
+Each guard tick also writes `~/.local/state/gauss-devices/<device>.json` (0600, atomic; `needs.go`): headroom
+(demand, swap, **cold vs active** swap from the swap-out rate, the 6 h swap trend and hours to the ceiling), power
+(AC, charger watts vs draw, battery %, health), thermal, disk, link (class, up, outages in 24 h, direct or relay),
+the top memory owners by class, and `needs`: allowlisted codes, each with `auto_safe` and an action (`none`,
+`mem-reap`, `hold-heavy`, `argo-fix`, `josh`). No secrets, network names, addresses or paths.
+Thresholds and cooldowns live in `needs-policy.json` (embedded; `~/.config/argo/needs-policy.json` overrides key by
+key; a broken or out-of-range file is ignored). Keys under `proposed` wait for Josh. Argo only writes the record:
+`gauss-triage needs` (every 10 min) runs the auto-safe actions, and `claude-heavy` honours its hold flag.
 
 ## Store and forward (delay-tolerant delivery)
 
