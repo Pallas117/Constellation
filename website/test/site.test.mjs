@@ -849,10 +849,9 @@ test("replay run (GAU-315): the page is exactly what the published evidence pack
   assert.deepEqual([pack.inputs.log.rows, pack.summary.records, pack.inputs.log.rejected.length], [7, 5, 2]);
   assert.deepEqual(pack.summary.verdicts, { consistent: 2, "degraded-context": 3, unknown: 0 });
   assert.match(page, /<h1 id="hero-h">Seven rows in\. Five judged, two sent back\.<\/h1>/);
-  assert.match(page, /crossing the S2 level at 04:40/, "the crossing time in the prose is the archive's");
-  assert.match(text(page), /crossed NOAA&rsquo;s S2 level at 04:40 UTC/);
+  assert.match(page, /cross NOAA's S2 level at 04:40\. Rows 1, 2 ran before it, rows 4, 6, 7 after\. Rows 3 and 5 were sent back\./, "the chart says in words what it draws");
   assert.ok(pack.records.every((r) => r.verdict.reasons.some((s) => ORBIT.test(s))), "the one orbit note under the rows is true of every row");
-  assert.match(text(page), /No row was checked against the South Atlantic Anomaly/);
+  assert.match(text(page), /South Atlantic Anomaly: not checked in this run/);
   // Same input, same evidence; one digit changed, every link changes.
   assert.equal(runs.run2.packHash, pack.packHash);
   assert.deepEqual(runs.run2.links, pack.chain.links.map((l) => l.link));
@@ -862,14 +861,28 @@ test("replay run (GAU-315): the page is exactly what the published evidence pack
 test("replay run: labelled made-up, says it is unsigned, claims nothing about a customer, hardware or correctness", () => {
   const page = html["/gauss/replay/"], body = text(page.match(/<main[\s\S]*<\/main>/)[0]);
   assert.match(page, /<span class="chip sim">Made-up log · measured storm<\/span>/);
-  assert.match(body, /The inference log is made up/);
   assert.match(body, /This sample is not signed/);
-  assert.match(body, /does not mean the model was wrong/);
+  assert.match(body, /Degraded means look again, not wrong/);
+  assert.match(body, /every state is screening evidence/);
+  assert.match(body, /not at the spacecraft/);
+  assert.match(body, /doesn&rsquo;t say whether an answer was right/);
   assert.match(body, /Source: NOAA Space Weather Prediction Center/);
   assert.equal(load().pack.signature, null, "if the sample is ever signed, change the copy");
   assert.doesNotMatch(body, /xOrbita|JAOPS|\bcustomer|\bdose\b|\bdamage|\bcompliant|\bcertified|space-qualified|real[- ]time/i);
   assert.doesNotMatch(body, /[£$€]|\bprice/i);
   assert.match(gauss, /href="\/gauss\/replay\/"/, "reachable from the Gauss page");
+});
+
+// Josh, 16 Dec 2026: "it is very wordy, we need to show not tell". The storm plays and the chain breaks, with CSS alone.
+test("replay run: shows, not tells: few words, a chart that plays, a chain that breaks, nothing lost without motion", () => {
+  const page = html["/gauss/replay/"], css = read("assets/site.css");
+  const words = text(page.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>|<details[\s\S]*?<\/details>/g, " ")).trim().split(" ").length;
+  assert.ok(words < 400, `${words} words: cut some`);
+  assert.equal((page.match(/class="sweep"/g) || []).length, 2, "wide and narrow drawings");
+  assert.match(css, /\.sweep\{visibility:hidden\}/, "the finished chart is the default; only the animation ever covers it");
+  assert.match(css, /prefers-reduced-motion:no-preference\)\{\.sweep\{animation:sweep/);
+  assert.match(page, /<input type="checkbox" id="flip" class="sr"><label for="flip"/, "a real control: works by keyboard, needs no script");
+  for (const changed of load().runs.changed.links) assert.ok(page.includes(changed.slice(0, 12)), "the broken chain is the real rerun");
 });
 
 // ---- Storm story, follow strip and share links (24 Nov 2026) ----
