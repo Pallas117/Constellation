@@ -180,3 +180,13 @@ on Judith stops Judith's own tailnet share.
 **Rollback** (any time): on Judith `scripts/ops/gauss-services.sh start` (its data was never touched), and `argo enroll` back to
 Judith's URL if step 9 ran. Accounts created on the hub after cutover are not on Judith: say so before rolling back. On the hub,
 `restore` moved anything it replaced aside as `<name>.before-migrate-<time>` and never deleted it.
+
+## 10. Read-only access for diagnosis (gauss-ro, GAU-295)
+
+One SSH key that can only read the hub's state, so a check doesn't need its administrator at the keyboard.
+
+- **What it can run** (`readonly/gauss-ro-cmd`, a forced command): `status`, `logs [1-2000]` (the hub's and the relay's own units), `health`, `connectivity`, `version`, `disk`, `mem`, `egress` (ICMP and HTTPS from the droplet itself). Anything else is refused before a program runs. Each request is logged with the tag `gauss-ro`.
+- **Limits:** the key is accepted only from tailnet addresses (`from=`), with `restrict` (no terminal, forwarding or agent). The account is locked. Its `authorized_keys` belongs to root, so the account can't change it. Its only sudo rule is the bounded log reader `gauss-ro-logs`. The kit never edits `sshd_config` or the firewall.
+- **Install** (an administrator, on the hub, after `git pull`): `sudo bash /opt/gauss/src/scripts/ops/vps/readonly-access.sh install '<ssh-ed25519 public key line>'`. It prints the host key fingerprint: send it to Josh, so the client's pinned key can be checked against it. If sshd has an `AllowUsers` line, the script says so; add `gauss-ro` there by hand.
+- **Check / undo:** `sudo bash .../readonly-access.sh check`, or `... remove` (deletes the account, the helpers and the sudoers rule).
+- **Try it first:** `bash .../readonly-access.sh --dry-run install '<key>'` prints the plan without root.
