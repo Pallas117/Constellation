@@ -14,7 +14,7 @@ import { SHARE_PAGES, SOCIAL, followsOn, renderFollow, renderFollowCta, renderSh
 import { CONTACT, forRelease } from "../worker/release.js";
 import { consoleLink, staffCard } from "../worker/app.js";
 import { supportLink } from "../worker/render.js";
-import { fill, load } from "../tools/make_replay.mjs";
+import { ORBIT, fill, load } from "../tools/make_replay.mjs";
 import { CONTACT_PILL, SIGN_IN_PILL, configFor, configRelease, headerFor, headerPages, validate } from "../tools/release.mjs";
 
 const pub = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -851,6 +851,8 @@ test("replay run (GAU-315): the page is exactly what the published evidence pack
   assert.match(page, /<h1 id="hero-h">Seven rows in\. Five judged, two sent back\.<\/h1>/);
   assert.match(page, /crossing the S2 level at 04:40/, "the crossing time in the prose is the archive's");
   assert.match(text(page), /crossed NOAA&rsquo;s S2 level at 04:40 UTC/);
+  assert.ok(pack.records.every((r) => r.verdict.reasons.some((s) => ORBIT.test(s))), "the one orbit note under the rows is true of every row");
+  assert.match(text(page), /No row was checked against the South Atlantic Anomaly/);
   // Same input, same evidence; one digit changed, every link changes.
   assert.equal(runs.run2.packHash, pack.packHash);
   assert.deepEqual(runs.run2.links, pack.chain.links.map((l) => l.link));

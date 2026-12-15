@@ -44,10 +44,11 @@
     <div class="section-head"><div><p class="k">01_GAUSS · REPLAY RUN</p><h1 id="hero-h">Seven rows in. Five judged, two sent back.</h1></div><span class="chip sim">Made-up log · measured storm</span></div>
     <p class="lead">This is a real run of the Gauss replay tool. The inference log is made up. The storm is not: it is the space weather measured on the morning of 19 January 2026. The states, reasons and hashes below came from the tool, and you can download the result.</p>
     <p class="actions"><a class="btn" href="#rows">See each row</a> <a class="btn ghost" href="/gauss/sample-inference-log.csv" download>Download the log (CSV)</a></p>
+    <nav class="subnav" aria-label="On this page"><a href="#storm">1 The storm</a><a href="#rows">2 The rows</a><a href="#same">3 Same result twice</a><a href="#pack">4 The evidence pack</a><a href="#orin">5 Jetson Orin</a></nav>
   </div>
 </section>
 
-<section aria-labelledby="storm-h">
+<section id="storm" aria-labelledby="storm-h">
   <div class="wrap">
     <p class="label">01_THE_MORNING</p>
     <h2 id="storm-h">Same morning, different conditions.</h2>
@@ -77,21 +78,21 @@
   <div class="wrap">
     <p class="label">02_ROW_BY_ROW</p>
     <h2 id="rows-h">Every row gets a state and a reason.</h2>
-    <p class="lead">S is solar radiation, G is geomagnetic activity. The reasons are the tool&rsquo;s own words, with its setup advice on row 5 left out.</p>
+    <p class="lead">S is solar radiation, G is geomagnetic activity. The reasons are the tool&rsquo;s own words, shortened; the pack has them in full.</p>
     <!--replay:rows--><ol class="run">
-      <li><span class="t">Row 1</span><span class="what"><b>02:10:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;clear&rdquo;, 0.94</span><span class="env">S1 · G0 · 42 pfu</span><span class="st nominal">Screening · consistent</span><span class="why">Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)</span></li>
-      <li><span class="t">Row 2</span><span class="what"><b>03:00:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.81</span><span class="env">S1 · G0 · 42 pfu</span><span class="st nominal">Screening · consistent</span><span class="why">Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)</span></li>
+      <li><span class="t">Row 1</span><span class="what"><b>02:10:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;clear&rdquo;, 0.94</span><span class="env">S1 · G0 · 42 pfu</span><span class="st nominal">Screening · consistent</span><span class="why">Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged</span></li>
+      <li><span class="t">Row 2</span><span class="what"><b>03:00:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.81</span><span class="env">S1 · G0 · 42 pfu</span><span class="st nominal">Screening · consistent</span><span class="why">Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged</span></li>
       <li class="back"><span class="t">Row 3</span><span class="what"><b>03:00:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.81</span><span class="env">Not judged</span><span class="st blocked">Blocked · sent back</span><span class="why">duplicate of row 2 (same spacecraft, model and time)</span></li>
-      <li><span class="t">Row 4</span><span class="what"><b>04:50:30Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.88</span><span class="env">S2 · G0 · 109 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran.<br>South Atlantic Anomaly not assessed: No ephemeris or TLE given.</span></li>
+      <li><span class="t">Row 4</span><span class="what"><b>04:50:30Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.88</span><span class="env">S2 · G0 · 109 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran</span></li>
       <li class="back"><span class="t">Row 5</span><span class="what"><b>05:00:00</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.80</span><span class="env">Not judged</span><span class="st blocked">Blocked · sent back</span><span class="why">time &quot;2026-01-19T05:00:00&quot; has no time zone</span></li>
-      <li><span class="t">Row 6</span><span class="what"><b>05:10:00Z</b> DEMO-SAT-2 · ship-detect-v1.4 said &ldquo;vessel&rdquo;, 0.91</span><span class="env">S2 · G0 · 122 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)</span></li>
-      <li><span class="t">Row 7</span><span class="what"><b>05:20:00Z</b> DEMO-SAT-2 · ship-detect-v1.4 said &ldquo;vessel&rdquo;, 0.77</span><span class="env">S2 · G0 · 139 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)</span></li>
+      <li><span class="t">Row 6</span><span class="what"><b>05:10:00Z</b> DEMO-SAT-2 · ship-detect-v1.4 said &ldquo;vessel&rdquo;, 0.91</span><span class="env">S2 · G0 · 122 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran</span></li>
+      <li><span class="t">Row 7</span><span class="what"><b>05:20:00Z</b> DEMO-SAT-2 · ship-detect-v1.4 said &ldquo;vessel&rdquo;, 0.77</span><span class="env">S2 · G0 · 139 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran</span></li>
     </ol><!--/replay:rows-->
-    <p class="note"><strong>Degraded is about the conditions, not the answer.</strong> It means &ldquo;look at this one again&rdquo;. It does not mean the model was wrong. The PDF says &ldquo;degraded context&rdquo; for the same state.</p>
+    <p class="note"><strong>Degraded is about the conditions, not the answer.</strong> It means &ldquo;look at this one again&rdquo;. It does not mean the model was wrong. The PDF says &ldquo;degraded context&rdquo; for the same state. No row was checked against the South Atlantic Anomaly, and the pack says so on each one.</p>
   </div>
 </section>
 
-<section aria-labelledby="same-h">
+<section id="same" aria-labelledby="same-h">
   <div class="wrap">
     <p class="label">03_SAME_IN_SAME_OUT</p>
     <h2 id="same-h">Run it twice and it matches. Change one digit and it doesn&rsquo;t.</h2>
@@ -111,30 +112,33 @@
   </div>
 </section>
 
-<section aria-labelledby="pack-h">
+<section id="pack" aria-labelledby="pack-h">
   <div class="wrap">
     <p class="label">04_THE_EVIDENCE_PACK</p>
     <h2 id="pack-h">Take it away and check it.</h2>
-    <p class="lead">The pack holds every record, its sources and their age, and what it can&rsquo;t say. Hash your own copy of the log and compare it with the first value here.</p>
+    <p class="lead">The pack holds every record, its sources and their age, and what it can&rsquo;t say.</p>
+    <p class="actions"><a class="btn" href="/gauss/replay/pack/sample-evidence-pack.pdf" download>Download the pack (PDF)</a> <a class="btn ghost" href="/gauss/replay/pack/sample-evidence-pack.json" download>Download the pack (JSON)</a></p>
+    <p class="note">This sample is not signed, so it shows only that nothing changed since it was made, not who made it. A pilot&rsquo;s pack is signed, and you check it offline.</p>
+    <details class="log-needs"><summary>Check the hashes yourself</summary>
+    <p>Hash your own copy of the log and compare it with the first value.</p>
     <!--replay:facts--><dl class="report-head">
       <div><dt>Log, SHA-256</dt><dd class="hash">90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334</dd></div>
       <div><dt>Space-weather archive, SHA-256</dt><dd class="hash">e244daca86b037c821796910b109a2ee347428e99d430e8181cb551e8f5ec676</dd></div>
       <div><dt>Pack hash</dt><dd class="hash">d3cc046c0d9ff6a3520431c256af5ce8e2701bb7c3649121521c6199cca5cf59</dd></div>
       <div><dt>Software build</dt><dd class="hash">e5c4e1323bfeef0d92cea563d43955265727bd3b</dd></div>
     </dl><!--/replay:facts-->
-    <p class="actions"><a class="btn" href="/gauss/replay/pack/sample-evidence-pack.pdf" download>Download the pack (PDF)</a> <a class="btn ghost" href="/gauss/replay/pack/sample-evidence-pack.json" download>Download the pack (JSON)</a></p>
-    <p class="note">This sample is not signed, so it shows only that nothing changed since it was made, not who made it. A pilot&rsquo;s pack is signed, and you check it offline.</p>
+    </details>
   </div>
 </section>
 
-<section aria-labelledby="orin-h">
+<section id="orin" aria-labelledby="orin-h">
   <div class="wrap">
     <p class="label">05_ONBOARD_MODELS</p>
     <h2 id="orin-h">A log from a Jetson Orin, read the same way.</h2>
     <!--replay:orin--><p class="lead">8 rows in: 4 judged, 4 sent back.</p>
     <div class="tw"><table class="table mono">
-      <thead><tr><th>Row</th><th>State</th><th>Reason, as the tool printed it</th></tr></thead>
-      <tbody><tr><td>4</td><td><span class="st blocked">Blocked</span></td><td>duplicate of row 1 (same spacecraft, model, engine and time)</td></tr><tr><td>5</td><td><span class="st blocked">Blocked</span></td><td>device &quot;Jetson Thor&quot; is not in the mapping's processorProfiles table</td></tr><tr><td>6</td><td><span class="st blocked">Blocked</span></td><td>modelArtifact: sha256 must be 64 hex characters</td></tr><tr><td>7</td><td><span class="st blocked">Blocked</span></td><td>modelArtifact: format must be one of onnx, tensorrt, other</td></tr></tbody>
+      <thead><tr><th>Row</th><th>State</th><th>Why it was sent back</th></tr></thead>
+      <tbody><tr><td>4</td><td><span class="st blocked">Blocked</span></td><td>The same answer as row 1, logged twice</td></tr><tr><td>5</td><td><span class="st blocked">Blocked</span></td><td>Jetson Thor: a processor we had not been told about</td></tr><tr><td>6</td><td><span class="st blocked">Blocked</span></td><td>The model file's hash is incomplete, so we can't say which model ran</td></tr><tr><td>7</td><td><span class="st blocked">Blocked</span></td><td>The model format is missing</td></tr></tbody>
     </table></div><!--/replay:orin-->
     <p class="src">A second made-up log, in the shape a TensorRT model on a Jetson Orin could write. Each judged row also keeps the hash of the model file that ran.</p>
   </div>
@@ -147,7 +151,7 @@
       <ul class="crosses">
         <li>Whether any answer was right</li>
         <li>Anything measured on a spacecraft, or about its hardware</li>
-        <li>Whether a row was inside the South Atlantic Anomaly: that check was not made for these rows, and each one says so</li>
+        <li>Whether a row was inside the South Atlantic Anomaly: that was not checked here</li>
         <li>What to do next. Gauss is advisory: your operators decide</li>
       </ul>
     </div>

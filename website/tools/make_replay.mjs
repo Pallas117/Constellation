@@ -32,6 +32,9 @@ export function load() {
 // Customer-facing labels (GAU-73): everything a replay judges is screening evidence; a row sent back is blocked.
 const STATE = { consistent: ["nominal", "Screening · consistent"], "degraded-context": ["degraded", "Screening · degraded"], unknown: ["unknown", "Unknown"] };
 
+// Every judged row carries this note; the page says it once, under the rows (the test checks it is on all of them).
+export const ORBIT = /^South Atlantic Anomaly not assessed/;
+
 const FROM = Date.parse("2026-01-19T00:00:00Z"), HOURS = 8, W = 800, H = 300, L = 52, R = 16, TOP = 30, BOTTOM = 262;
 const x = (iso) => L + ((Date.parse(iso) - FROM) / (HOURS * 3600e3)) * (W - L - R);
 const y = (pfu) => BOTTOM - ((Math.log10(pfu) - 1) / 2) * (BOTTOM - TOP); // 10 to 1,000 pfu, log scale
@@ -69,7 +72,7 @@ function rowsList({ pack, rows }) {
     const who = `<span class="t">Row ${row}</span><span class="what"><b>${esc(time.slice(11))}</b> ${esc(sat)} · ${esc(model)} said &ldquo;${esc(label)}&rdquo;, ${esc(score)}</span>`;
     if (!r) return `      <li class="back">${who}<span class="env">Not judged</span><span class="st blocked">Blocked · sent back</span><span class="why">${back.get(row).map(finding).join("; ")}</span></li>`;
     const e = r.environment, [cls, word] = STATE[r.verdict.value];
-    return `      <li>${who}<span class="env">${e.radiation.value.label} · ${e.geomagnetic.value.label} · ${Math.round(e.particleFlux.value.value)} pfu</span><span class="st ${cls}">${word}</span><span class="why">${r.verdict.reasons.map(esc).join(".<br>")}</span></li>`;
+    return `      <li>${who}<span class="env">${e.radiation.value.label} · ${e.geomagnetic.value.label} · ${Math.round(e.particleFlux.value.value)} pfu</span><span class="st ${cls}">${word}</span><span class="why">${r.verdict.reasons.filter((s) => !ORBIT.test(s)).map(esc).join(".<br>")}</span></li>`;
   }).join("\n") + `\n    </ol>`;
 }
 
@@ -91,10 +94,22 @@ const facts = ({ pack }) => `<dl class="report-head">
       <div><dt>Software build</dt><dd class="hash">${pack.inputs.software.commit}</dd></div>
     </dl>`;
 
+// Plain words for the Orin log's rejections; an unknown message stops the build rather than going out unexplained.
+const PLAIN = [
+  [/^duplicate of row (\d+)/, (m) => `The same answer as row ${m[1]}, logged twice`],
+  [/^device "([^"]+)" is not in the mapping/, (m) => `${m[1]}: a processor we had not been told about`],
+  [/sha256 must be 64 hex characters/, () => "The model file's hash is incomplete, so we can't say which model ran"],
+  [/format must be one of/, () => "The model format is missing"],
+];
+const plain = (s) => {
+  for (const [rx, say] of PLAIN) { const m = s.match(rx); if (m) return say(m); }
+  throw new Error(`no plain words for: ${s}`);
+};
+
 const orin = ({ runs: { orin: o } }) => `<p class="lead">${o.rows} rows in: ${o.accepted} judged, ${o.rejected.length} sent back.</p>
     <div class="tw"><table class="table mono">
-      <thead><tr><th>Row</th><th>State</th><th>Reason, as the tool printed it</th></tr></thead>
-      <tbody>${o.rejected.map((r) => `<tr><td>${r.row}</td><td><span class="st blocked">Blocked</span></td><td>${r.errors.map(esc).join("; ")}</td></tr>`).join("")}</tbody>
+      <thead><tr><th>Row</th><th>State</th><th>Why it was sent back</th></tr></thead>
+      <tbody>${o.rejected.map((r) => `<tr><td>${r.row}</td><td><span class="st blocked">Blocked</span></td><td>${r.errors.map(plain).map(esc).join("; ")}</td></tr>`).join("")}</tbody>
     </table></div>`;
 
 export const blocks = (d) => ({ chart: chart(d), rows: rowsList(d), hashes: hashes(d), facts: facts(d), orin: orin(d) });
