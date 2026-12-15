@@ -153,6 +153,7 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
 3. A member creates a key in the web app at `/account/api`, or with `POST /api/orgs/{orgId}/keys`.
    Every key needs an expiry (`expiresInDays`, 1 to 365) and at least one scope: `data:read` (space
    weather) or `records:read` (trust records). Give each system its own key with only what it uses.
+   `records:read` is not read-only: each call also writes the issued-record rows that are metered.
    The key is shown once; Gauss keeps only its SHA-256. Put it in your secret manager.
    Keys made before expiry existed keep working with both scopes; replace and revoke them when you can.
 4. Calls send `Authorization: Bearer gk_…`. Revoke a key in the same page or with
@@ -289,7 +290,8 @@ Never run `git clean -x` in the checkout: it deletes `.auth.db` and `.env`.
 The commerce database adds missing tables itself at start (`backend/commerce/store.ts`); no other
 migration step exists today. To roll back, check out the previous tag and repeat steps 3-6; if
 the new version already wrote to the databases, restore the pre-upgrade backup (anything written
-since is lost).
+since is lost). While rolled back to a release from before key expiry (GAU-296), do not create API keys:
+that release makes keys with no expiry and both read scopes.
 
 ## 10. Troubleshooting
 

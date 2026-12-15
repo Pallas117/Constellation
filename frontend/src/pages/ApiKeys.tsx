@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PilotRequestDialog } from "@/components/PilotRequestDialog";
 import { BACKEND_URL, commerceApi, type KeyScope, type Org, type Usage } from "@/lib/api/commerce";
+import { useNow } from "@/hooks/useNow";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 
@@ -58,7 +59,8 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
 
   const byEndpoint = new Map<string, number>();
   for (const r of usage?.rows ?? []) byEndpoint.set(r.endpoint, (byEndpoint.get(r.endpoint) ?? 0) + r.count);
-  const expired = (k: Org["keys"][number]) => k.expiresAt !== null && Date.parse(k.expiresAt) <= Date.now();
+  const now = useNow(60_000);
+  const expired = (k: Org["keys"][number]) => k.expiresAt !== null && Date.parse(k.expiresAt) <= now;
   const active = org.keys.filter((k) => !k.revokedAt && !expired(k));
 
   return (
