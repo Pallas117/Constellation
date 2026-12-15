@@ -20,11 +20,11 @@ git init -q --bare "$T/origin.git"; git init -q "$T/src"
 A=$(git -C "$T/src" rev-parse HEAD)
 (cd "$T/src" && echo b >f && git commit -qam b && git push -q "$T/origin.git" HEAD:refs/heads/main)
 B=$(git -C "$T/src" rev-parse HEAD)
-export STUBLOG=$T/npm.log MODEFILE=$T/mode; : >"$STUBLOG"
+export STUBLOG=$T/npm.log MODEFILE=$T/mode OPSSLEEP=$T/opssleep; : >"$STUBLOG"
 cat >"$T/bin/npm" <<'EOF'
 #!/bin/bash
 id=$(basename "$(dirname "$PWD")")
-echo "$(date +%s%N) $id start $*" >>"$STUBLOG"
+echo "$(date +%s%N) $id start $* @$PWD" >>"$STUBLOG"
 echo "tmpmode $(stat -c %a "$TMPDIR" 2>/dev/null) $(stat -c %a "$PWD" 2>/dev/null)" >>"$STUBLOG"
 mode=$(cat "$MODEFILE" 2>/dev/null || echo pass); rc=0
 if [ "$1" = test ]; then
@@ -37,6 +37,7 @@ if [ "$1" = test ]; then
   esac
 fi
 [ "$1 $2" = "run test:ops" ] && [ "$mode" = opsfail ] && rc=1
+[ "$1 $2" = "run test:ops" ] && [ -s "$OPSSLEEP" ] && sleep "$(cat "$OPSSLEEP")"
 [ "$1 $2" = "run test:ui:gate" ] && [ "$mode" = uifail ] && rc=1
 echo "$(date +%s%N) $id end $*" >>"$STUBLOG"
 exit $rc
@@ -210,6 +211,24 @@ mode pass
 H2=$(newc h); : >"$STUBLOG"; (umask 002; gr $R "$H2" >/dev/null 2>&1)
 modes=$(grep -m1 '^tmpmode ' "$STUBLOG")
 [ "${modes%% *}" = tmpmode ] && [ "$(echo "$modes" | awk '{print $2}')" = 700 ]; expect "T17 the job's TMPDIR is mode 0700 under umask 002 ($modes)" $?
+
+# T18 (15 Dec 2026, train speed): the ops tests run WHILE the gates do, in their own checkout beside the work
+# tree (never inside it, where the linter would read it); the result lines are unchanged; a gate failure stops them.
+I=$(newc i); : >"$STUBLOG"; mode "slow 3"; echo 2 >"$OPSSLEEP"; t0=$SECONDS
+gr $R "$I" ops >"$T/o18" 2>&1; rc=$?; el=$((SECONDS - t0))
+ops_start=$(awk '/ start run test:ops /{print $1; exit}' "$STUBLOG"); test_end=$(awk '/ end test/{print $1; exit}' "$STUBLOG")
+[ "$rc" = 0 ] && grep -q "^gates rc=0 " "$T/o18" && grep -q "^ops rc=0 in .* s on $I\$" "$T/o18" \
+  && [ -n "$ops_start" ] && [ -n "$test_end" ] && [ "$ops_start" -lt "$test_end" ] && [ "$el" -lt 5 ]
+expect "T18 ops runs alongside the gates: it starts before npm test ends and the job takes about the longer of the two (${el} s)" $?
+opsdir=$(grep -m1 ' start run test:ops ' "$STUBLOG" | sed 's/.* @//')
+[ -n "$opsdir" ] && [[ "$opsdir" != */work/* ]] && [[ "$opsdir" != */work ]]
+expect "T18 the ops checkout is not inside the gates' work tree ($opsdir)" $?
+J=$(newc j); : >"$STUBLOG"; mode fail; echo 20 >"$OPSSLEEP"; t0=$SECONDS
+gr $R "$J" ops >"$T/o18b" 2>&1; rc=$?; el=$((SECONDS - t0))
+[ "$rc" = 1 ] && grep -q "^gates rc=1 " "$T/o18b" && ! grep -q "^ops rc=" "$T/o18b" && [ "$el" -lt 15 ] \
+  && ! pgrep -u "$(id -u)" -f "sleep 20" >/dev/null
+expect "T18 a gate failure stops the ops run: no ops line, nothing left running, no wait for it (${el} s)" $?
+: >"$OPSSLEEP"; mode pass
 
 echo "gauss-gate-run: $pass passed, $fail failed"
 [ "$fail" = 0 ]

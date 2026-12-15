@@ -131,24 +131,37 @@ write_files:
         git -C "$mirror" archive "$sha" | tar -x -C "$d/work" || return 70
         cd "$d/work" || return 70
         echo "gates on $REPO@$sha ($(nproc) cpu, $(free -g | awk '/Mem/{print $2}') GB, node $(node -v 2>/dev/null)) [$VERSION job $id]"
-        RAN=1; start=$SECONDS; rc=0
+        RAN=1; start=$SECONDS; rc=0; opid=""; oskip=""
+        if [ "$opt" = ops ] || [ "$opt" = full ]; then
+          # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
+          # It starts now and runs while the gates do (15 Dec 2026: 283 s of ops waited for 132 s of gates), in its own
+          # checkout beside the work tree, never inside it (the linter reads the whole work tree). Its output is kept
+          # apart and printed after the gates line, so the log and the result lines read as before.
+          miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
+          if [ -n "$miss" ]; then oskip="ops skipped: no$miss"; else
+            rm -rf "$d/ops" "$d/ops.log"
+            ( ostart=$SECONDS; o=0
+              if git clone -q --shared --no-checkout "$mirror" "$d/ops" && git -C "$d/ops" checkout -q --detach "$sha"; then
+                (cd "$d/ops" && GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ops) || o=$?
+              else o=70; fi
+              echo "ops rc=$o in $((SECONDS - ostart)) s on $sha" ) >"$d/ops.log" 2>&1 9>&- &
+            opid=$!
+          fi
+        fi
         # timeout signals its whole process group, so test runners started by npm stop too.
         # GAUSS_GATE_JOB tags every process the gate commands start, so reap_strays can find ones that escaped the
         # process group (setsid/daemonised); 9>&- keeps the heavy lock out of them (review of 017dcf8, 2 Dec 2026).
         GAUSS_GATE_JOB=$id timeout -k 30 "$JOB_S" bash -c 'npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build' 9>&- || rc=$?
         if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then rc=124; echo "gates rc=124 in $((SECONDS - start)) s on $sha (time limit ${JOB_S} s)"
         else echo "gates rc=$rc in $((SECONDS - start)) s on $sha"; fi
-        if [ "$rc" = 0 ] && { [ "$opt" = ops ] || [ "$opt" = full ]; }; then
-          # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
-          miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
-          if [ -n "$miss" ]; then echo "ops skipped: no$miss"; else
-            start=$SECONDS; orc=0
-            if git clone -q --shared --no-checkout "$mirror" "$d/work/.ops" && git -C "$d/work/.ops" checkout -q --detach "$sha"; then
-              (cd "$d/work/.ops" && GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ops 9>&-) || orc=$?
-            else orc=70; fi
-            echo "ops rc=$orc in $((SECONDS - start)) s on $sha"
+        if [ -n "$opid" ]; then
+          if [ "$rc" = 0 ]; then
+            wait "$opid"; cat "$d/ops.log"
+            orc=$(sed -n 's/^ops rc=\([0-9]*\) in .*/\1/p' "$d/ops.log" | tail -1); orc=${orc:-70}
+          else # the gates failed: their result stands, so stop the ops run (timeout passes the signal to its group)
+            pkill -TERM -P "$opid" 2>/dev/null; kill "$opid" 2>/dev/null; wait "$opid" 2>/dev/null
           fi
-        fi
+        elif [ -n "$oskip" ] && [ "$rc" = 0 ]; then echo "$oskip"; fi
         if [ "$rc" = 0 ] && [ "$opt" = full ]; then
           # v4 full: the rest of what a deploy record needs, in the ops checkout (the VCRM reads the UI JUnit there).
           tree=$(git -C "$mirror" rev-parse "$sha^{tree}" 2>/dev/null)
@@ -156,7 +169,7 @@ write_files:
           elif [ ! -d "$PW_DIR" ] || [ -w "$PW_DIR" ]; then echo "full skipped: no read-only browser dir at $PW_DIR"
           else
             start=$SECONDS; frc=0
-            (cd "$d/work/.ops" && export PLAYWRIGHT_BROWSERS_PATH=$PW_DIR PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 &&
+            (cd "$d/ops" && export PLAYWRIGHT_BROWSERS_PATH=$PW_DIR PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 &&
               GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ui:gate 9>&- &&
               GAUSS_GATE_JOB=$id timeout -k 30 1800 npm run verify 9>&-) || frc=$?
             echo "full rc=$frc in $((SECONDS - start)) s on $sha tree=$tree"
@@ -198,7 +211,7 @@ write_files:
           else
             echo "busy: another gate job held the lock for $LOCK_WAIT_S s"; RAN=0; rc=75
           fi
-          cd "$d" || true; rm -rf "$d/work" "$d/tmp"
+          cd "$d" || true; rm -rf "$d/work" "$d/tmp" "$d/ops" "$d/ops.log"
           echo "[gauss-gate-run $VERSION] job $id ended rc=$rc $(date -u +%FT%TZ)"
           put "$d/.exit" "$rc $RAN"
         } 2>&1 | cap_log >>"$d/log"
@@ -250,7 +263,7 @@ write_files:
             fi ;;
           lost)
             r=$(get "$d/restarts"); r=${r:-0}
-            rm -rf "$d/work" "$d/tmp"
+            rm -rf "$d/work" "$d/tmp" "$d/ops" "$d/ops.log"
             if [ "$r" -ge "$MAX_RESTARTS" ]; then
               echo "[gauss-gate-run] job $id lost again $(date -u +%FT%TZ) (no runner); work tree removed; giving up" >>"$d/log"
               put "$d/rc" 75; put "$d/state" gaveup
