@@ -451,6 +451,9 @@ func (l Loop) resolve(st *State, c Class, now time.Time, fix, fpNow string) {
 			fix = st.LastFix
 		}
 	}
+	if !fixFits(c, fix) { // a flip keeps LastFix: OFFLINE's Wi-Fi step must not become the DNS lesson (15 Dec 2026)
+		fix = ""
+	}
 	if netFP != "" {
 		n := st.Networks[netFP]
 		if fix != "" {
@@ -506,4 +509,14 @@ func firstSay(a []Action) string {
 		return strings.TrimSuffix(say, ":") + " (the command is in argo doctor)."
 	}
 	return a[0].Say
+}
+
+// fixFits says whether a plan for class c can contain the step fix: the Wi-Fi steps and "wait" are the
+// OFFLINE ladder only. A step from another class's plan is never that class's lesson.
+func fixFits(c Class, fix string) bool {
+	switch fix {
+	case "wifi-on", "wifi-join", "wifi-rejoin", "wait":
+		return c == Offline
+	}
+	return true
 }

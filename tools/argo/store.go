@@ -146,6 +146,13 @@ func (s Store) Load() State {
 	if st.Networks == nil {
 		st.Networks = map[string]Net{}
 	}
+	for _, n := range st.Networks { // lessons learned before fixFits existed (15 Dec 2026): drop the misfits
+		for c, f := range n.Fixes {
+			if !fixFits(c, f) {
+				delete(n.Fixes, c)
+			}
+		}
+	}
 	return st
 }
 
