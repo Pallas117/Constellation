@@ -1,0 +1,48 @@
+# Nightly encrypted backup of the hub's stores, copied off-host (GAU-301 L4; scripts/ops/backup-all.sh).
+# Started by gauss-backup.timer. Runs as gauss with its own environment: only the store paths and the
+# backup config, never /etc/gauss/hub.env (the hub's secrets have no business in a backup job).
+# /etc/gauss/backup/backup.conf holds PUBLIC age recipients only; backup-all.sh refuses to run if an
+# age private key is in that directory. known_hosts there pins Talos's host key (StrictHostKeyChecking=yes).
+# A failure runs gauss-backup-alert.service (backup-all.sh notify-failed: argo notify -key backup-fail) at once;
+# judith's watch=hub check (backup-all.sh age through Talos) is the net if that text never arrives.
+# Not configured yet: the unit is skipped ("condition failed"), not failed.
+[Unit]
+Description=Gauss nightly encrypted backup (run + ship)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+ConditionPathExists=/etc/gauss/backup/backup.conf
+OnFailure=gauss-backup-alert.service
+
+[Service]
+Type=oneshot
+User=gauss
+Group=gauss
+WorkingDirectory=/opt/gauss/src
+Environment=GAUSS_BACKUP_CONF=/etc/gauss/backup/backup.conf
+Environment=GAUSS_BACKUP_DIR=/var/lib/gauss-backup
+Environment=AUTH_DB_PATH=/var/lib/gauss/auth/auth.db
+Environment=COMMERCE_DB_PATH=/var/lib/gauss/commerce/commerce.db
+Environment=MESH_STORE_PATH=/var/lib/gauss/mesh/devices.json
+Environment=MESH_BUNDLE_PATH=/var/lib/gauss/mesh/bundles
+Environment=GAUSS_BEDROCK_DIR=/var/lib/gauss/bedrock
+# Store paths differ from the defaults above? Override them here (paths only, no secrets).
+EnvironmentFile=-/etc/gauss/backup/paths.env
+ExecStart=/bin/bash /opt/gauss/src/scripts/ops/backup-all.sh nightly
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=strict
+# sqlite's online backup may need to touch the -shm beside a WAL database, so the stores stay writable.
+ReadWritePaths=/var/lib/gauss
+StateDirectory=gauss-backup
+StateDirectoryMode=0700
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=512M

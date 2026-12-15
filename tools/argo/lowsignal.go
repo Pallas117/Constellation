@@ -35,10 +35,14 @@ const (
 	lowLeaveGood    = 10               // consecutive good probes to leave
 	lowStepDownGood = 5                // good probes to relax one level while still in the mode
 	lowMinStay      = 15 * time.Minute // never leave sooner than this after entering
-	lowWindow       = 12               // probes kept for the loss figure
-	lowRTTKeep      = 8                // RTTs kept for jitter
-	lowReportEvery  = 5 * time.Minute  // mesh report cadence in the mode
-	lowBulkPerSync  = 4                // bulk chunks uploaded per sync in the mode
+	// clean probes after an outage that clear the mode and the outage's failures from the
+	// window (GAU-187): the same run that relaxes one level; 5 x 290 s is about 24 min, twice
+	// the 7-day median OFFLINE spell (12.5 min, argo-improvements-2026-12-11 §1)
+	lowLeaveAfterOutage = lowStepDownGood
+	lowWindow           = 12              // probes kept for the loss figure
+	lowRTTKeep          = 8               // RTTs kept for jitter
+	lowReportEvery      = 5 * time.Minute // mesh report cadence in the mode
+	lowBulkPerSync      = 4               // bulk chunks uploaded per sync in the mode
 	// the largest file the 4 KiB level will chunk (4096 bundles); bigger waits for a better link
 	lowMaxFileBytes = 16 << 20
 )
@@ -65,6 +69,12 @@ type LowSignal struct {
 	RTTs   []int     `json:"rtts,omitempty"`
 	// LastFailures is how many of the last 3 probes failed; the phone prefers SMS at 2 or more.
 	LastFailures int `json:"last_failures,omitempty"`
+	// Outage: an OFFLINE probe is in the window (AfterOutage probes ago, < lowWindow), so its
+	// loss figure describes the outage, not the link. Clean counts consecutive probes that are
+	// good apart from that loss figure.
+	Outage      bool `json:"outage,omitempty"`
+	AfterOutage int  `json:"after_outage,omitempty"`
+	Clean       int  `json:"clean,omitempty"`
 }
 
 func isBadSample(s LinkSample) bool {
@@ -72,7 +82,12 @@ func isBadSample(s LinkSample) bool {
 }
 
 func isGoodSample(s LinkSample) bool {
-	return s.Online && !s.Failed && s.Loss < 0.05 && s.RTTMs >= 0 && s.RTTMs < 600 && !s.Poor && (s.RSSI == 0 || s.RSSI > -75)
+	return isCleanSample(s) && s.Loss < 0.05
+}
+
+// isCleanSample is a good probe judged on itself alone, without the window's loss figure.
+func isCleanSample(s LinkSample) bool {
+	return s.Online && !s.Failed && s.RTTMs >= 0 && s.RTTMs < 600 && !s.Poor && (s.RSSI == 0 || s.RSSI > -75)
 }
 
 // levelFor is how small chunks should be for this sample: 2 when most probes
@@ -107,13 +122,41 @@ func (l *LowSignal) Observe(s LinkSample, now time.Time) bool {
 			l.LastFailures++
 		}
 	}
+	if !s.Online {
+		l.Outage, l.AfterOutage = true, 0
+	} else if l.Outage {
+		l.AfterOutage++
+		l.Outage = l.AfterOutage < lowWindow // aged out of the window: the loss now is the link's
+		if !l.Outage {
+			l.AfterOutage = 0
+		}
+	}
+	clean := isCleanSample(s)
+	if clean {
+		l.Clean++
+	} else {
+		l.Clean = 0
+	}
+	afterOutage := l.Outage && clean // lossy only because the outage is still in the window
 	switch {
+	case afterOutage:
+		l.Good, l.Bad = l.Good+1, 0
 	case isBadSample(s):
 		l.Bad, l.Good = l.Bad+1, 0
 	case isGoodSample(s):
 		l.Good, l.Bad = l.Good+1, 0
 	}
+	// The outage is over and the link has been clean since: drop its failures from the window
+	// and leave the mode (never sooner than the minimum stay). An outage is not a weak link.
+	if l.Outage && l.Clean >= lowLeaveAfterOutage && (!l.On || now.Sub(l.Since) >= lowMinStay) {
+		keep := l.Recent[len(l.Recent)-min(l.Clean, len(l.Recent)):]
+		*l = LowSignal{Recent: append([]bool(nil), keep...), RTTs: l.RTTs}
+		return l.On != was || l.Level != wasLevel
+	}
 	target := levelFor(s)
+	if afterOutage {
+		target = 0
+	}
 	if !l.On {
 		if l.Bad >= lowEnterBad {
 			l.On, l.Since, l.Level = true, now, max(target, 1)

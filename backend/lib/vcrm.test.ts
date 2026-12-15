@@ -145,3 +145,40 @@ test("VCRM: Go test JSON (tools/argo) is parsed by test name; only per-test even
   const rows = buildMatrix(base([{ verifiedBy: ["TestA", "TestB"] }]), mergeOutcomes(parseJunit(junit), out), () => false);
   assert.deepEqual(rows[0].problems, ['test skipped: "TestB"']);
 });
+
+test("VCRM: a [REQ-ID] tag entry matches every test carrying that tag, so renames keep traceability (GAU-292)", async () => {
+  const { buildFmea } = await import("../../scripts/verify/vcrm.ts");
+  const outcomes = parseJunit(`<testsuites>
+    <testcase name="[REQ-SEC-003][REQ-SEC-019] raw paths are refused" classname="t"/>
+    <testcase name="[REQ-SEC-003] guards fire together, reworded" classname="t"/>
+    <testcase name="[REQ-SEC-0031] a longer id that must not match" classname="t"><failure/></testcase>
+    <testcase name="[REQ-SEC-019] idle end" classname="t"><failure message="x"/></testcase>
+    <testcase name="[REQ-SEC-020] skipped one" classname="t"><skipped/></testcase>
+    <testcase name="plain [FM-07] mention mid-name" classname="t"/>
+  </testsuites>`);
+  const rows = buildMatrix(base([
+    { verifiedBy: ["[REQ-SEC-003]"] },
+    { verifiedBy: ["[REQ-SEC-019]"] },
+    { verifiedBy: ["[REQ-SEC-099]"] },
+    { verifiedBy: ["[REQ-SEC-020]"] },
+    { verifiedBy: ["[REQ-SEC-003]", "a test name that is gone"] },
+  ]), outcomes, () => false);
+  assert.equal(rows[0].status, "verified", "both tagged tests pass; the longer id is not a match");
+  assert.deepEqual(rows[0].evidence.map((e) => e.ref), [
+    "[REQ-SEC-003] → [REQ-SEC-003][REQ-SEC-019] raw paths are refused",
+    "[REQ-SEC-003] → [REQ-SEC-003] guards fire together, reworded",
+  ]);
+  assert.deepEqual(rows[1].problems, ['test failed: "[REQ-SEC-019] idle end"'], "worst tagged outcome wins");
+  assert.equal(rows[1].status, "failed");
+  assert.deepEqual(rows[2].problems, ['no test carries the tag "[REQ-SEC-099]"']);
+  assert.deepEqual(rows[3].problems, ['test skipped: "[REQ-SEC-020] skipped one"']);
+  assert.deepEqual(rows[4].problems, ['test not found (renamed or removed?): "a test name that is gone"'], "exact names still work alongside tags");
+
+  const row = { item: "x", failureMode: "y", effect: "e", detection: "d", mitigation: "m", severity: 5, likelihood: 4, residualLikelihood: 1 };
+  const fm = buildFmea([
+    { ...row, id: "FM-07", verifiedBy: ["[FM-07]"] },
+    { ...row, id: "FM-08", verifiedBy: ["[FM-08]"] },
+  ], outcomes);
+  assert.deepEqual(fm.map((r) => r.status), ["mitigated", "broken"]);
+  assert.deepEqual(fm[1].problems, ['no test carries the tag "[FM-08]"']);
+});

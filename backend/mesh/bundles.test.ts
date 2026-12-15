@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
 import type { AuthenticatedRequest, AuthRole } from "../auth.js";
-import { BundleStore, crc32c, crcX25, keyFingerprint, parseKeys, parsePrimary } from "./bundles.js";
+import { BundleStore, MAX_QUEUE_BUNDLES, MAX_QUEUE_BYTES, crc32c, crcX25, keyFingerprint, parseKeys, parsePrimary } from "./bundles.js";
 import { createMeshRouters } from "./router.js";
 import { MeshStore, parseLink, parseReport } from "./store.js";
 
@@ -110,6 +110,137 @@ test("the mailbox enforces source, destination, lifetime and dedup, and keeps to
     again.sweep();
     assert.deepEqual(again.status("judith", [id]), { [id]: "unknown" });
     assert.equal(again.put("judith", chunk, enrolled).ok, false, "expired bundles are refused");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// FM-27: a destination's queue is capped by count and by bytes. Filling it with
+// real uploads would need 512 MiB, so the queue is seeded through the index the
+// store reads at start (only the index sizes count toward the cap).
+function seededMailbox(count: number, sizeOf: (i: number) => number) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "gauss-bundles-quota-"));
+  const queued = Array.from({ length: count }, (_, i) => ({
+    id: `seed-${i}`,
+    dest: "ground-1",
+    from: "judith",
+    size: sizeOf(i),
+    receivedAt: "2026-10-23T09:10:00.000Z",
+    expiresAt: "2026-10-24T00:00:00.000Z",
+  }));
+  writeFileSync(path.join(dir, "index.json"), JSON.stringify({ queued, taken: [] }));
+  // 09:30: crc16.bundle has a 1 h lifetime from 09:00, so it is still live.
+  return { dir, store: new BundleStore(dir, () => new Date("2026-10-23T09:30:00Z")) };
+}
+const FULL = { ok: false, status: 429, error: "Destination mailbox is full; retry later" };
+const enrolledBoth = (d: string) => d === "judith" || d === "ground-1";
+const idOf = (file: string) => manifest.bundles.find((b) => b.file === file)!.id!;
+
+test("[FM-27] a destination's queue at 2048 bundles refuses more with 429 and keeps what it holds", () => {
+  const { dir, store } = seededMailbox(MAX_QUEUE_BUNDLES - 1, () => 1);
+  try {
+    const small = fixture("crc16.bundle");
+    assert.equal(store.put("judith", small, enrolledBoth).status, 201, "the last free slot is taken");
+    assert.deepEqual(store.put("judith", fixture("file-chunk.bundle"), enrolledBoth), FULL);
+    assert.equal(store.list("ground-1").length, MAX_QUEUE_BUNDLES, "nothing was dropped to make room");
+    assert.equal(store.queueStats().get("ground-1")?.queued, MAX_QUEUE_BUNDLES);
+    assert.deepEqual(store.get("ground-1", idOf("crc16.bundle")), small, "a queued bundle is still readable");
+    assert.deepEqual(store.status("judith", [idOf("file-chunk.bundle")]), { [idOf("file-chunk.bundle")]: "unknown" }, "the refused one was not stored");
+    assert.equal(store.put("ground-1", fixture("receipt.bundle"), enrolledBoth).status, 201, "another destination is unaffected");
+    assert.equal(store.ack("ground-1", "seed-0"), true);
+    assert.equal(store.put("judith", fixture("file-chunk.bundle"), enrolledBoth).status, 201, "accepted again once a slot drains");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("[FM-27] a destination's queue at 512 MiB refuses a bundle that would pass it with 429 and keeps what it holds", () => {
+  const small = fixture("crc16.bundle");
+  const chunk = fixture("file-chunk.bundle");
+  const room = 1000; // left after the small bundle: less than the chunk's size
+  assert.ok(chunk.length > room);
+  const seeds = 300; // far below the 2048 count cap: only bytes can refuse
+  const seeded = MAX_QUEUE_BYTES - small.length - room;
+  const each = Math.floor(seeded / seeds);
+  const { dir, store } = seededMailbox(seeds, (i) => (i === 0 ? seeded - each * (seeds - 1) : each));
+  try {
+    assert.equal(store.put("judith", small, enrolledBoth).status, 201, "a bundle that still fits is accepted");
+    assert.equal(store.queueStats().get("ground-1")?.bytes, MAX_QUEUE_BYTES - room);
+    assert.deepEqual(store.put("judith", chunk, enrolledBoth), FULL);
+    assert.equal(store.list("ground-1").length, seeds + 1, "nothing was dropped to make room");
+    assert.equal(store.queueStats().get("ground-1")?.bytes, MAX_QUEUE_BYTES - room, "the refused bundle used no quota");
+    assert.deepEqual(store.get("ground-1", idOf("crc16.bundle")), small, "a queued bundle is still readable");
+    assert.equal(store.ack("ground-1", "seed-1"), true);
+    assert.equal(store.put("judith", chunk, enrolledBoth).status, 201, "accepted again once bytes drain");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// VC-010: the per-destination quota alone lets one uploader fill many
+// destinations and so the whole store. Small caps are injected so the test
+// needs only a few KiB; the index is seeded as above.
+function seededStore(queued: Array<{ id: string; dest: string; from: string; size: number }>, limits: ConstructorParameters<typeof BundleStore>[2]) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "gauss-bundles-relay-"));
+  const rows = queued.map((b) => ({ ...b, receivedAt: "2026-10-23T09:10:00.000Z", expiresAt: "2026-10-24T00:00:00.000Z" }));
+  writeFileSync(path.join(dir, "index.json"), JSON.stringify({ queued: rows, taken: [] }));
+  return { dir, store: new BundleStore(dir, () => new Date("2026-10-23T09:30:00Z"), limits) };
+}
+const UPLOADER_FULL = { ok: false, status: 429, error: "This device's relay quota is full; retry later" };
+const STORE_FULL = { ok: false, status: 429, error: "Relay store is full; retry later" };
+const enrolledThree = (d: string) => d === "judith" || d === "ground-1" || d === "ground-2";
+
+test("[FM-27] one uploader that fills two destinations past its own byte cap is refused with 429 (VC-010)", () => {
+  const small = fixture("crc16.bundle");
+  const chunk = fixture("file-chunk.bundle");
+  const room = 1000; // left for judith after the small bundle: less than the chunk
+  assert.ok(chunk.length > room);
+  const uploaderBytes = 10_000;
+  const seeded = uploaderBytes - small.length - room;
+  const half = Math.floor(seeded / 2);
+  const { dir, store } = seededStore(
+    [
+      { id: "seed-a", dest: "ground-1", from: "judith", size: half },
+      { id: "seed-b", dest: "ground-2", from: "judith", size: seeded - half },
+    ],
+    { uploaderBytes },
+  );
+  try {
+    assert.equal(store.put("judith", small, enrolledThree).status, 201, "a bundle within judith's cap is accepted");
+    assert.deepEqual(store.put("judith", chunk, enrolledThree), UPLOADER_FULL, "same 429 as a full destination mailbox");
+    assert.equal(store.queueStats().get("ground-1")?.bytes, half + small.length, "the refused bundle used no quota");
+    assert.deepEqual(store.status("judith", [idOf("file-chunk.bundle")]), { [idOf("file-chunk.bundle")]: "unknown" }, "the refused one was not stored");
+    assert.equal(store.put("ground-1", fixture("receipt.bundle"), enrolledThree).status, 201, "another uploader is unaffected");
+    assert.equal(store.ack("ground-2", "seed-b"), true);
+    assert.equal(store.put("judith", chunk, enrolledThree).status, 201, "accepted again once judith's bytes drain");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("[FM-27] the whole store at its total byte cap refuses any uploader with 429 (VC-010)", () => {
+  const receipt = fixture("receipt.bundle");
+  const chunk = fixture("file-chunk.bundle");
+  const room = 1000; // left in the store after the receipt: less than the chunk
+  assert.ok(chunk.length > room);
+  const totalBytes = 20_000;
+  const seeded = totalBytes - receipt.length - room;
+  const half = Math.floor(seeded / 2);
+  // Neither uploader is near its own cap (default 512 MiB): only the total can refuse.
+  const { dir, store } = seededStore(
+    [
+      { id: "seed-a", dest: "ground-1", from: "judith", size: half },
+      { id: "seed-b", dest: "judith", from: "ground-1", size: seeded - half },
+    ],
+    { totalBytes },
+  );
+  try {
+    assert.equal(store.put("ground-1", receipt, enrolledThree).status, 201, "a bundle that still fits is accepted");
+    assert.deepEqual(store.put("judith", chunk, enrolledThree), STORE_FULL, "same 429 as a full destination mailbox");
+    assert.equal(store.list("ground-1").length, 1, "nothing was dropped to make room");
+    assert.equal(store.queueStats().get("ground-1")?.bytes, half, "the refused bundle used no quota");
+    assert.equal(store.ack("judith", "seed-b"), true);
+    assert.equal(store.put("judith", chunk, enrolledThree).status, 201, "accepted again once the store drains");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

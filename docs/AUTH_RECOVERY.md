@@ -26,10 +26,19 @@ What to do when someone can't sign in, a device is lost, or the sign-in database
 
 ## A device was lost or stolen
 
-1. Revoke that device's sessions and passkeys from another signed-in device once the passkey settings from GAU-235 ship. Until then, use the break glass: `npm run auth:set-role -- <email> user` takes operator and admin powers away at once (a stolen session keeps only the viewer role), and the role goes back once the person has signed in again on a device they trust.
+1. Revoke that device's passkey from another device signed in with a passkey (account settings). If the owner has no other passkey, use the break glass:
+   - `npm run auth:set-role -- <email> user` takes operator and admin powers away at once (a stolen session keeps only the viewer role); the role goes back once the person has signed in again on a device they trust;
+   - `npm run auth:reset-passkeys -- <email>` deletes all of that account's passkeys and ends all its sessions (prints counts only), so the stolen device's passkey and any session it holds stop working. The owner signs in with their password or SSO and registers new passkeys.
 2. Remove its Tailscale node (admin console) and expire its key.
 3. If it held an Argo device token, revoke the device on `/mesh` (staff or admin) and enrol it again with a new token.
 4. Check the CyberTiger log for sign-ins from that device after the loss.
+
+## Passkeys that can't be used (host name changed, GAU-305)
+
+A passkey works only on the host name it was made for (its WebAuthn RP ID). Passkeys made on Judith (`localhost`) can't sign in on the hub (`gauss-hub.<tailnet>.ts.net`). Worse, an account that still holds one is refused every passkey add or delete (HTTP 428, "Confirm with one of your passkeys first"), because that needs a fresh touch of a passkey it can no longer use.
+
+- **During a move:** `migrate-data.sh restore <file.age> <sha256> --drop-passkeys` deletes every passkey from the incoming sign-in database before it goes live (scripts/ops/vps/README.md §9 step 7). Use it whenever the new host name differs from the old one.
+- **Afterwards, per account (break glass):** on the machine that runs the backend, `npm run auth:reset-passkeys -- <email>`. It deletes that account's passkeys and ends its sessions, prints how many, and refuses an unknown email. It never prints credential IDs or keys, and refuses to run when `AUTH_DB_PATH` names no file. On the hub the database is not `.env`'s: `sudo -u gauss env AUTH_DB_PATH=/var/lib/gauss/auth/auth.db npm --prefix /opt/gauss/src run auth:reset-passkeys -- <email>`. The person signs in with their password or SSO, registers a new passkey on this host, then a second on another device.
 
 ## Every admin is locked out
 
@@ -54,7 +63,7 @@ scripts/ops/gauss-services.sh install              # start again
 - Stop the backend before restoring: a running backend keeps the old file open and keeps honouring its sessions until it restarts, so a restore only ends every session if the backend is stopped first.
 - It never deletes the current file: that file moves aside as `.auth.db.before-restore-<time>`.
 - Afterwards, check `/health`, sign in, and expect anyone who signed up after that copy to need their account again.
-- Copies hold no sessions or one-time tokens (they are deleted and the file vacuumed), and a restore ends every session, including ones from older copies: everyone signs in again, and nothing signed out, idle-ended or revoked comes back. Accounts, password hashes, passkeys and roles are kept.
+- Copies hold no sessions or one-time tokens (they are deleted and the file vacuumed), and a restore ends every session, including ones from older copies: everyone signs in again, and nothing signed out, idle-ended or revoked comes back. OAuth provider tokens (Google access, refresh and ID tokens on SSO accounts) are cleared too; SSO gets fresh ones at the next sign-in. Accounts, password hashes, SSO links, passkeys and roles are kept.
 
 ## After any recovery
 

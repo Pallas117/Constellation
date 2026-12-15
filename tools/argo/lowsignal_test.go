@@ -265,3 +265,139 @@ func TestLowSignalInStatusAndReport(t *testing.T) {
 		t.Fatal("normal mode reports every check")
 	}
 }
+
+// lowSignalReplay runs one outage through the real sample path (sampleFor + Observe): a warm
+// window of clean probes every `every`, `outage` OFFLINE probes a minute apart (a blocking class
+// probes every tick), then clean probes every `every` for 8 h. It returns whether the mode came
+// on, how long after the outage ended it went off for good (0 if it never came on), and whether
+// it came back on after leaving.
+func lowSignalReplay(outage int, every time.Duration, between func(i int) bool) (entered bool, offAfter time.Duration, reentered bool) {
+	var l LowSignal
+	now := lsT0
+	probe := func(online bool) {
+		n := NetScore{RTTMs: 40, Speed: "good"}
+		if !online {
+			n.RTTMs = -1
+		}
+		l.Observe(sampleFor(Snapshot{Online: online}, n, l), now)
+	}
+	for range lowWindow {
+		now = now.Add(every)
+		probe(true)
+	}
+	for range outage {
+		now = now.Add(time.Minute)
+		probe(false)
+		entered = entered || l.On
+	}
+	end, lastOn, left := now, time.Time{}, false
+	if l.On {
+		lastOn = now
+	}
+	for i := 0; now.Sub(end) < 8*time.Hour; i++ {
+		now = now.Add(every)
+		probe(between == nil || between(i))
+		if l.On {
+			entered, lastOn = true, now
+			reentered = reentered || left
+		} else if entered {
+			left = true
+		}
+	}
+	if !lastOn.IsZero() {
+		offAfter = lastOn.Add(every).Sub(end)
+	}
+	return entered, offAfter, reentered
+}
+
+// GAU-187: an outage is not a weak link. Before, a 1.5-min blip (two OFFLINE probes) put two
+// failures in the 12-probe loss window, so every clean probe after it read as lossy (2/13 >= 0.15):
+// the mode came on over a clean link and stayed ~1.8 h (~5.3 h in power-save).
+func TestLowSignalClearsAfterOutageAndCleanRun(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		outage  int
+		every   time.Duration
+		enters  bool
+		maxOff  time.Duration // from the end of the outage
+		between func(i int) bool
+	}{
+		{"1.5-min blip, normal probes", 2, fullCheckEvery, false, 0, nil},
+		{"1.5-min blip, power-save probes", 2, probeEvery(true), false, 0, nil},
+		{"12-min outage (7-day median), normal", 12, fullCheckEvery, true, lowLeaveAfterOutage * fullCheckEvery, nil},
+		{"12-min outage, power-save", 12, probeEvery(true), true, lowLeaveAfterOutage * probeEvery(true), nil},
+		{"5-h outage (7-day max), power-save", 300, probeEvery(true), true, lowLeaveAfterOutage * probeEvery(true), nil},
+		// A failed probe on a link that is up is real loss: the clean run starts again after it.
+		{"12-min outage, then one failed probe", 12, fullCheckEvery, true, (3 + lowLeaveAfterOutage) * fullCheckEvery, func(i int) bool { return i != 2 }},
+	} {
+		entered, off, re := lowSignalReplay(c.outage, c.every, c.between)
+		t.Logf("%s: entered=%v off %s after the outage", c.name, entered, off)
+		if entered != c.enters {
+			t.Errorf("%s: entered=%v, want %v", c.name, entered, c.enters)
+		}
+		if off > c.maxOff {
+			t.Errorf("%s: still on %s after the outage, want <= %s", c.name, off, c.maxOff)
+		}
+		if re {
+			t.Errorf("%s: came back on over a clean link", c.name)
+		}
+	}
+}
+
+// The outage path never shortens the minimum stay, and a link that is lossy while up (failed
+// probes, no outage) still needs the full good run: this change is only about outages.
+func TestLowSignalOutageExitKeepsMinStayAndLossRule(t *testing.T) {
+	var l LowSignal
+	now := lsT0
+	for range 3 {
+		now = now.Add(time.Minute)
+		l.Observe(LinkSample{Online: false, Failed: true, RTTMs: -1}, now)
+	}
+	if !l.On {
+		t.Fatal("3 OFFLINE probes should turn it on")
+	}
+	for range lowLeaveAfterOutage {
+		now = now.Add(time.Minute)
+		l.Observe(LinkSample{Online: true, Loss: 0.3, RTTMs: 40}, now)
+	}
+	if !l.On {
+		t.Fatalf("left %s after entering, before the %s minimum stay", now.Sub(l.Since), lowMinStay)
+	}
+	now = l.Since.Add(lowMinStay)
+	l.Observe(LinkSample{Online: true, Loss: 0.3, RTTMs: 40}, now)
+	if l.On || l.Outage || recentLoss(l) != 0 {
+		t.Fatalf("clean run + minimum stay after an outage should clear the mode and the window: %+v", l)
+	}
+
+	var lossy LowSignal
+	for i := range 3 {
+		lossy.Observe(bad(), lsT0.Add(time.Duration(i)*time.Minute))
+	}
+	later := lsT0.Add(time.Hour)
+	for range lowLeaveAfterOutage {
+		later = later.Add(time.Minute)
+		lossy.Observe(LinkSample{Online: true, Loss: 0.3, RTTMs: 40}, later)
+	}
+	if !lossy.On {
+		t.Fatal("no outage: a clean-looking probe with a lossy window must not clear the mode")
+	}
+
+	// An outage that has left the 12-probe window gives no leniency to the loss that follows it.
+	var aged LowSignal
+	t1 := lsT0
+	aged.Observe(LinkSample{Online: false, Failed: true, RTTMs: -1}, t1)
+	for range lowWindow {
+		t1 = t1.Add(time.Minute)
+		aged.Observe(bad(), t1)
+	}
+	if aged.Outage || !aged.On {
+		t.Fatalf("outage aged out of the window should be forgotten: %+v", aged)
+	}
+	for range lowLeaveAfterOutage {
+		t1 = t1.Add(time.Hour)
+		aged.Observe(LinkSample{Online: true, Loss: 0.3, RTTMs: 40}, t1)
+	}
+	if !aged.On {
+		t.Fatal("loss long after an outage is the link's: the full good run applies")
+	}
+}
