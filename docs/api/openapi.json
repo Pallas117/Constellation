@@ -26,7 +26,8 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PlanForbidden" },
           "404": { "$ref": "#/components/responses/NoData" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/LimiterUnavailable" }
         }
       }
     },
@@ -59,7 +60,8 @@
           "400": { "$ref": "#/components/responses/GuardRefused" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PlanForbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/LimiterUnavailable" }
         }
       }
     },
@@ -78,7 +80,8 @@
           "400": { "$ref": "#/components/responses/GuardRefused" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PlanForbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/LimiterUnavailable" }
         }
       }
     },
@@ -130,7 +133,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
           "503": {
-            "description": "This server does not offer trust records (no environment history)",
+            "description": "This server does not offer trust records (no environment history), or the request could not be counted against the key's minute limit (then with Retry-After)",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           }
         }
@@ -277,6 +280,11 @@
       "RateLimited": {
         "description": "Per-key per-minute limit (with Retry-After), the organisation's daily request quota or daily data budget reached; or CyberTiger's per-IP limit or an IP block (the body then carries requestId)",
         "headers": { "Retry-After": { "description": "Seconds until the minute window resets (minute limit only)", "schema": { "type": "integer" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "LimiterUnavailable": {
+        "description": "The request could not be counted against the key's minute limit, so it was not served. Retry after `Retry-After` seconds.",
+        "headers": { "Retry-After": { "description": "Seconds to wait", "schema": { "type": "integer" } } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NoData": {

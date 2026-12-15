@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2754,6 +2754,23 @@
         "api keys: HEAD, a trailing slash and upper case need the same scope as the route they reach",
         "api keys: keys made before expiry and scopes keep working with read scopes and no cut-off",
         "api keys: the plain key is never stored or logged"
+      ]
+    },
+    {
+      "id": "REQ-SEC-032",
+      "title": "The data API's per-key limit is shared and fails closed",
+      "statement": "The per-key minute limit on /api/v1 shall be counted in the commerce database, so that it holds across a restart and across backend processes, shall be keyed on the API key and no request field, shall keep at most one row per key, and shall refuse the request with 503 when the count cannot be written.",
+      "rationale": "An in-memory limit is reset by a restart and multiplied by each process (GAU-296).",
+      "parent": "GAU-296",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "rate limit: two servers on one database share the per-key minute window",
+        "rate limit: the window survives a restart, then resets after a minute",
+        "rate limit: one key at its limit does not slow another",
+        "rate limit: a limiter that cannot count fails closed with 503",
+        "rate limit: the table holds one row per key however many requests arrive",
+        "rate limit: a small clock difference between servers does not reset the window; a large step back does"
       ]
     }
   ]

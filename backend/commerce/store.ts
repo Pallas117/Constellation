@@ -54,6 +54,7 @@ export interface TrustUsageRow {
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const MINUTE_MS = 60_000;
 const nowIso = () => new Date().toISOString();
 
 /**
@@ -88,6 +89,9 @@ export class CommerceStore {
       CREATE TABLE IF NOT EXISTS usage (
         day TEXT NOT NULL, key_id TEXT NOT NULL REFERENCES api_keys(id), endpoint TEXT NOT NULL,
         count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, key_id, endpoint));
+      -- Each key's current minute (GAU-296): one row per key, so it can't grow with traffic.
+      CREATE TABLE IF NOT EXISTS rate_windows (
+        key_id TEXT PRIMARY KEY REFERENCES api_keys(id), start_ms INTEGER NOT NULL, count INTEGER NOT NULL);
       -- Data points returned per key per UTC day: the daily data budget (plans.ts pointsPerDay).
       CREATE TABLE IF NOT EXISTS usage_points (
         day TEXT NOT NULL, key_id TEXT NOT NULL REFERENCES api_keys(id),
@@ -251,6 +255,27 @@ export class CommerceStore {
       useCase: r.use_case,
       createdAt: r.created_at,
     }));
+  }
+
+  // ---- per-minute limit ----
+
+  /**
+   * Counts a request against a key's current minute and returns the count so far. One atomic
+   * statement on commerce.db, so it holds across restarts and processes. The minute starts at the
+   * key's first request; a clock up to a minute behind (another process) still counts in it.
+   */
+  countMinute(keyId: string, at: Date): { count: number; resetsInMs: number } {
+    const t = at.getTime();
+    const row = this.db
+      .prepare(
+        `INSERT INTO rate_windows (key_id, start_ms, count) VALUES (@keyId, @t, 1)
+         ON CONFLICT(key_id) DO UPDATE SET
+           count = CASE WHEN abs(@t - start_ms) >= ${MINUTE_MS} THEN 1 ELSE count + 1 END,
+           start_ms = CASE WHEN abs(@t - start_ms) >= ${MINUTE_MS} THEN @t ELSE start_ms END
+         RETURNING start_ms, count`,
+      )
+      .get({ keyId, t }) as { start_ms: number; count: number };
+    return { count: row.count, resetsInMs: row.start_ms + MINUTE_MS - t };
   }
 
   // ---- usage metering ----
