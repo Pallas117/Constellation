@@ -2739,7 +2739,7 @@
     {
       "id": "REQ-SEC-031",
       "title": "API keys expire and carry least-privilege scopes",
-      "statement": "Every organisation API key created shall have an expiry of at most 365 days and one or more known scopes; /api/v1 shall refuse an expired or revoked key with 401 on its next request and, with 403, any route the key has no scope for or that names no scope. Keys created before this requirement shall keep the read scopes they had, without a cut-off.",
+      "statement": "Every organisation API key created shall have an expiry of at most 365 days and one or more scopes that a route uses; /api/v1 shall refuse an expired or revoked key with 401 on its next request and, with 403, any route the key has no scope for or that names no scope. Keys created before this requirement shall keep the read scopes they had, without a cut-off.",
       "rationale": "A leaked key must stop working and must not reach more than it was made for, before customer data is stored. No cut-off for existing keys: Josh, 15 Dec 2026 (GAU-296).",
       "parent": "GAU-296",
       "method": "T",
