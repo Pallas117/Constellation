@@ -33,8 +33,13 @@ out_nokey=$(env -u TS_AUTHKEY bash "$B" --dry-run 2>&1); rc=$?
 has 'tailscale ip -4 >/dev/null 2>&1 \\' "$B" && has 'login was not approved' "$B"; expect "vps bootstrap checks the tailnet answers after the login and says clearly when it did not" $?
 
 # --- Node pinned, clone ownership, hub.env ---
-[ "$(tr -d '[:space:]' < "$D/node-version")" = 26.13.0 ]; expect "vps Node version is pinned to 26.13.0 (Judith's) in node-version" $?
-[[ "$out" == *"node-v26.13.0-linux-"*"https://nodejs.org/dist/v26.13.0/"* ]] && ! has 'latest-v' "$B"; expect "vps bootstrap fetches exactly the pinned Node from nodejs.org/dist/v<version>" $?
+[ "$(tr -d '[:space:]' < "$D/node-version")" = 26.15.0 ]; expect "vps Node version is pinned to 26.15.0 (Dec 2026 security release) in node-version" $?
+[[ "$out" == *"node-v26.15.0-linux-"*"https://nodejs.org/dist/v26.15.0/"* ]] && ! has 'latest-v' "$B"; expect "vps bootstrap fetches exactly the pinned Node from nodejs.org/dist/v<version>" $?
+# One Go version everywhere: go.mod's toolchain, the Containerfile (pinned by digest) and bootstrap's fallback (GAU-330).
+GO_PIN=$(awk '$1=="toolchain"{sub(/^go/,"",$2); print $2}' "$D/../../../tools/argo/go.mod")
+[ "$GO_PIN" = 1.26.12 ]; expect "Argo's Go toolchain is pinned to 1.26.12 (Dec 2026 security release)" $?
+grep -Eq "^FROM docker\.io/library/golang:${GO_PIN//./\\.}@sha256:[0-9a-f]{64} AS build$" "$D/../../../tools/argo/Containerfile"; expect "Argo's Containerfile builds with go.mod's Go version, pinned by digest" $?
+grep -Eq "^GO_VER=${GO_PIN//./\\.}$" "$B"; expect "vps bootstrap's fallback Go version matches go.mod" $?
 has 'TODO(GAU-282 follow-up): also verify SHASUMS256.txt.sig' "$B"; expect "vps Node signature check is a named follow-up until a keyring is pinned" $?
 has 'chown -R "$SVC_USER:$SVC_USER" "$SRC"' "$B" && has 'fetch --unshallow' "$B"; expect "vps bootstrap hands a root-owned clone to gauss and deepens a shallow one" $?
 [[ "$out" == *"chown -R gauss:gauss /opt/gauss/src"* ]]; expect "vps bootstrap --dry-run says what it does with a cloud-init clone" $?

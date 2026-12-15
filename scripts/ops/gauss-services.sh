@@ -1509,6 +1509,14 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     esac
   done
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
+  if [ -n "$pr" ]; then # VC-003 (12 Dec 2026): a fork's or a stranger's PR is not gated (its code would run on the gate box)
+    local trc=0; train_trusted "$pr" || trc=$?
+    case $trc in
+      0) ;;
+      2) echo "Refused: GitHub didn't say who opened PR #$pr (gh auth or network); nothing queued." >&2; return 1 ;;
+      *) echo "Refused: PR #$pr is from a fork or an author outside the train list ($TRAIN_AUTHORS); nothing queued. Josh gates and merges it by hand." >&2; return 1 ;;
+    esac
+  fi
   if [ -n "$pr" ] && [ -z "$prhead" ] && [ "${GAUSS_GATES_OFFLINE:-0}" != 1 ]; then # a typed sha that isn't the PR's head gates the wrong code
     prhead=$(gh pr view "$pr" --repo "$TRAIN_REPO" --json headRefOid -q .headRefOid 2>/dev/null) || prhead=""
     [ -z "$prhead" ] || [ "$prhead" = "$sha" ] \
@@ -2510,7 +2518,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   train_waits "$req" "$head" "$draft" "$repo" && return 1
   git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha" && return 0
   w=$(mktemp -d "${TMPDIR:-/tmp}/gauss-train.XXXXXX")/w
-  git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { echo "could not prepare a merge of main; gating as queued"; return 0; }
+  git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { rm -rf "${w%/w}"; echo "could not prepare a merge of main; gating as queued"; return 0; }
   if { git -C "$w" merge -q --no-edit -m "Merge origin/main into $branch (merge train)" refs/remotes/origin/main >/dev/null 2>&1 \
        || train_versions "$w"; } \
      && new=$(git -C "$w" rev-parse HEAD) && git -C "$w" push -q origin "$new:refs/heads/$branch" 2>/dev/null; then
@@ -2525,6 +2533,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
     rm -f "$req"
   fi
   git --git-dir="$repo" worktree remove --force "$w" 2>/dev/null || true
+  rmdir "${w%/w}" 2>/dev/null || true # the mktemp folder around the worktree (15 Dec: 980 left on Talos, 349 on judith)
   [ -f "$req" ]
 }
 

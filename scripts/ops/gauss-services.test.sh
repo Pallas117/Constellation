@@ -76,7 +76,7 @@ mkdir -p "$T/diag"
 
 run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
   : >"$T/log"; : >"$T/kicks"; : >"$T/actions"
-  env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" ARGO="$T/bin/argo" LOG="$T/log" KICKS="$T/kicks" GAUSS_PUBLIC_URL=http://127.0.0.1:8080 \
+  env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" TMPDIR="${TRTMP:-/tmp}" ARGO="$T/bin/argo" LOG="$T/log" KICKS="$T/kicks" GAUSS_PUBLIC_URL=http://127.0.0.1:8080 \
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
@@ -1116,7 +1116,7 @@ out=$(cd "$LIVE" && run gates enqueue "$P1" --pr x 2>&1); [ $? = 2 ] && [[ "$out
 expect "train: enqueue --pr needs a PR number" $?
 for x in "$P1 7" "$P2 9" "$P3 11" "$P4 12"; do set -- $x; (cd "$LIVE" && run gates enqueue "$1" --pr "$2" >/dev/null 2>&1); done
 grep -qx "pr=7" "$GQ"/*-"$(tree_of "$P1")".req; expect "train: enqueue --pr records the PR in the request" $?
-out=$(run gates run 2>&1)
+mkdir -p "$T/trtmp"; out=$(TRTMP="$T/trtmp" run gates run 2>&1)
 N1=$(git --git-dir="$ORIGIN" rev-parse refs/heads/train)
 [ "$N1" != "$P1" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M1" "$N1" && [ "$(git --git-dir="$ORIGIN" rev-parse "$N1^1")" = "$P1" ] \
   && grep -q "^[^ ]* $P1 [^ ]* MOVED merged main into PR #7" "$GR" && grep -q "^[^ ]* $N1 [^ ]* PASSED" "$GR"
@@ -1132,6 +1132,8 @@ grep -q "^[^ ]* $P4 [^ ]* SKIPPED PR #12 moved on to ${P4b:0:7}" "$GR" && ! grep
 expect "train: a request whose PR moved on is dropped without a run" $?
 out=$(cd "$LIVE" && run gates result "$N1"); [ $? = 0 ] && [[ "$out" == *HELD* ]]; expect "train: gates result keeps a held run as a gate pass" $?
 [ -z "$(ls "$GQ")" ] && [ -z "$(g worktree list | grep gauss-train)" ]; expect "train: queue drained, scratch worktrees removed" $?
+# 15 Dec: the scratch folder around each merge worktree was left behind (980 empty dirs on Talos, 349 on judith).
+[ -z "$(ls -A "$T/trtmp")" ]; expect "train: no empty gauss-train scratch folders left behind" $?
 # GAU-256: train requests carry a gauss/gates commit status on the exact sha; plain requests post nothing.
 st_of() { grep "^$1 " "$GHD/statuses" 2>/dev/null | cut -d' ' -f2-3 | tr '\n' ' '; } # st_of <sha>: "state context ..." in order
 [[ "$(st_of "$P1")" == "pending gauss/gates "* ]] && grep -q "^$P1 pending gauss/gates queued for the gates (tree $(tree_of "$P1" | cut -c1-7))|repos/Pallas117/Constellation/statuses/$P1$" "$GHD/statuses"
@@ -1370,9 +1372,24 @@ g push -q -f origin "$OLDMAIN:refs/heads/main" && g fetch -q origin
 # The forced command on the gatebox: one copy in the repo, the same in cloud-init; it refuses unknown options.
 GR_RUN="$(dirname "$SCRIPT")/gatebox/gauss-gate-run"
 python3 -Ic 'import sys; y=open(sys.argv[1]).read(); f=open(sys.argv[2]).read()
-emb="".join(l[6:] if l.strip() else "\n" for l in y.split("    content: |\n", 3)[3].split("\nruncmd:")[0].splitlines(True))
+emb="".join(l[6:] if l.strip() else "\n" for l in y.split("  - path: /usr/local/bin/gauss-gate-run\n", 1)[1].split("    content: |\n", 1)[1].split("\nruncmd:")[0].splitlines(True))
 sys.exit(0 if emb.rstrip("\n") == f.rstrip("\n") else 1)' "$(dirname "$SCRIPT")/gatebox/cloud-init.yaml" "$GR_RUN" && bash -n "$GR_RUN"
 expect "gatebox: cloud-init installs the same gauss-gate-run as scripts/ops/gatebox/gauss-gate-run" $?
+# VC-012 (12 Dec 2026): the gate key is 'restrict'ed to the forced command and lives in a root-owned file the gate
+# user (who runs PR code) cannot edit; sshd reads only that file for gate, and no ~/.ssh/rc runs for anyone.
+python3 -Ic 'import re, sys; y = open(sys.argv[1]).read()
+keys = [l for l in y.splitlines() if "gauss-gatebox@judith" in l]
+blk = re.search(r"- path: /etc/ssh/authorized_keys/gate\n((?:    .*\n|\s*\n)+)", y)
+conf = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss[^\n]*\n((?:    .*\n|\s*\n)+)", y)
+match = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss-gate\.conf\n((?:    .*\n|\s*\n)+)", y)
+ok = (len(keys) == 1 and keys[0].strip().startswith("restrict,command=\"/usr/local/bin/gauss-gate-run\" ssh-ed25519 ")
+  and not re.search(r"^\s+ssh_authorized_keys:", y.split("write_files:")[0], re.M)
+  and blk and "owner: root:root" in blk.group(1) and "permissions: \x270644\x27" in blk.group(1) and keys[0] in blk.group(1)
+  and conf and re.search(r"^\s+PermitUserRC no$", conf.group(2), re.M)
+  and match and int(match.group(1)) >= 99 and re.search(r"^\s+Match User gate\n\s+AuthorizedKeysFile /etc/ssh/authorized_keys/%u\n\s+PermitUserRC no\s*$", match.group(2), re.M)
+  and "AuthorizedKeysFile" not in conf.group(2))
+sys.exit(0 if ok else 1)' "$(dirname "$SCRIPT")/gatebox/cloud-init.yaml"
+expect "gatebox (VC-012): cloud-init installs the gate key with restrict, root-owned under /etc/ssh/authorized_keys, PermitUserRC no" $?
 out=$(SSH_ORIGINAL_COMMAND="Pallas117/Constellation $O1 rm" bash "$GR_RUN" 2>&1); rc=$?
 out2=$(SSH_ORIGINAL_COMMAND="Other/repo $O1 ops" bash "$GR_RUN" 2>&1); rc2=$?
 [ $rc = 64 ] && [[ "$out" == "option not allowed: rm" ]] && [ $rc2 = 64 ] && [[ "$out2" == "repo not allowed: Other/repo" ]]
@@ -1689,8 +1706,22 @@ vc_held() { # vc_held <pr> <sha> <why>: passed, HELD with that reason, and the m
 }
 vc_run "$VC1" 61; vc_held 61 "$VC1" "touches tools/argo/relay.go: Josh merges"; expect "train (VC-002): a PR touching tools/argo/relay.go waits for Josh" $?
 vc_run "$VC2" 62; vc_held 62 "$VC2" "touches .github/workflows/x.yml: Josh merges"; expect "train (VC-002): a PR touching .github/workflows waits for Josh" $?
-vc_run "$VC3" 63; vc_held 63 "$VC3" "author/fork not trusted: Josh merges"; expect "train (VC-003): a fork PR waits for Josh" $?
-vc_run "$VC4" 64; vc_held 64 "$VC4" "author/fork not trusted: Josh merges"; expect "train (VC-003): a PR from an author outside GAUSS_TRAIN_AUTHORS waits for Josh" $?
+# VC-003 (12 Dec 2026): a fork's or a stranger's PR is not gated at all (its code would run on the gate box):
+# 'gates enqueue --pr' refuses it, by sha or by number, and writes no queue row.
+vc_refused() { # vc_refused <pr> <sha>: enqueue --pr exits 1 with the reason, nothing queued, nothing run
+  local o1 o2 r1 r2
+  o1=$(cd "$LIVE" && run gates enqueue "$2" --pr "$1" 2>&1); r1=$?
+  o2=$(cd "$LIVE" && run gates enqueue --pr "$1" 2>&1); r2=$?
+  [ $r1 = 1 ] && [ $r2 = 1 ] && [[ "$o1" == *"Refused: PR #$1 is from a fork or an author outside the train list"* ]] \
+    && [[ "$o2" == *"Refused: PR #$1 is from a fork"* ]] && [ -z "$(ls "$GQ")" ] && ! grep -q " $2 " "$GR" \
+    || { echo "  PR #$1: rc=$r1/$r2 $o1 | $o2 | queue: $(ls "$GQ")"; rm -f "$GQ"/*.req; return 1; }
+}
+vc_refused 63 "$VC3"; expect "train (VC-003): gates enqueue --pr refuses a fork PR (isCrossRepository) and queues nothing" $?
+vc_refused 64 "$VC4"; expect "train (VC-003): gates enqueue --pr refuses an author outside GAUSS_TRAIN_AUTHORS and queues nothing" $?
+# Defence in depth: a row queued while the PR still looked trusted passes but never merges.
+cp "$GHD/who-default" "$GHD/pr64.who"; (cd "$LIVE" && run gates enqueue "$VC4" --pr 64 >/dev/null 2>&1)
+echo '{"author":{"login":"stranger"},"isCrossRepository":false}' >"$GHD/pr64.who"; run gates run >/dev/null 2>&1
+vc_held 64 "$VC4" "author/fork not trusted: Josh merges"; expect "train (VC-003): a PR whose author is no longer trusted at merge time waits for Josh" $?
 vc_run "$VC5" 65; grep -q "^[^ ]* $VC5 [^ ]* MERGED PR #65 merged by the train" "$GR" && grep -q "gh merge 65 $VC5" "$T/actions"
 expect "train (VC-002/003): an own, non-fork ops PR outside the held paths still merges" $?
 # 11 Dec 2026 (Josh, "Yes do both"): an automatic merge also needs Josh's approval row (gauss-approve's
