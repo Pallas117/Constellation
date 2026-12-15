@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -335,4 +335,40 @@ test("an expired bundle is never served or acked, even before list() sweeps (bug
   now = new Date(FIXTURE_NOW.getTime() + 72 * 3_600_000); // past the 48 h lifetime
   assert.equal(store.get("ground-1", id), null);
   assert.equal(store.ack("ground-1", id), false);
+});
+
+test("a corrupt or wrongly shaped relay index is set aside and the store starts empty (GAU-335)", () => {
+  const q = { id: "a".repeat(32), dest: "ground-1", from: "judith", size: 10, receivedAt: "2026-10-23T09:00:00Z", expiresAt: "2026-10-25T09:00:00Z" };
+  const bad: Record<string, string> = {
+    "cut short": '{"queued":[',
+    empty: "",
+    null: "null",
+    "no taken": JSON.stringify({ queued: [] }),
+    "queued not a list": JSON.stringify({ queued: {}, taken: [] }),
+    "dest escapes the folder": JSON.stringify({ queued: [{ ...q, dest: "../../etc" }], taken: [] }),
+    "id escapes the folder": JSON.stringify({ queued: [{ ...q, id: "../x" }], taken: [] }),
+    "negative size": JSON.stringify({ queued: [{ ...q, size: -1 }], taken: [] }),
+    "bad date": JSON.stringify({ queued: [], taken: [{ id: q.id, from: "judith", takenAt: q.receivedAt, expiresAt: "never" }] }),
+  };
+  for (const [name, text] of Object.entries(bad)) {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "gauss-index-"));
+    try {
+      writeFileSync(path.join(dir, "index.json"), text);
+      const store = new BundleStore(dir, () => FIXTURE_NOW);
+      assert.deepEqual(store.list("ground-1"), [], name);
+      const aside = readdirSync(dir).filter((f) => f.startsWith("index.json.corrupt-"));
+      assert.equal(aside.length, 1, `${name}: kept for inspection`);
+      assert.equal(readFileSync(path.join(dir, aside[0]), "utf8"), text);
+      assert.equal(store.put("judith", fixture("file-chunk.bundle"), () => true).ok, true, `${name}: still accepts bundles`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test("a valid relay index survives a restart (GAU-335)", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "gauss-index-"));
+  try {
+    assert.equal(new BundleStore(dir, () => FIXTURE_NOW).put("judith", fixture("file-chunk.bundle"), () => true).ok, true);
+    assert.equal(new BundleStore(dir, () => FIXTURE_NOW).list("ground-1").length, 1);
+    assert.deepEqual(readdirSync(dir).filter((f) => f.includes("corrupt")), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
