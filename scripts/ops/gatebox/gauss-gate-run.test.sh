@@ -212,22 +212,39 @@ H2=$(newc h); : >"$STUBLOG"; (umask 002; gr $R "$H2" >/dev/null 2>&1)
 modes=$(grep -m1 '^tmpmode ' "$STUBLOG")
 [ "${modes%% *}" = tmpmode ] && [ "$(echo "$modes" | awk '{print $2}')" = 700 ]; expect "T17 the job's TMPDIR is mode 0700 under umask 002 ($modes)" $?
 
-# T18 (15 Dec 2026, train speed): the ops tests run WHILE the gates do, in their own checkout beside the work
+# T18 (VC-003, 12 Dec 2026): only commits on a branch of the repo are gated. A commit reachable only from
+# refs/pull/N/head (a fork's PR) is "not on GitHub" (65), even when an older mirror already holds that ref;
+# a same-repo PR head (a branch) still runs.
+side() { # side <word> <ref>: a commit on top of the source's HEAD, pushed only to <ref>; the source goes back
+  local base c; base=$(git -C "$T/src" rev-parse HEAD)
+  c=$(cd "$T/src" && echo "$1" >f && git commit -qam "$1" && git rev-parse HEAD) && git -C "$T/src" push -q "$T/origin.git" "$c:$2"
+  git -C "$T/src" reset -q --hard "$base"; echo "$c"
+}
+P=$(side fork-only refs/pull/7/head)
+: >"$STUBLOG"; gr $R "$P" >"$T/o18" 2>&1; rc=$?
+[ "$rc" = 65 ] && grep -q "^sha not on GitHub: $P\$" "$T/o18" && ! grep -q " start ci" "$STUBLOG"; expect "T18 a commit only on refs/pull/7/head: rc 65, nothing run (rc=$rc)" $?
+M=$H/mirror/Pallas117_Constellation.git; git -C "$M" fetch -q origin "+refs/pull/7/head:refs/pull/7/head" 2>/dev/null
+: >"$STUBLOG"; gr $R "$P" run=18181818 >"$T/o18b" 2>&1; rc=$?
+[ "$rc" = 65 ] && ! grep -q " start ci" "$STUBLOG"; expect "T18 an old mirror that already holds refs/pull/7/head: still rc 65 (rc=$rc)" $?
+S=$(side samerepo refs/heads/samerepo)
+gr $R "$S" >"$T/o18c" 2>&1; rc=$?; [ "$rc" = 0 ] && grep -q "^gates rc=0 in .* s on $S\$" "$T/o18c"; expect "T18 a same-repo PR branch head still runs (rc=$rc)" $?
+
+# T19 (15 Dec 2026, train speed): the ops tests run WHILE the gates do, in their own checkout beside the work
 # tree (never inside it, where the linter would read it); the result lines are unchanged; a gate failure stops them.
 I=$(newc i); : >"$STUBLOG"; mode "slow 3"; echo 2 >"$OPSSLEEP"; t0=$SECONDS
-gr $R "$I" ops >"$T/o18" 2>&1; rc=$?; el=$((SECONDS - t0))
+gr $R "$I" ops >"$T/o19" 2>&1; rc=$?; el=$((SECONDS - t0))
 ops_start=$(awk '/ start run test:ops /{print $1; exit}' "$STUBLOG"); test_end=$(awk '/ end test/{print $1; exit}' "$STUBLOG")
-[ "$rc" = 0 ] && grep -q "^gates rc=0 " "$T/o18" && grep -q "^ops rc=0 in .* s on $I\$" "$T/o18" \
+[ "$rc" = 0 ] && grep -q "^gates rc=0 " "$T/o19" && grep -q "^ops rc=0 in .* s on $I\$" "$T/o19" \
   && [ -n "$ops_start" ] && [ -n "$test_end" ] && [ "$ops_start" -lt "$test_end" ] && [ "$el" -lt 5 ]
-expect "T18 ops runs alongside the gates: it starts before npm test ends and the job takes about the longer of the two (${el} s)" $?
+expect "T19 ops runs alongside the gates: it starts before npm test ends and the job takes about the longer of the two (${el} s)" $?
 opsdir=$(grep -m1 ' start run test:ops ' "$STUBLOG" | sed 's/.* @//')
 [ -n "$opsdir" ] && [[ "$opsdir" != */work/* ]] && [[ "$opsdir" != */work ]]
-expect "T18 the ops checkout is not inside the gates' work tree ($opsdir)" $?
+expect "T19 the ops checkout is not inside the gates' work tree ($opsdir)" $?
 J=$(newc j); : >"$STUBLOG"; mode fail; echo 20 >"$OPSSLEEP"; t0=$SECONDS
-gr $R "$J" ops >"$T/o18b" 2>&1; rc=$?; el=$((SECONDS - t0))
-[ "$rc" = 1 ] && grep -q "^gates rc=1 " "$T/o18b" && ! grep -q "^ops rc=" "$T/o18b" && [ "$el" -lt 15 ] \
+gr $R "$J" ops >"$T/o19b" 2>&1; rc=$?; el=$((SECONDS - t0))
+[ "$rc" = 1 ] && grep -q "^gates rc=1 " "$T/o19b" && ! grep -q "^ops rc=" "$T/o19b" && [ "$el" -lt 15 ] \
   && ! pgrep -u "$(id -u)" -f "sleep 20" >/dev/null
-expect "T18 a gate failure stops the ops run: no ops line, nothing left running, no wait for it (${el} s)" $?
+expect "T19 a gate failure stops the ops run: no ops line, nothing left running, no wait for it (${el} s)" $?
 : >"$OPSSLEEP"; mode pass
 
 echo "gauss-gate-run: $pass passed, $fail failed"
