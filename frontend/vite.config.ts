@@ -38,8 +38,8 @@ const CODESPACES_HOSTS =
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
-  root: __dirname,
-  publicDir: path.resolve(__dirname, "./public"),
+  root: import.meta.dirname,
+  publicDir: path.resolve(import.meta.dirname, "./public"),
   server: {
     host: "127.0.0.1",
     port: Number(process.env.GAUSS_DEV_WEB_PORT || 8080),
@@ -75,7 +75,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), fontLicences(), mode === "development" && componentTagger()].filter(Boolean),
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
 }));
