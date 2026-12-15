@@ -247,7 +247,8 @@ done
 printf 'plain text, not age\n' >"$T/plain"
 recv "put gauss-20261211T010000Z-full.tar.age" "" "$T/plain"; [ $? = 1 ] && [ ! -e "$T/remote/gauss-20261211T010000Z-full.tar.age" ] && [ -z "$(ls -A "$T/remote" | grep part)" ]
 expect "receiver: refuses anything that is not age ciphertext and leaves no partial file" $?
-cp "$T/a1.bak" "$T/a1.other"; printf 'Y' | dd of="$T/a1.other" bs=1 seek=200 conv=notrunc 2>/dev/null
+cp "$T/a1.bak" "$T/a1.other"; # Flip bits of the byte at 200 (a fixed 'Y' equals the random ciphertext byte 1 run in 256, and the "different" archive was then identical).
+b=$(dd if="$T/a1.bak" bs=1 skip=200 count=1 2>/dev/null | od -An -tu1 | tr -d ' '); printf "\\$(printf '%03o' $(( (b ^ 255) )))" | dd of="$T/a1.other" bs=1 seek=200 conv=notrunc 2>/dev/null
 recv "put $a1" "" "$T/a1.other"; [ $? = 1 ] && cmp -s "$T/a1.bak" "$T/remote/$a1"; expect "receiver: never overwrites an archive it already holds" $?
 # A put cut off before "ok" arrived is sent again by the next ship: the same bytes answer ok, nothing changes.
 recv "put $a1" "" "$T/a1.bak"; [ $? = 0 ] && grep -qx "ok $a1 $(sha "$T/a1.bak")" "$T/out" && cmp -s "$T/a1.bak" "$T/remote/$a1"
