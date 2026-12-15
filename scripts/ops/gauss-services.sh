@@ -2518,7 +2518,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   train_waits "$req" "$head" "$draft" "$repo" && return 1
   git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha" && return 0
   w=$(mktemp -d "${TMPDIR:-/tmp}/gauss-train.XXXXXX")/w
-  git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { echo "could not prepare a merge of main; gating as queued"; return 0; }
+  git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { rm -rf "${w%/w}"; echo "could not prepare a merge of main; gating as queued"; return 0; }
   if { git -C "$w" merge -q --no-edit -m "Merge origin/main into $branch (merge train)" refs/remotes/origin/main >/dev/null 2>&1 \
        || train_versions "$w"; } \
      && new=$(git -C "$w" rev-parse HEAD) && git -C "$w" push -q origin "$new:refs/heads/$branch" 2>/dev/null; then
@@ -2533,6 +2533,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
     rm -f "$req"
   fi
   git --git-dir="$repo" worktree remove --force "$w" 2>/dev/null || true
+  rmdir "${w%/w}" 2>/dev/null || true # the mktemp folder around the worktree (15 Dec: 980 left on Talos, 349 on judith)
   [ -f "$req" ]
 }
 
