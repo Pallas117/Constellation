@@ -990,3 +990,31 @@ body.page::before{content:"";position:fixed;inset:-12%;z-index:-1;pointer-events
 @keyframes s-in{from{opacity:0;transform:translateY(24px)}}
 @keyframes s-low{from{opacity:.2;transform:scaleY(.6)}to{opacity:1;transform:none}}
 @keyframes s-high{from{opacity:0;transform:translateY(12%)}to{opacity:1;transform:none}}
+
+/* Replay run (/gauss/replay/): rows of a real run, built by tools/make_replay.mjs */
+.flux{margin:24px 0 0}
+.flux svg{display:block;width:100%;min-width:640px;height:auto}
+.flux text{font:700 12px var(--mono)}
+.flux figcaption{color:var(--muted);font-size:13px;margin-top:10px;max-width:80ch}
+.run{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:10px}
+.run li{display:grid;gap:8px 20px;align-items:start;border:1px solid var(--char);border-radius:var(--radius);background:var(--panel);padding:16px}
+.run .back{border-style:dashed;background:none}
+.run .t{font:700 11px/1.6 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.run .what{color:var(--muted)}.run .what b{color:var(--warm);font-weight:600}
+.run .env{font-weight:600;font-variant-numeric:tabular-nums}
+.run .why{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.hash{font:700 12px/1.6 var(--mono);overflow-wrap:anywhere}
+.hashes{min-width:640px}.hashes td+td{font:700 13px/1.5 var(--mono)}
+.run .st,.table .st{white-space:nowrap}
+.hashes .same{color:var(--warm)}.hashes .same::after{content:" = same"}
+.hashes .diff{color:var(--danger)}.hashes .diff::after{content:" \2260  changed"}
+@media (min-width:900px){
+  .run li{grid-template-columns:56px minmax(0,1.1fr) 216px minmax(0,1.4fr)}
+  .run .st{grid-column:3;grid-row:2}
+  .run .why{grid-column:4;grid-row:1/span 2}
+}
+@supports (animation-timeline:view()){
+  @media (prefers-reduced-motion:no-preference){
+    .run li{animation:s-in linear both;animation-timeline:view();animation-range:entry 0% entry 80%}
+  }
+}

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'">
+<meta name="theme-color" content="#050505">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="description" content="A real run of the Gauss replay tool: a made-up inference log against the measured 19 January 2026 storm, with the evidence pack to download.">
+<meta property="og:title" content="Seven rows, one storm: a replay you can check · Gauss">
+<meta property="og:description" content="A real run of the Gauss replay tool: a made-up inference log against the measured 19 January 2026 storm, with the evidence pack to download.">
+<meta property="og:url" content="https://lightbound.space/gauss/replay/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Lightbound">
+<meta property="og:image" content="https://lightbound.space/assets/media/share/gauss.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Know which satellite data and onboard-AI outputs you can trust. Gauss share card">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://lightbound.space/gauss/replay/">
+<title>Seven rows, one storm: a replay you can check · Gauss</title>
+<link rel="preload" href="/assets/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/assets/marks/gauss-aurora-mark-colour-dark.svg" type="image/svg+xml">
+</head>
+<body class="page">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+  <a class="brand" href="/" aria-label="Lightbound, home"><picture><source media="(max-width: 560px)" srcset="/assets/marks/lightbound-mark-colour-dark.svg"><img src="/assets/marks/lightbound-horizontal-colour-dark.svg" alt="Lightbound" width="188" height="40"></picture></a>
+  <nav aria-label="Main">
+    <a href="/gauss/" aria-current="page">Gauss</a>
+    <a href="/constellation/">Constellation</a>
+    <a href="/turnstone/" class="opt">Turnstone</a>
+    <a href="mailto:jzwnathan@lightbound.uk" class="signin">Contact</a>
+  </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="page-hero" aria-labelledby="hero-h">
+  <div class="wrap">
+    <div class="section-head"><div><p class="k">01_GAUSS · REPLAY RUN</p><h1 id="hero-h">Seven rows in. Five judged, two sent back.</h1></div><span class="chip sim">Made-up log · measured storm</span></div>
+    <p class="lead">This is a real run of the Gauss replay tool. The inference log is made up. The storm is not: it is the space weather measured on the morning of 19 January 2026. The states, reasons and hashes below came from the tool, and you can download the result.</p>
+    <p class="actions"><a class="btn" href="#rows">See each row</a> <a class="btn ghost" href="/gauss/sample-inference-log.csv" download>Download the log (CSV)</a></p>
+  </div>
+</section>
+
+<section aria-labelledby="storm-h">
+  <div class="wrap">
+    <p class="label">01_THE_MORNING</p>
+    <h2 id="storm-h">Same morning, different conditions.</h2>
+    <p class="lead">Protons rose through the morning and crossed NOAA&rsquo;s S2 level at 04:40 UTC. Two answers were made before that, three after. In the log they look alike.</p>
+    <figure class="flux">
+      <div class="tw"><!--replay:chart--><svg viewBox="0 0 800 300" role="img" aria-labelledby="flux-t">
+        <title id="flux-t">Proton flux measured by GOES, 00:00 to 08:00 UTC on 19 January 2026, crossing the S2 level at 04:40. Rows 1 and 2 ran below it; rows 4, 6 and 7 ran above it.</title>
+        <rect x="52" y="30" width="732" height="116.0" fill="#E7B14A" fill-opacity=".08"/>
+        <line x1="52" y1="146.0" x2="784" y2="146.0" stroke="#E7B14A" stroke-dasharray="5 5"/>
+        <text x="60" y="138.0" fill="#E7B14A">S2 and above: 100 pfu</text>
+        <line x1="52" y1="262" x2="784" y2="262" stroke="#252A2A"/>
+        <text x="44" y="35.0" text-anchor="end" fill="#87938E">1,000</text><text x="44" y="151.0" text-anchor="end" fill="#87938E">100</text><text x="44" y="262" text-anchor="end" fill="#87938E">10</text>
+        <path d="M52.0 202.4L59.6 202.1L67.3 207.7L74.9 215.6L82.5 223.6L90.1 226.8L97.8 210.0L105.4 203.8L113.0 203.2L120.6 207.0L128.3 211.6L135.9 206.4L143.5 198.7L151.1 210.0L158.8 211.8L166.4 204.0L174.0 191.1L181.6 194.2L189.3 196.3L196.9 194.8L204.5 187.6L212.1 192.9L219.8 186.3L227.4 177.4L235.0 178.2L242.6 189.5L250.3 177.6L257.9 160.9L265.5 154.3L273.1 155.9L280.8 159.3L288.4 170.2L296.0 177.7L303.6 176.6L311.3 185.5L318.9 190.3L326.5 188.9L334.1 185.9L341.8 185.3L349.4 182.7L357.0 174.3L364.6 172.4L372.3 174.2L379.9 168.2L387.5 165.7L395.1 159.9L402.8 161.7L410.4 163.4L418.0 158.0L425.6 155.8L433.3 152.5L440.9 151.4L448.5 149.8L456.1 148.4L463.8 149.2L471.4 146.4L479.0 143.7L486.6 141.5L494.3 141.5L501.9 139.9L509.5 140.3L517.1 136.1L524.8 131.4L532.4 129.4L540.0 128.9L547.6 129.0L555.3 127.4L562.9 128.7L570.5 134.3L578.1 131.8L585.8 127.6L593.4 124.3L601.0 120.8L608.6 119.0L616.3 112.5L623.9 104.7L631.5 106.9L639.1 107.5L646.8 107.5L654.4 108.8L662.0 111.8L669.6 111.4L677.3 111.3L684.9 108.0L692.5 105.1L700.1 102.9L707.8 102.6L715.4 100.6L723.0 99.0L730.6 95.7L738.3 90.2L745.9 84.6L753.5 82.6L761.1 85.3L768.8 86.2L776.4 88.4L784.0 91.5" fill="none" stroke="#F3F0E8" stroke-width="2" stroke-linejoin="round"/>
+        <line x1="250.3" y1="189.5" x2="250.3" y2="262" stroke="#F3F0E8" stroke-opacity=".35"/><circle cx="250.3" cy="189.5" r="6" fill="#F3F0E8"/><text x="245.3" y="211.5" text-anchor="end" fill="#F3F0E8">1</text>
+        <line x1="326.5" y1="190.3" x2="326.5" y2="262" stroke="#F3F0E8" stroke-opacity=".35"/><circle cx="326.5" cy="190.3" r="6" fill="#F3F0E8"/><text x="321.5" y="212.3" text-anchor="end" fill="#F3F0E8">2</text>
+        <line x1="495.0" y1="141.5" x2="495.0" y2="262" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="495.0" cy="141.5" r="6" fill="#E7B14A"/><text x="490.0" y="163.5" text-anchor="end" fill="#E7B14A">4</text>
+        <line x1="524.8" y1="136.1" x2="524.8" y2="262" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="524.8" cy="136.1" r="6" fill="#E7B14A"/><text x="519.8" y="158.1" text-anchor="end" fill="#E7B14A">6</text>
+        <line x1="540.0" y1="129.4" x2="540.0" y2="262" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="540.0" cy="129.4" r="6" fill="#E7B14A"/><text x="535.0" y="151.4" text-anchor="end" fill="#E7B14A">7</text>
+        <text x="52.0" y="284" text-anchor="start" fill="#87938E">00:00</text><text x="235.0" y="284" text-anchor="middle" fill="#87938E">02:00</text><text x="418.0" y="284" text-anchor="middle" fill="#87938E">04:00</text><text x="601.0" y="284" text-anchor="middle" fill="#87938E">06:00</text><text x="784.0" y="284" text-anchor="end" fill="#87938E">08:00</text>
+      </svg><!--/replay:chart--></div>
+      <figcaption>Protons above 10 MeV, in particle flux units (pfu), log scale, UTC. Numbered dots are rows of the log. Measured by GOES at geostationary orbit, not at the spacecraft. Source: NOAA Space Weather Prediction Center, archived by NASA CCMC iSWA. The storm peaked later that day.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="rows" aria-labelledby="rows-h">
+  <div class="wrap">
+    <p class="label">02_ROW_BY_ROW</p>
+    <h2 id="rows-h">Every row gets a state and a reason.</h2>
+    <p class="lead">S is solar radiation, G is geomagnetic activity. The reasons are the tool&rsquo;s own words, with its setup advice on row 5 left out.</p>
+    <!--replay:rows--><ol class="run">
+      <li><span class="t">Row 1</span><span class="what"><b>02:10:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;clear&rdquo;, 0.94</span><span class="env">S1 · G0 · 42 pfu</span><span class="st nominal">Screening · consistent</span><span class="why">Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)</span></li>
+      <li><span class="t">Row 2</span><span class="what"><b>03:00:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.81</span><span class="env">S1 · G0 · 42 pfu</span><span class="st nominal">Screening · consistent</span><span class="why">Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)</span></li>
+      <li class="back"><span class="t">Row 3</span><span class="what"><b>03:00:00Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.81</span><span class="env">Not judged</span><span class="st blocked">Blocked · sent back</span><span class="why">duplicate of row 2 (same spacecraft, model and time)</span></li>
+      <li><span class="t">Row 4</span><span class="what"><b>04:50:30Z</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.88</span><span class="env">S2 · G0 · 109 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran.<br>South Atlantic Anomaly not assessed: No ephemeris or TLE given.</span></li>
+      <li class="back"><span class="t">Row 5</span><span class="what"><b>05:00:00</b> DEMO-SAT-1 · cloudmask-v3.2 said &ldquo;cloud&rdquo;, 0.80</span><span class="env">Not judged</span><span class="st blocked">Blocked · sent back</span><span class="why">time &quot;2026-01-19T05:00:00&quot; has no time zone</span></li>
+      <li><span class="t">Row 6</span><span class="what"><b>05:10:00Z</b> DEMO-SAT-2 · ship-detect-v1.4 said &ldquo;vessel&rdquo;, 0.91</span><span class="env">S2 · G0 · 122 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)</span></li>
+      <li><span class="t">Row 7</span><span class="what"><b>05:20:00Z</b> DEMO-SAT-2 · ship-detect-v1.4 said &ldquo;vessel&rdquo;, 0.77</span><span class="env">S2 · G0 · 139 pfu</span><span class="st degraded">Screening · degraded</span><span class="why">Radiation storm S2 at geostationary orbit when the inference ran.<br>South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)</span></li>
+    </ol><!--/replay:rows-->
+    <p class="note"><strong>Degraded is about the conditions, not the answer.</strong> It means &ldquo;look at this one again&rdquo;. It does not mean the model was wrong. The PDF says &ldquo;degraded context&rdquo; for the same state.</p>
+  </div>
+</section>
+
+<section aria-labelledby="same-h">
+  <div class="wrap">
+    <p class="label">03_SAME_IN_SAME_OUT</p>
+    <h2 id="same-h">Run it twice and it matches. Change one digit and it doesn&rsquo;t.</h2>
+    <p class="lead">Each row is sealed to the one before it. We ran the same log twice on the same build, then changed the first row&rsquo;s confidence from 0.94 to 0.95 and ran it again. Every link from that row on is different.</p>
+    <!--replay:hashes--><div class="tw"><table class="table mono hashes">
+      <thead><tr><th>Link</th><th>Run 1</th><th>Run 2, same log</th><th>One digit changed</th></tr></thead>
+      <tbody>
+        <tr><td>Row 1</td><td>26423c6f231d</td><td class="same">26423c6f231d</td><td class="diff">b1d07ee9ce79</td></tr>
+        <tr><td>Row 2</td><td>48488f1f1f53</td><td class="same">48488f1f1f53</td><td class="diff">0c2971a91e8c</td></tr>
+        <tr><td>Row 4</td><td>c489496b7cb5</td><td class="same">c489496b7cb5</td><td class="diff">386803822634</td></tr>
+        <tr><td>Row 6</td><td>74c577c11dc9</td><td class="same">74c577c11dc9</td><td class="diff">e079ccecda81</td></tr>
+        <tr><td>Row 7</td><td>cba2390e25c3</td><td class="same">cba2390e25c3</td><td class="diff">ef7ea3592150</td></tr>
+        <tr><td>Whole pack</td><td>d3cc046c0d9f</td><td class="same">d3cc046c0d9f</td><td class="diff">72a113d8840e</td></tr>
+      </tbody>
+    </table></div><!--/replay:hashes-->
+    <p class="src">First 12 characters of each SHA-256. The pack also records the software build, so a different build gives a different pack hash.</p>
+  </div>
+</section>
+
+<section aria-labelledby="pack-h">
+  <div class="wrap">
+    <p class="label">04_THE_EVIDENCE_PACK</p>
+    <h2 id="pack-h">Take it away and check it.</h2>
+    <p class="lead">The pack holds every record, its sources and their age, and what it can&rsquo;t say. Hash your own copy of the log and compare it with the first value here.</p>
+    <!--replay:facts--><dl class="report-head">
+      <div><dt>Log, SHA-256</dt><dd class="hash">90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334</dd></div>
+      <div><dt>Space-weather archive, SHA-256</dt><dd class="hash">e244daca86b037c821796910b109a2ee347428e99d430e8181cb551e8f5ec676</dd></div>
+      <div><dt>Pack hash</dt><dd class="hash">d3cc046c0d9ff6a3520431c256af5ce8e2701bb7c3649121521c6199cca5cf59</dd></div>
+      <div><dt>Software build</dt><dd class="hash">e5c4e1323bfeef0d92cea563d43955265727bd3b</dd></div>
+    </dl><!--/replay:facts-->
+    <p class="actions"><a class="btn" href="/gauss/replay/pack/sample-evidence-pack.pdf" download>Download the pack (PDF)</a> <a class="btn ghost" href="/gauss/replay/pack/sample-evidence-pack.json" download>Download the pack (JSON)</a></p>
+    <p class="note">This sample is not signed, so it shows only that nothing changed since it was made, not who made it. A pilot&rsquo;s pack is signed, and you check it offline.</p>
+  </div>
+</section>
+
+<section aria-labelledby="orin-h">
+  <div class="wrap">
+    <p class="label">05_ONBOARD_MODELS</p>
+    <h2 id="orin-h">A log from a Jetson Orin, read the same way.</h2>
+    <!--replay:orin--><p class="lead">8 rows in: 4 judged, 4 sent back.</p>
+    <div class="tw"><table class="table mono">
+      <thead><tr><th>Row</th><th>State</th><th>Reason, as the tool printed it</th></tr></thead>
+      <tbody><tr><td>4</td><td><span class="st blocked">Blocked</span></td><td>duplicate of row 1 (same spacecraft, model, engine and time)</td></tr><tr><td>5</td><td><span class="st blocked">Blocked</span></td><td>device &quot;Jetson Thor&quot; is not in the mapping's processorProfiles table</td></tr><tr><td>6</td><td><span class="st blocked">Blocked</span></td><td>modelArtifact: sha256 must be 64 hex characters</td></tr><tr><td>7</td><td><span class="st blocked">Blocked</span></td><td>modelArtifact: format must be one of onnx, tensorrt, other</td></tr></tbody>
+    </table></div><!--/replay:orin-->
+    <p class="src">A second made-up log, in the shape a TensorRT model on a Jetson Orin could write. Each judged row also keeps the hash of the model file that ran.</p>
+  </div>
+</section>
+
+<section aria-labelledby="not-h">
+  <div class="wrap two">
+    <div>
+      <h2 id="not-h">What this run does not say.</h2>
+      <ul class="crosses">
+        <li>Whether any answer was right</li>
+        <li>Anything measured on a spacecraft, or about its hardware</li>
+        <li>Whether a row was inside the South Atlantic Anomaly: that check was not made for these rows, and each one says so</li>
+        <li>What to do next. Gauss is advisory: your operators decide</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Next: your own log.</h2>
+      <p class="lead">A pilot replays one period of your choosing. We agree the data terms and the measure of success before you send anything.</p>
+      <p class="actions"><a class="btn" href="/gauss/apply/?plan=pilot">Start with a pilot</a> <a class="btn ghost" href="/gauss/#how">What a log needs</a></p>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="wrap">
+  <div class="cols">
+    <div>
+      <p>Lightbound Limited · registered in England and Wales, company no. 14573199 · 30A Commercial Street, Harrogate, HG1 1AX</p>
+    </div>
+    <nav aria-label="Footer"><a href="/gauss/">Gauss</a><a href="/constellation/">Constellation</a><a href="/turnstone/">Turnstone</a><a href="mailto:jzwnathan@lightbound.uk">Contact</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a></nav>
+  </div>
+  <!--follow--><nav class="follow" aria-label="Follow"><span class="label">Follow</span><a href="https://instagram.com/constellationcosmos" rel="me noopener">Instagram</a><a href="https://lightbounduk.substack.com" rel="me noopener">Essays</a><a href="https://luma.com/constellation" rel="me noopener">Luma</a></nav><!--/follow-->
+</footer>
+</body>
+</html>
