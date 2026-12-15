@@ -2437,14 +2437,32 @@ train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR'
   [[ "$rec" == hold* ]] || return 1
   echo "${best##*/}"
 }
-train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review recommends approve
-  # and is newer than the PR's own newest commit (merges of main into it don't count as its own change)
-  local best rec own
+train_review_head() { # train_review_head <file>: prints the 40-hex head a review names ("Head: <sha>"); 1 when none
+  [ -r "$1" ] || return 1
+  local h; h=$(awk '{ l = tolower($0) }
+    match(l, /^[^a-z0-9]*(reviewed )?head( sha| commit)?[*]*[ \t]*:[ \t`*]*[0-9a-f]+/) && !s {
+      t = substr(l, RSTART, RLENGTH); sub(/.*[^0-9a-f]/, "", t); s = t }
+    END { print s }' "$1" 2>/dev/null)
+  [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
+  echo "$h"
+}
+train_net_patch() { # train_net_patch <repo> <sha>: the patch-id of the sha's change against main
+  local base; base=$(git --git-dir="$1" merge-base refs/remotes/origin/main "$2" 2>/dev/null) || return 1
+  git --git-dir="$1" diff --no-renames "$base" "$2" 2>/dev/null | git patch-id --stable 2>/dev/null | awk '{ print $1 }'
+}
+train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review approves this exact change
+  # Review of #439 (15 Dec 2026): file times and commit dates prove nothing. The newest review must be a single-PR file
+  # (pr-review-<pr>-<date>…), recommend approve and name the head it read; that head's change against main must be the
+  # same patch as the sha's (a clean merge of main keeps it; a later commit, or code added in a merge, changes it).
+  local best rec head a b
   best=$(train_review_newest "$1") || return 1
+  [[ "${best##*/}" =~ ^pr-review-([0-9]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
   rec=$(train_review_rec "$best") || return 1
   [[ "$rec" == approve* ]] || return 1
-  own=$(git --git-dir="$3" log -1 --no-merges --format=%ct "refs/remotes/origin/main..$2" 2>/dev/null) || return 1
-  [ -n "$own" ] && [ "$(f_mtime "$best" 2>/dev/null || echo 0)" -ge "$own" ]
+  head=$(train_review_head "$best") || return 1
+  git --git-dir="$3" cat-file -e "$head^{commit}" 2>/dev/null || return 1
+  a=$(train_net_patch "$3" "$head") && b=$(train_net_patch "$3" "$2") || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
 }
 train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
   local why
@@ -2585,7 +2603,7 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     case $trc in 0) ;; 2) why="GitHub didn't say who opened PR #$pr" ;; *) why="author/fork not trusted: Josh merges" ;; esac
   fi
   if [ -z "$why" ]; then
-    files=$(git --git-dir="$repo" diff --name-only "refs/remotes/origin/main...$sha")
+    files=$(git --git-dir="$repo" diff --no-renames --name-only "refs/remotes/origin/main...$sha")
     held=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_HOLD" || true; } | sed -n 1,3p | tr '\n' ' ') # sed reads it all: no SIGPIPE
     if [ -n "$held" ]; then
       self=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_SELF" || true; } | sed -n 1,3p | tr '\n' ' ')
