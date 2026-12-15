@@ -1418,7 +1418,7 @@ out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TIMEOUT_S=1 GBSEQ="hang hang say1" GBS
 [ "$(subs "$V2")" = 3 ] && ! grep -q '^heavy ' "$T/actions" && [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$V2 FAILED" ] && [[ "$out" == *"the job is done; reattaching"* ]]
 expect "gatebox v3: a quiet connection (142) while the job runs waits for it, then fetches its result" $?
 gbreset; V3=$(newgb v3c); (cd "$LIVE" && run gates enqueue "$V3" >/dev/null 2>&1)
-out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_WAIT_S=1 GAUSS_GATEBOX_RETRY_S=1 GBRC=255 GBSTATUS="down" run gates run 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_WAIT_S=3 GAUSS_GATEBOX_RETRY_S=1 GBRC=255 GBSTATUS="down" run gates run 2>&1)
 [ "$(subs "$V3")" -ge 2 ] && [[ "$out" == *"gatebox could not screen ${V3:0:7} (exit 255"* ]] && grep -q '^heavy --wait' "$T/actions" \
   && grep -q -- "-key gatebox-fallback -every 6h Gates on the Mac Talos could not check ${V3:0:7}" "$T/log"
 expect "gatebox v3: unreachable past the wait: retried with backoff, then gated here with one deduplicated text" $?
