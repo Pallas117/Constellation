@@ -1751,11 +1751,13 @@ PA5=$(tc "$RM" backend/auth-pa5.ts e); PA6=$(tc "$RM" backend/auth-pa6.ts f)
 PA7r=$(tc "$RM" backend/auth-pa7.ts g); PA7x=$(tc "$PA7r" backend/auth-pa7.ts 'g; sneaked in')
 PA7=$(g commit-tree "$(g rev-parse "$PA7x^{tree}")" -p "$PA7r" -p "$RM" -m "Merge main")   # a merge that adds code
 PA8r=$(tc "$RM" backend/auth-pa8.ts h)
+PA9r=$(tc "$RM" backend/auth-pa9.py $'if u.admin:\n    return True\nreturn False')
+PA9=$(tc "$PA9r" backend/auth-pa9.py $'if u.admin:\nreturn True\nreturn False')   # only the indent differs: anyone passes
 PA8=$(g commit-tree "$(g rev-parse "$PA8r^{tree}")" -p "$PA8r" -p "$RM" -m "Merge main")   # a clean merge of main
 g push -q origin "$PA1:refs/heads/pa1" "$PA2:refs/heads/pa2" "$PA3:refs/heads/pa3" "$PA4:refs/heads/pa4" \
-  "$PA5:refs/heads/pa5" "$PA6:refs/heads/pa6" "$PA7:refs/heads/pa7" "$PA8:refs/heads/pa8" && g fetch -q origin
-for n in 1 2 3 4 5 6 7 8; do echo "OPEN pa$n main false CLEAN" >"$GHD/pr9$n"; done
-for n in 1 2 3 4 5 6 7 8; do printf '9%s\t%s\t%s\tJosh: merge 9%s\n' "$n" "$today" "$fut" "$n"; done >>"$T/approvals.tsv"
+  "$PA5:refs/heads/pa5" "$PA6:refs/heads/pa6" "$PA7:refs/heads/pa7" "$PA8:refs/heads/pa8" "$PA9:refs/heads/pa9" && g fetch -q origin
+for n in 1 2 3 4 5 6 7 8 9; do echo "OPEN pa$n main false CLEAN" >"$GHD/pr9$n"; done
+for n in 1 2 3 4 5 6 7 8 9; do printf '9%s\t%s\t%s\tJosh: merge 9%s\n' "$n" "$today" "$fut" "$n"; done >>"$T/approvals.tsv"
 printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA1" >"$RV/pr-review-91-2026-12-15.md"
 printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA2o" >"$RV/pr-review-92-2026-12-15.md"
 printf '# Review\n**Reviewed head:** `%s`\nRecommendation: approve\n' "$PA4" >"$RV/pr-review-94-2026-12-15.md"
@@ -1763,6 +1765,7 @@ printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-95-2026-12-15.md"
 printf '# Review\nHead: %s\n#95: hold\nRecommendation: approve\n' "$PA6" >"$RV/pr-review-95-96-2026-12-16.md"
 printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA7r" >"$RV/pr-review-97-2026-12-15.md"
 printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA8r" >"$RV/pr-review-98-2026-12-15.md"
+printf '# Review\n> Head: %s (quoted from the PR body)\nHead: %s\nRecommendation: approve\n' "$PA9" "$PA9r" >"$RV/pr-review-99-2026-12-15.md"
 vc_run "$PA1" 91; grep -q "^[^ ]* $PA1 [^ ]* MERGED PR #91 merged by the train" "$GR" && grep -q "gh merge 91 $PA1" "$T/actions"
 expect "train: a protected-path PR with Josh's live approval and an approving review of its exact head merges" $?
 vc_run "$PA2" 92; vc_held 92 "$PA2" "touches backend/auth-pa2.ts: Josh merges"
@@ -1779,6 +1782,8 @@ vc_run "$PA7" 97; vc_held 97 "$PA7" "touches backend/auth-pa7.ts: Josh merges"
 expect "train: code added in a merge after the reviewed head is not covered by the review (HELD)" $?
 vc_run "$PA8" 98; grep -q "^[^ ]* $PA8 [^ ]* MERGED PR #98 merged by the train" "$GR" && grep -q "gh merge 98 $PA8" "$T/actions"
 expect "train: a clean merge of main after the reviewed head still counts as reviewed (merges)" $?
+vc_run "$PA9" 99; vc_held 99 "$PA9" "touches backend/auth-pa9.py: Josh merges"
+expect "train: a whitespace-only change after the reviewed head is not covered (indent changes Python logic); a quoted Head line is ignored (HELD)" $?
 grep -q 'diff --no-renames --name-only "refs/remotes/origin/main...$sha"' "$SCRIPT"
 expect "train: the protected-path check lists both sides of a rename (--no-renames)" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1

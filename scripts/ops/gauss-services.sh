@@ -2439,21 +2439,25 @@ train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR'
 }
 train_review_head() { # train_review_head <file>: prints the 40-hex head a review names ("Head: <sha>"); 1 when none
   [ -r "$1" ] || return 1
-  local h; h=$(awk '{ l = tolower($0) }
+  local h; h=$(awk '{ l = tolower($0) } l ~ /^[ \t]*>/ { next } # a quoted line is not the reviewer'"'"'s own
     match(l, /^[^a-z0-9]*(reviewed )?head( sha| commit)?[*]*[ \t]*:[ \t`*]*[0-9a-f]+/) && !s {
       t = substr(l, RSTART, RLENGTH); sub(/.*[^0-9a-f]/, "", t); s = t }
     END { print s }' "$1" 2>/dev/null)
   [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
   echo "$h"
 }
-train_net_patch() { # train_net_patch <repo> <sha>: the patch-id of the sha's change against main
-  local base; base=$(git --git-dir="$1" merge-base refs/remotes/origin/main "$2" 2>/dev/null) || return 1
-  git --git-dir="$1" diff --no-renames "$base" "$2" 2>/dev/null | git patch-id --stable 2>/dev/null | awk '{ print $1 }'
+train_net_patch() { # train_net_patch <repo> <sha>: a hash of the sha's exact change against main (whitespace counts;
+  # only blob ids and hunk line numbers are dropped, so a clean merge of main elsewhere keeps it). 1 when empty
+  local base d; base=$(git --git-dir="$1" merge-base refs/remotes/origin/main "$2" 2>/dev/null) || return 1
+  d=$(git --git-dir="$1" diff --no-renames --no-ext-diff --no-color --binary "$base" "$2" 2>/dev/null) || return 1
+  [ -n "$d" ] || return 1
+  printf '%s\n' "$d" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d; s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/@@/' | git hash-object --stdin
 }
 train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review approves this exact change
   # Review of #439 (15 Dec 2026): file times and commit dates prove nothing. The newest review must be a single-PR file
   # (pr-review-<pr>-<date>…), recommend approve and name the head it read; that head's change against main must be the
-  # same patch as the sha's (a clean merge of main keeps it; a later commit, or code added in a merge, changes it).
+  # same exact change as the sha's, whitespace included (a clean merge of main keeps it; a later commit, a re-indent, or
+  # code added in a merge changes it).
   local best rec head a b
   best=$(train_review_newest "$1") || return 1
   [[ "${best##*/}" =~ ^pr-review-([0-9]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
