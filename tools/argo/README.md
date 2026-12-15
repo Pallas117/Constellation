@@ -388,6 +388,17 @@ paused (`wait_s`, `pause_s` in `jobs.jsonl`). `argo scale` sums that: lost hours
 turned away, and a job's p90 peak sets the RAM a runner needs. It only reports what ran under the guard;
 GPU training and other unmeasured work are listed as MISSING, not estimated. Run it on each mesh host.
 
+### Device needs (GAU-309)
+
+Each guard tick also writes `~/.local/state/gauss-devices/<device>.json` (0600, atomic; `needs.go`): headroom
+(demand, swap, **cold vs active** swap from the swap-out rate, the 6 h swap trend and hours to the ceiling), power
+(AC, charger watts vs draw, battery %, health), thermal, disk, link (class, up, outages in 24 h, direct or relay),
+the top memory owners by class, and `needs`: allowlisted codes, each with `auto_safe` and an action (`none`,
+`mem-reap`, `hold-heavy`, `argo-fix`, `josh`). No secrets, network names, addresses or paths.
+Thresholds and cooldowns live in `needs-policy.json` (embedded; `~/.config/argo/needs-policy.json` overrides key by
+key; a broken or out-of-range file is ignored). Keys under `proposed` wait for Josh. Argo only writes the record:
+`gauss-triage needs` (every 10 min) runs the auto-safe actions, and `claude-heavy` honours its hold flag.
+
 ## Store and forward (delay-tolerant delivery)
 
 Files move between enrolled devices the way spacecraft send data home: held, forwarded when a path opens,

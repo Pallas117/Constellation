@@ -52,6 +52,12 @@ fw=$(printf '%s\n' "$out" | grep -n 'ufw --force enable' | cut -d: -f1); sv=$(pr
 [[ "$out" == *"unattended-upgrades"* && "$out" == *"20auto-upgrades"* ]]; expect "vps unattended security upgrades are installed and switched on" $?
 [[ "$out" == *"useradd --system"*"/usr/sbin/nologin gauss"* ]]; expect "vps services run as a non-login system user" $?
 [[ "$out" != *"enable --now argo-relay"* ]]; expect "vps bootstrap leaves the Argo relay stopped until fingerprints are confirmed" $?
+[[ "$out" == *"systemd/gauss-backup.service /etc/systemd/system/gauss-backup.service"* && "$out" == *"systemd/gauss-backup.timer /etc/systemd/system/gauss-backup.timer"* \
+  && "$out" == *"systemd/gauss-backup-alert.service /etc/systemd/system/gauss-backup-alert.service"* && "$out" != *"enable --now gauss-backup"* ]]
+expect "vps bootstrap installs the backup units without enabling them" $?
+U="$D/systemd"; grep -qx 'ConditionPathExists=/etc/gauss/backup/backup.conf' "$U/gauss-backup.service" && grep -qx 'OnFailure=gauss-backup-alert.service' "$U/gauss-backup.service" \
+  && grep -q 'backup-all.sh notify-failed' "$U/gauss-backup-alert.service" && ! grep -q 'hub.env' "$U/gauss-backup-alert.service"
+expect "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once" $?
 [[ "$out" == *"sha256"* || "$out" == *"SHA-256"* ]]; expect "vps downloads of Node and Go are checked against published checksums" $?
 
 # --- bootstrap.sh refuses bad input ---
@@ -155,7 +161,7 @@ printf '#!/bin/bash\necho "$*" >>"%s/systemctl.log"; [ "$1" = is-active ] && exi
 chmod +x "$SB"/*
 R="$MT/root"; mkdir -p "$R/etc/gauss" "$R/var/lib/gauss/mesh" "$R/var/lib/gauss/auth"
 REC_REAL=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R" bash "$M" receive-key 2>/dev/null); rc=$?
-[ $rc = 0 ] && [[ "$REC_REAL" =~ ^age1[a-z0-9]{58}$ ]] && [ "$(ls -l "$R/etc/gauss/migrate.key" | cut -c1-10)" = "-rw-------" ]
+[ $rc = 0 ] && { [[ "$REC_REAL" =~ ^age1[a-z0-9]{58}$ ]] || { [ "${#REC_REAL}" = 1959 ] && [[ "$REC_REAL" =~ ^age1pq1[a-z0-9]+$ ]]; }; } && [ "$(ls -l "$R/etc/gauss/migrate.key" | cut -c1-10)" = "-rw-------" ]
 expect "migrate receive-key creates a 0600 key and prints only the age1 recipient" $?
 { for k in AUTH_DB_PATH=auth/auth.db COMMERCE_DB_PATH=commerce/commerce.db MESH_STORE_PATH=mesh/devices.json MESH_BUNDLE_PATH=mesh/bundles GAUSS_BEDROCK_DIR=bedrock; do
   echo "${k%%=*}=$R/var/lib/gauss/${k#*=}"; done; echo "BETTER_AUTH_SECRET=NOTPRINTEDSECRET"; } >"$R/etc/gauss/hub.env"

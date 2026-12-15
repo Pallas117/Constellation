@@ -10,7 +10,7 @@
  *   6. Argo Go tests (tools/argo, short mode, JSON) feed the VCRM too (FMEA FM-20)
  *   7. VCRM: every requirement verified (no failing, skipped or missing evidence), by exact test
  *      name across all reports
- * Writes test-results/verification/{junit.xml,ops-junit.xml,ui-junit.xml,website-junit.xml,argo-go-test.json,vcrm.json,vcrm.md}
+ * Writes test-results/verification/{junit.xml,ops-junit.xml,backup-all-junit.xml,ui-junit.xml,website-junit.xml,argo-go-test.json,vcrm.json,vcrm.md}
  * and the computed readiness score (readiness.json, readiness.md; report only). Exits non-zero on any failure.
  *
  *   npm run verify               full gate
@@ -45,6 +45,7 @@ const uiJunitPath = path.join(outDir, "ui-junit.xml");
 const UI_REPORT_MAX_MS = 2 * 60 * 60 * 1000;
 const vpsJunitPath = path.join(outDir, "vps-junit.xml");
 const authBackupJunitPath = path.join(outDir, "auth-backup-junit.xml");
+const backupAllJunitPath = path.join(outDir, "backup-all-junit.xml");
 const websiteJunitPath = path.join(outDir, "website-junit.xml");
 const argoJsonPath = path.join(outDir, "argo-go-test.json");
 const skipBuild = process.argv.includes("--no-build");
@@ -59,7 +60,7 @@ function step(name: string, cmd: string, args: string[], extraEnv: Record<string
 
 mkdirSync(outDir, { recursive: true });
 // A report left by an earlier run must never stand in for a run that died before writing one.
-for (const p of [junitPath, opsJunitPath, vpsJunitPath, authBackupJunitPath, websiteJunitPath, argoJsonPath]) rmSync(p, { force: true });
+for (const p of [junitPath, opsJunitPath, vpsJunitPath, authBackupJunitPath, backupAllJunitPath, websiteJunitPath, argoJsonPath]) rmSync(p, { force: true });
 const baseline = JSON.parse(readFileSync(path.join(root, "requirements/requirements.json"), "utf8")) as Baseline;
 const results: Record<string, boolean> = {};
 
@@ -103,6 +104,8 @@ results.opsTests = step("Ops tests (bash)", "bash", ["scripts/ops/gauss-services
 results.vpsKitTests = step("VPS kit tests (bash)", "bash", ["scripts/ops/vps/vps-kit.test.sh"], { GAUSS_OPS_JUNIT: vpsJunitPath });
 // Sign-in database backup and restore test (FMEA FM-29): throwaway databases only, needs sqlite3.
 results.authBackupTests = step("Auth backup tests (bash)", "bash", ["scripts/ops/auth-backup.test.sh"], { GAUSS_OPS_JUNIT: authBackupJunitPath });
+// Nightly encrypted off-host backups (REQ-OPS-021, FMEA FM-29/FM-30): throwaway stores, ssh stubbed; real age if installed.
+results.backupAllTests = step("Backup-all tests (bash)", "bash", ["scripts/ops/backup-all.test.sh"], { GAUSS_OPS_JUNIT: backupAllJunitPath });
 
 // Argo's Go suite (tools/argo, standard library only), short mode as `ARGO_SHORT=1 tools/argo/check.sh`
 // runs it, with JSON output so its tests count in the VCRM by Go test name (FMEA FM-20). A failing
@@ -131,6 +134,7 @@ const outcomes = mergeOutcomes(
   readJunit(uiJunitPath),
   readJunit(vpsJunitPath),
   readJunit(authBackupJunitPath),
+  readJunit(backupAllJunitPath),
   readJunit(websiteJunitPath),
   existsSync(argoJsonPath) ? parseGoTestJson(readFileSync(argoJsonPath, "utf8")) : new Map(),
 );

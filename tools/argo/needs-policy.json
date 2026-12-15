@@ -1,0 +1,32 @@
+{
+  "_about": "GAU-309 device-needs thresholds. Argo embeds this file; ~/.config/argo/needs-policy.json overrides any key. Keys listed under proposed wait for Josh to confirm.",
+  "swap_ceiling_gb": 4.0,
+  "swap_growing_gb_h": 0.3,
+  "active_paging_mb_min": 10,
+  "short_paging_mb_min": 64,
+  "swap_full_soon_h": 3,
+  "swap_trend_h": 6,
+  "swap_trend_min_gb_h": 0.05,
+  "room_min_gb": 0.5,
+  "battery_low_pct": 30,
+  "battery_critical_pct": 15,
+  "charge_now_floor_min": 60,
+  "health_service_pct": 70,
+  "thermal_min_pct": 80,
+  "disk_low_gb": 8,
+  "top_every_min": 10,
+  "stale_min": 15,
+  "hold_ttl_min": 25,
+  "talos_room_gb": 3,
+  "cooldown_min": {
+    "mem-reap": 60,
+    "hold-heavy": 10,
+    "argo-fix": 30,
+    "notify": 1440
+  },
+  "proposed": {
+    "active_paging_mb_min": "PROPOSED, Josh to confirm: swap counts as active at 10 MB/min of swap-outs (judith 10-11 Dec, 542 minutes: p90 0, p95 3.7, 4.4% of minutes at 10+)",
+    "swap_full_soon_h": "PROPOSED, Josh to confirm: text when the 6 h swap trend reaches the ceiling within 3 h",
+    "swap_ceiling_gb": "PROPOSED, Josh to confirm: 4 GB stays the ceiling, but cold swap over it holds nothing unless it is still growing (0.3 GB/h) or paging; a strict 4 GB stop would hold all heavy work today (6.1 GB, cold)"
+  }
+}
