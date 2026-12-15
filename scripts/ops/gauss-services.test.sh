@@ -1712,6 +1712,26 @@ vc_run "$AP3" 83; grep -q "^[^ ]* $AP3 [^ ]* MERGED PR #83 merged by the train" 
 expect "train: an approved pass whose newest review approves still merges" $?
 GAUSS_APPROVALS="$T/no-such-approvals.tsv" vc_run "$AP4" 84; vc_held 84 "$AP4" "no approval (approvals file unreadable"
 expect "train: a missing approvals file fails closed (HELD, not merged)" $?
+# 15 Dec 2026 (Josh, "Yes"): a PR on a protected path merges on the train once Josh's approval row is live AND the
+# newest review of it recommends approve AND that review is newer than the PR's own last commit. The train's own
+# code (this script, the gatebox, sudoers, authorized_keys, the fleet installer, CI workflows) still waits for Josh.
+PA1=$(tc "$RM" backend/auth-pa1.ts a); PA2=$(tc "$RM" backend/auth-pa2.ts b); PA3=$(tc "$RM" backend/auth-pa3.ts c)
+PA4=$(tc "$RM" .github/workflows/pa4.yml 'on: push')
+g push -q origin "$PA1:refs/heads/pa1" "$PA2:refs/heads/pa2" "$PA3:refs/heads/pa3" "$PA4:refs/heads/pa4" && g fetch -q origin
+for n in 1 2 3 4; do echo "OPEN pa$n main false CLEAN" >"$GHD/pr9$n"; done
+printf '91\t%s\t%s\tJosh: merge 91\n92\t%s\t%s\tJosh: merge 92\n93\t%s\t%s\tJosh: merge 93\n94\t%s\t%s\tJosh: merge 94\n' \
+  "$today" "$fut" "$today" "$fut" "$today" "$fut" "$today" "$fut" >>"$T/approvals.tsv"
+printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-91-2026-12-15.md"
+printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-92-2026-12-01.md"; touch -t 202612010000 "$RV/pr-review-92-2026-12-01.md"
+printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-94-2026-12-15.md"
+vc_run "$PA1" 91; grep -q "^[^ ]* $PA1 [^ ]* MERGED PR #91 merged by the train" "$GR" && grep -q "gh merge 91 $PA1" "$T/actions"
+expect "train: a protected-path PR with Josh's live approval and a newer approving review merges" $?
+vc_run "$PA2" 92; vc_held 92 "$PA2" "touches backend/auth-pa2.ts: Josh merges"
+expect "train: an approving review older than the PR's own last commit does not count (HELD)" $?
+vc_run "$PA3" 93; vc_held 93 "$PA3" "touches backend/auth-pa3.ts: Josh merges"
+expect "train: a protected-path PR with an approval but no review is HELD" $?
+vc_run "$PA4" 94; vc_held 94 "$PA4" "touches .github/workflows/pa4.yml: Josh merges (the train's own code)"
+expect "train: the train's own code waits for Josh even with an approval and an approving review" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }

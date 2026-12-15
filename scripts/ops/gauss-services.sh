@@ -2383,6 +2383,10 @@ TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's me
 # script (the train itself), so an agent can never auto-merge a change to what decides merges. 11 Dec 2026
 # sweep: also the VPS kit (bootstrap, auth-DB migration), the website routes (public exposure) and funding data.
 TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/vps/|website/wrangler\.jsonc|backend/funding/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
+# 15 Dec 2026 (Josh, "Yes"): a PR on a TRAIN_HOLD path may still merge on the train with Josh's live approval row
+# AND a newest review recommending approve that is newer than the PR's own last commit, except for the train's own
+# code below (what decides merges): that always waits for Josh's own merge (VC-002).
+TRAIN_SELF="${GAUSS_TRAIN_SELF:-gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
 # VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
 TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
 # Approvals and reviews (11 Dec 2026, Josh: "Yes do both"): an automatic merge also needs Josh's approval row and no
@@ -2400,8 +2404,8 @@ train_approved() { # train_approved <pr>: 0 with a live approval row; else print
     $1 == n && $2 ~ d && $3 ~ d && $2 <= t && $3 >= t && $4 ~ /[^[:space:]]/ { f = 1 } END { exit !f }' "$TRAIN_APPROVALS" 2>/dev/null \
     || { echo "no approval for PR #$1 (gauss-approve add $1 -- \"<Josh's words>\")"; return 1; }
 }
-train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
-  local f name best="" rec
+train_review_newest() { # train_review_newest <pr>: prints the PR's newest review file; 1 when there is none
+  local f name best=""
   for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
     [ -f "$f" ] || continue
     name=${f##*/}
@@ -2409,13 +2413,30 @@ train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR'
     if [ -z "$best" ] || ! [ "$best" -nt "$f" ]; then best=$f; fi # the glob is sorted: on equal mtimes the later name wins
   done
   [ -n "$best" ] || return 1
-  [ -r "$best" ] || { echo "${best##*/}, unreadable"; return 0; } # fail closed
+  echo "$best"
+}
+train_review_rec() { # train_review_rec <file>: prints its recommendation, lower case; 1 when unreadable
+  [ -r "$1" ] || return 1
   # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
-  rec=$(awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
+  awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
     match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
-    END { sub(/^[^a-z]*/, "", rec); print rec }' "$best" 2>/dev/null) || { echo "${best##*/}, unreadable"; return 0; }
+    END { sub(/^[^a-z]*/, "", rec); print rec }' "$1" 2>/dev/null
+}
+train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
+  local best rec
+  best=$(train_review_newest "$1") || return 1
+  rec=$(train_review_rec "$best") || { echo "${best##*/}, unreadable"; return 0; } # fail closed
   [[ "$rec" == hold* ]] || return 1
   echo "${best##*/}"
+}
+train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review recommends approve
+  # and is newer than the PR's own newest commit (merges of main into it don't count as its own change)
+  local best rec own
+  best=$(train_review_newest "$1") || return 1
+  rec=$(train_review_rec "$best") || return 1
+  [[ "$rec" == approve* ]] || return 1
+  own=$(git --git-dir="$3" log -1 --no-merges --format=%ct "refs/remotes/origin/main..$2" 2>/dev/null) || return 1
+  [ -n "$own" ] && [ "$(f_mtime "$best" 2>/dev/null || echo 0)" -ge "$own" ]
 }
 train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
   local why
@@ -2529,7 +2550,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
 }
 
 train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold until server-side tree enforcement exists
-  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held why
+  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held self why
   git --git-dir="$repo" fetch -q origin 2>/dev/null || {
     gates_result "$sha" "$tree" HELD "passed, not merged: fetch failed; current main is unknown"
     return 1
@@ -2558,7 +2579,12 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
   if [ -z "$why" ]; then
     files=$(git --git-dir="$repo" diff --name-only "refs/remotes/origin/main...$sha")
     held=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_HOLD" || true; } | sed -n 1,3p | tr '\n' ' ') # sed reads it all: no SIGPIPE
-    [ -z "$held" ] || why="touches ${held% }: Josh merges"
+    if [ -n "$held" ]; then
+      self=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_SELF" || true; } | sed -n 1,3p | tr '\n' ' ')
+      if [ -n "$self" ]; then why="touches ${self% }: Josh merges (the train's own code)"
+      elif ! train_approved "$pr" >/dev/null || ! train_review_approves "$pr" "$sha" "$repo"; then why="touches ${held% }: Josh merges"
+      fi
+    fi
   fi
   if [ -n "$why" ]; then
     gates_result "$sha" "$tree" HELD "passed, not merged: $why"
