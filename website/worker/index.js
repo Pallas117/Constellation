@@ -79,8 +79,8 @@ async function readAll(env, ctx, request) {
 }
 
 // The canonical origin. Plain HTTP and www on the custom domain redirect here (301) in the Worker itself, so the
-// site does not depend on the dashboard's "Always Use HTTPS" toggle. The workers.dev preview and local dev keep
-// their own host, so the smoke check and dev.mjs still work.
+// site does not depend on the dashboard's "Always Use HTTPS" toggle. Local dev keeps its own host, so the smoke check
+// and dev.mjs still work (the Worker has no workers.dev host: workers_dev is false in wrangler.jsonc, VC-016).
 export const CANONICAL_HOST = "lightbound.space";
 export function canonicalRedirect(url) {
   const host = url.hostname;
