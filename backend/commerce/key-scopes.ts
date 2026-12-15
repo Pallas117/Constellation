@@ -20,6 +20,12 @@ export const DATA_API_SCOPES: Readonly<Record<string, KeyScope>> = {
   "POST /data/trust/records": "records:read",
 };
 
+/**
+ * Scopes a new key may be given: only those a route uses. A reserved scope (ingest:write until GAU-298)
+ * is refused, so no key made today gains access when its first route ships.
+ */
+export const GRANTABLE_SCOPES: readonly KeyScope[] = KEY_SCOPES.filter((s) => Object.values(DATA_API_SCOPES).includes(s));
+
 const matchers = Object.entries(DATA_API_SCOPES).map(([route, scope]) => {
   const [method, path] = route.split(" ");
   const pattern = path
@@ -49,10 +55,10 @@ export function parseKeyOptions(value: unknown): KeyOptions | { error: string } 
   if (!Number.isInteger(v.expiresInDays) || (v.expiresInDays as number) < 1 || (v.expiresInDays as number) > MAX_KEY_DAYS) {
     return { error: `expiresInDays is required: a whole number from 1 to ${MAX_KEY_DAYS}` };
   }
-  if (!Array.isArray(v.scopes) || v.scopes.length === 0 || !v.scopes.every(isScope)) {
-    return { error: `scopes is required: one or more of ${KEY_SCOPES.join(", ")}` };
+  if (!Array.isArray(v.scopes) || v.scopes.length === 0 || !v.scopes.every((s) => (GRANTABLE_SCOPES as readonly unknown[]).includes(s))) {
+    return { error: `scopes is required: one or more of ${GRANTABLE_SCOPES.join(", ")}` };
   }
-  return { expiresInDays: v.expiresInDays as number, scopes: KEY_SCOPES.filter((s) => (v.scopes as unknown[]).includes(s)) };
+  return { expiresInDays: v.expiresInDays as number, scopes: GRANTABLE_SCOPES.filter((s) => (v.scopes as unknown[]).includes(s)) };
 }
 
 /** Scopes as stored (space-separated). NULL means the key predates scopes. Unknown words are dropped. */

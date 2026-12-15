@@ -7,7 +7,7 @@ import test from "node:test";
 import Database from "better-sqlite3";
 import express, { type Router } from "express";
 import type { AuthenticatedRequest } from "../auth.js";
-import { DATA_API_SCOPES, KEY_SCOPES, MAX_KEY_DAYS, type KeyScope } from "./key-scopes.js";
+import { DATA_API_SCOPES, GRANTABLE_SCOPES, KEY_SCOPES, MAX_KEY_DAYS, type KeyScope } from "./key-scopes.js";
 import { createDataApiRouter, createOrgRouter, type DataProvider } from "./routers.js";
 import { CommerceStore, type ApiKeyInfo } from "./store.js";
 
@@ -90,6 +90,9 @@ test("api keys: a key cannot be created without an expiry or with an unknown sco
     { scopes: "data:read", expiresInDays: 90 },
     { scopes: ["admin"], expiresInDays: 90 },
     { scopes: ["data:read", "admin"], expiresInDays: 90 },
+    // Known but reserved: no route uses it, so a key made today must not gain write access when one does (GAU-298).
+    { scopes: ["ingest:write"], expiresInDays: 90 },
+    { scopes: ["data:read", "ingest:write"], expiresInDays: 90 },
   ]) {
     assert.throws(make(bad), /expiresInDays|scopes/, JSON.stringify(bad));
   }
@@ -99,7 +102,7 @@ test("api keys: a key cannot be created without an expiry or with an unknown sco
     const o = s.createOrg("Route Co", "pilot");
     s.addMember(o.id, "alice");
     const post = (body: unknown) => fetch(`${base}/orgs/${o.id}/keys`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    for (const bad of [{ name: "ci" }, { name: "ci", scopes: ["data:read"] }, { name: "ci", scopes: ["admin"], expiresInDays: 90 }]) {
+    for (const bad of [{ name: "ci" }, { name: "ci", scopes: ["data:read"] }, { name: "ci", scopes: ["admin"], expiresInDays: 90 }, { name: "ci", scopes: ["ingest:write"], expiresInDays: 90 }]) {
       const res = await post(bad);
       assert.equal(res.status, 400, JSON.stringify(bad));
       assert.match(((await res.json()) as { error: string }).error, /expiresInDays|scopes/);
@@ -116,7 +119,7 @@ test("api keys: a key cannot be created without an expiry or with an unknown sco
 test("api keys: an expired key is refused with 401 on every /api/v1 route", async () => {
   await withApi(async (call, store, clock) => {
     const org = store.createOrg("xOrbita", "pilot");
-    const { key } = store.createKey(org.id, "k", "u", { scopes: [...KEY_SCOPES], expiresInDays: 1 }, new Date(T0));
+    const { key } = store.createKey(org.id, "k", "u", { scopes: [...GRANTABLE_SCOPES], expiresInDays: 1 }, new Date(T0));
     clock.t = T0 + DAY - 1;
     for (const route of registeredRoutes()) assert.notEqual((await call(route, key)).status, 401, `${route} just before expiry`);
     clock.t = T0 + DAY;
@@ -143,7 +146,7 @@ test("api keys: deny by default, every /api/v1 route names a known scope", () =>
 
 test("api keys: a route missing from the scope table is refused before its handler runs", async () => {
   const store = new CommerceStore(":memory:");
-  const { key } = store.createKey(store.createOrg("xOrbita", "pilot").id, "k", "u", { scopes: [...KEY_SCOPES], expiresInDays: 30 });
+  const { key } = store.createKey(store.createOrg("xOrbita", "pilot").id, "k", "u", { scopes: [...GRANTABLE_SCOPES], expiresInDays: 30 });
   const router = createDataApiRouter(store, data);
   let ran = false;
   router.get("/data/new-route", (_req, res) => {
@@ -166,7 +169,7 @@ test("api keys: each route refuses a key that has every scope except the one it 
   await withApi(async (call, store) => {
     const org = store.createOrg("xOrbita", "pilot");
     for (const [route, needed] of Object.entries(DATA_API_SCOPES)) {
-      const without = store.createKey(org.id, "without", "u", { scopes: KEY_SCOPES.filter((s) => s !== needed), expiresInDays: 30 }).key;
+      const without = store.createKey(org.id, "without", "u", { scopes: GRANTABLE_SCOPES.filter((s) => s !== needed), expiresInDays: 30 }).key;
       const only = store.createKey(org.id, "only", "u", { scopes: [needed], expiresInDays: 30 }).key;
       const refused = await call(route, without);
       assert.equal(refused.status, 403, `${route} without ${needed}`);

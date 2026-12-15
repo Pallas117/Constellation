@@ -914,7 +914,12 @@
       "KeyScope": {
         "type": "string",
         "enum": ["data:read", "records:read", "ingest:write"],
-        "description": "`data:read`: space-weather points and source status. `records:read`: score inferences and get their trust records. `ingest:write`: reserved for log upload; no route uses it yet."
+        "description": "`data:read`: space-weather points and source status. `records:read`: score inferences and get their trust records; each call also writes issued-record rows, which are metered. `ingest:write`: reserved for log upload; no route uses it yet, so no key can be given it."
+      },
+      "GrantableKeyScope": {
+        "type": "string",
+        "enum": ["data:read", "records:read"],
+        "description": "Scopes a new key may be given: those a route uses today. See KeyScope."
       },
       "CreateKeyRequest": {
         "type": "object",
@@ -922,7 +927,7 @@
         "properties": {
           "name": { "type": "string", "description": "A label for the key; trimmed and cut to 80 characters. Empty or missing: \"API key\"." },
           "expiresInDays": { "type": "integer", "minimum": 1, "maximum": 365, "description": "Days until the key stops working" },
-          "scopes": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/KeyScope" } }
+          "scopes": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/GrantableKeyScope" } }
         }
       },
       "CreatedKey": {

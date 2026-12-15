@@ -10,7 +10,7 @@ import { EnvironmentHistory } from "../trust/environment.js";
 import { PROFILE_LIBRARY_VERSION, PROFILES } from "../trust/profiles.js";
 import { buildTrustRecord, MAX_OUTPUT_BYTES, TRUST_RECORD_SCHEMA } from "../trust/record.js";
 import { upsetRiskField } from "../trust/upset.js";
-import { KEY_SCOPES, MAX_KEY_DAYS, scopeFor } from "./key-scopes.js";
+import { GRANTABLE_SCOPES, KEY_SCOPES, MAX_KEY_DAYS, scopeFor } from "./key-scopes.js";
 import { PLANS } from "./plans.js";
 import { createDataApiRouter, createOrgRouter, MAX_TRUST_BATCH, type DataProvider } from "./routers.js";
 import { CommerceStore } from "./store.js";
@@ -194,6 +194,7 @@ test("openapi: organisation, key and usage schemas match the store and plans", (
   store.recordUse(info.id, "GET /api/v1/data/sources/status", new Date("2026-01-01T00:00:00.000Z"));
   const [row] = store.usage(org.id, "2026-01-01", "2026-01-01");
   assert.deepEqual(schemas.KeyScope.enum, [...KEY_SCOPES]);
+  assert.deepEqual(schemas.GrantableKeyScope.enum, [...GRANTABLE_SCOPES]);
   assert.equal(schemas.CreateKeyRequest.properties.expiresInDays.maximum, MAX_KEY_DAYS);
   assert.deepEqual([...schemas.Org.required].sort(), keys(org));
   assert.deepEqual([...schemas.ApiKeyInfo.required].sort(), keys(info));
