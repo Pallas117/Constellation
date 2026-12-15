@@ -2446,27 +2446,38 @@ train_review_head() { # train_review_head <file>: prints the 40-hex head a revie
   [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
   echo "$h"
 }
-train_net_patch() { # train_net_patch <repo> <sha>: a hash of the sha's exact change against main (whitespace counts;
-  # only blob ids and hunk line numbers are dropped, so a clean merge of main elsewhere keeps it). 1 when empty
-  local base d; base=$(git --git-dir="$1" merge-base refs/remotes/origin/main "$2" 2>/dev/null) || return 1
-  d=$(git --git-dir="$1" diff --no-renames --no-ext-diff --no-color --binary "$base" "$2" 2>/dev/null) || return 1
-  [ -n "$d" ] || return 1
-  printf '%s\n' "$d" | sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d; s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/@@/' | git hash-object --stdin
+train_reviewed_lineage() { # train_reviewed_lineage <repo> <reviewed> <sha>: 0 when sha IS the reviewed commit, or the
+  # reviewed commit plus only clean merges of main: every commit after it that main doesn't hold is a two-parent merge
+  # whose first parent is the reviewed commit (or an earlier such merge), whose second parent is on main, and whose
+  # tree is exactly what `git merge-tree` makes of the two. Commits and trees, never diff text (reviews of #439).
+  local g=(git --git-dir="$1") c p1 p2 extra t ok
+  [ "$2" = "$3" ] && return 0
+  "${g[@]}" merge-base --is-ancestor "$2" "$3" 2>/dev/null || return 1
+  ok=" $2 "
+  while read -r c; do
+    [ -n "$c" ] || continue
+    read -r p1 p2 extra < <("${g[@]}" rev-list --parents -n 1 "$c" | cut -d' ' -f2-) || return 1
+    [ -n "$p2" ] && [ -z "$extra" ] || return 1
+    [[ "$ok" == *" $p1 "* ]] || return 1
+    "${g[@]}" merge-base --is-ancestor "$p2" refs/remotes/origin/main 2>/dev/null || return 1
+    t=$("${g[@]}" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    [ "${t%%$'\n'*}" = "$("${g[@]}" rev-parse "$c^{tree}")" ] || return 1
+    ok="$ok$c "
+  done < <("${g[@]}" rev-list --reverse --topo-order "$3" "^$2" ^refs/remotes/origin/main)
+  [[ "$ok" == *" $3 "* ]]
 }
 train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review approves this exact change
   # Review of #439 (15 Dec 2026): file times and commit dates prove nothing. The newest review must be a single-PR file
-  # (pr-review-<pr>-<date>…), recommend approve and name the head it read; that head's change against main must be the
-  # same exact change as the sha's, whitespace included (a clean merge of main keeps it; a later commit, a re-indent, or
-  # code added in a merge changes it).
-  local best rec head a b
+  # (pr-review-<pr>-<date>…), recommend approve and name the head it read; the sha must be that commit, or it plus only
+  # clean merges of main (train_reviewed_lineage). Any other commit, re-indent or code added in a merge holds.
+  local best rec head
   best=$(train_review_newest "$1") || return 1
   [[ "${best##*/}" =~ ^pr-review-([0-9]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
   rec=$(train_review_rec "$best") || return 1
   [[ "$rec" == approve* ]] || return 1
   head=$(train_review_head "$best") || return 1
   git --git-dir="$3" cat-file -e "$head^{commit}" 2>/dev/null || return 1
-  a=$(train_net_patch "$3" "$head") && b=$(train_net_patch "$3" "$2") || return 1
-  [ -n "$a" ] && [ "$a" = "$b" ]
+  train_reviewed_lineage "$3" "$head" "$2"
 }
 train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
   local why
