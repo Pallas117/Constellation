@@ -480,15 +480,20 @@ Each deploy, from a clean checkout of the exact commit whose gates passed (`npm 
 ```bash
 cd website
 npx wrangler@4 deploy --var SOURCE_SHA:$(git rev-parse HEAD)
-npm run smoke:website -- https://lightbound-site.<account>.workers.dev $(git rev-parse HEAD)
+npm run smoke:website -- $(git rev-parse HEAD)   # defaults to https://lightbound.space
 ```
+
+The Worker answers only on its routes (`lightbound.space` and `www.lightbound.space/*`): `workers_dev` and
+`preview_urls` are `false` in `wrangler.jsonc` (VC-016), so there is no `*.workers.dev` host or per-version preview
+URL outside the custom domain's Access application and dashboard rules. Smoke-check a local preview first
+(`RELEASE=public npm run site:dev:offline`, then `npm run smoke:website -- http://127.0.0.1:8788`).
 
 `smoke:website` checks every public page and its security headers, the 404s, the email routes, the feeds,
 and that `/api/health` names the commit you meant to deploy. The first visit after a deploy fetches the feeds
 once; after that the cron runs every minute (space weather every 2 minutes; the slower feeds when they are due).
 
 **Then lightbound.space** (the DNS change, so only with Josh's go-ahead):
-1. Uncomment `routes` in `wrangler.jsonc`, deploy again, and run the smoke check against `https://lightbound.space`.
+1. `routes` in `wrangler.jsonc` serve `lightbound.space` (done); the smoke check runs against `https://lightbound.space`.
    This adds proxied A/AAAA records only; the Google Workspace MX records stay as they are.
 2. In the dashboard:
    - SSL/TLS > Edge Certificates: **Always Use HTTPS** on. The smoke check tests the redirect.
