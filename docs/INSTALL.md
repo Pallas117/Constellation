@@ -151,9 +151,13 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
    id; `npm run org -- list` shows all).
 2. Each person signs in once, then the admin adds them: `npm run org -- add-member <org-id> <email>`.
 3. A member creates a key in the web app at `/account/api`, or with `POST /api/orgs/{orgId}/keys`.
+   Every key needs an expiry (`expiresInDays`, 1 to 365) and at least one scope: `data:read` (space
+   weather) or `records:read` (trust records). Give each system its own key with only what it uses.
    The key is shown once; Gauss keeps only its SHA-256. Put it in your secret manager.
+   Keys made before expiry existed keep working with both scopes; replace and revoke them when you can.
 4. Calls send `Authorization: Bearer gk_…`. Revoke a key in the same page or with
    `DELETE /api/orgs/{orgId}/keys/{keyId}`; it stops working at once.
+   An expired or revoked key gets 401; a key without the route's scope gets 403.
 
 Metering, as the code does it: every successful (`status < 400`) `/api/v1` call is counted per UTC
 day, key and route (`GET /api/orgs/{orgId}/usage`, or `npm run org -- usage <org-id> [YYYY-MM]`).

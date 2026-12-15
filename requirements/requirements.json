@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2734,6 +2734,26 @@
       "owner": "Josh",
       "verifiedBy": [
         "auth backup: a copy and a restore hold no OAuth provider token, and work when the account table has no token columns"
+      ]
+    },
+    {
+      "id": "REQ-SEC-031",
+      "title": "API keys expire and carry least-privilege scopes",
+      "statement": "Every organisation API key created shall have an expiry of at most 365 days and one or more known scopes; /api/v1 shall refuse an expired or revoked key with 401 on its next request and, with 403, any route the key has no scope for or that names no scope. Keys created before this requirement shall keep the read scopes they had, without a cut-off.",
+      "rationale": "A leaked key must stop working and must not reach more than it was made for, before customer data is stored. No cut-off for existing keys: Josh, 15 Dec 2026 (GAU-296).",
+      "parent": "GAU-296",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "api keys: a key cannot be created without an expiry or with an unknown scope",
+        "api keys: an expired key is refused with 401 on every /api/v1 route",
+        "api keys: a revoked key is refused on the next request",
+        "api keys: deny by default, every /api/v1 route names a known scope",
+        "api keys: a route missing from the scope table is refused before its handler runs",
+        "api keys: each route refuses a key that has every scope except the one it needs",
+        "api keys: HEAD, a trailing slash and upper case need the same scope as the route they reach",
+        "api keys: keys made before expiry and scopes keep working with read scopes and no cut-off",
+        "api keys: the plain key is never stored or logged"
       ]
     }
   ]

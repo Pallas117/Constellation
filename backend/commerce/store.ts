@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parseKeyOptions, readScopes, type KeyOptions, type KeyScope } from "./key-scopes.js";
 import { isPlan, type Plan } from "./plans.js";
 
 export interface Org {
@@ -21,6 +22,9 @@ export interface ApiKeyInfo {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Null only for keys made before expiry existed (GAU-296): those have no cut-off. */
+  expiresAt: string | null;
+  scopes: KeyScope[];
 }
 
 export type PilotInterest = "data-api" | "connectivity" | "both";
@@ -77,7 +81,7 @@ export class CommerceStore {
       CREATE TABLE IF NOT EXISTS api_keys (
         id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), name TEXT NOT NULL,
         prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT);
+        created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT, expires_at TEXT, scopes TEXT);
       CREATE TABLE IF NOT EXISTS pilot_requests (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, company TEXT NOT NULL,
         interest TEXT NOT NULL, use_case TEXT NOT NULL, ip_hash TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -99,6 +103,21 @@ export class CommerceStore {
       CREATE TRIGGER IF NOT EXISTS trust_issued_no_delete BEFORE DELETE ON trust_issued
         BEGIN SELECT RAISE(ABORT, 'trust_issued is append-only'); END;
     `);
+    this.migrate();
+  }
+
+  /**
+   * Adds expiry and scopes to an api_keys table made before GAU-296. Old rows keep NULL in both:
+   * no cut-off (Josh, 15 Dec 2026) and the read scopes they already had (readScopes). Only added
+   * columns, so the previous release still runs on the same file after a rollback (it ignores them).
+   */
+  private migrate(): void {
+    this.db
+      .transaction(() => {
+        const have = new Set((this.db.pragma("table_info(api_keys)") as Array<{ name: string }>).map((c) => c.name));
+        for (const column of ["expires_at", "scopes"]) if (!have.has(column)) this.db.exec(`ALTER TABLE api_keys ADD COLUMN ${column} TEXT`);
+      })
+      .immediate();
   }
 
   // ---- organisations ----
@@ -146,8 +165,10 @@ export class CommerceStore {
 
   // ---- API keys ----
 
-  /** Returns the plain key exactly once; only its hash is stored. */
-  createKey(orgId: string, name: string, createdBy: string): { key: string; info: ApiKeyInfo } {
+  /** Returns the plain key exactly once; only its hash is stored. Throws without a valid expiry and scopes. */
+  createKey(orgId: string, name: string, createdBy: string, options: KeyOptions, at = new Date()): { key: string; info: ApiKeyInfo } {
+    const parsed = parseKeyOptions(options);
+    if ("error" in parsed) throw new Error(parsed.error);
     const id = randomUUID();
     const prefix = randomBytes(4).toString("hex");
     const key = `gk_${prefix}_${randomBytes(32).toString("base64url")}`;
@@ -157,20 +178,22 @@ export class CommerceStore {
       name: name.trim().slice(0, 80) || "API key",
       prefix: `gk_${prefix}`,
       createdBy,
-      createdAt: nowIso(),
+      createdAt: at.toISOString(),
       lastUsedAt: null,
       revokedAt: null,
+      expiresAt: new Date(at.getTime() + parsed.expiresInDays * 24 * 60 * 60 * 1000).toISOString(),
+      scopes: parsed.scopes,
     };
     this.db
-      .prepare("INSERT INTO api_keys (id, org_id, name, prefix, key_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, orgId, info.name, info.prefix, hash(key), createdBy, info.createdAt);
+      .prepare("INSERT INTO api_keys (id, org_id, name, prefix, key_hash, created_by, created_at, expires_at, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, orgId, info.name, info.prefix, hash(key), createdBy, info.createdAt, info.expiresAt, info.scopes.join(" "));
     return { key, info };
   }
 
   listKeys(orgId: string): ApiKeyInfo[] {
     return (
       this.db
-        .prepare("SELECT id, org_id, name, prefix, created_by, created_at, last_used_at, revoked_at FROM api_keys WHERE org_id = ? ORDER BY created_at, rowid")
+        .prepare("SELECT id, org_id, name, prefix, created_by, created_at, last_used_at, revoked_at, expires_at, scopes FROM api_keys WHERE org_id = ? ORDER BY created_at, rowid")
         .all(orgId) as Array<Record<string, string | null>>
     ).map((r) => ({
       id: r.id!,
@@ -181,6 +204,8 @@ export class CommerceStore {
       createdAt: r.created_at!,
       lastUsedAt: r.last_used_at,
       revokedAt: r.revoked_at,
+      expiresAt: r.expires_at,
+      scopes: readScopes(r.scopes),
     }));
   }
 
@@ -190,14 +215,14 @@ export class CommerceStore {
     );
   }
 
-  /** The active key and its organisation, or undefined for unknown/revoked keys. */
-  resolveKey(raw: string): { keyId: string; org: Org } | undefined {
+  /** The active key, its organisation and scopes, or undefined for unknown, revoked or expired keys. Read on every call, never cached. */
+  resolveKey(raw: string, at = new Date()): { keyId: string; org: Org; scopes: KeyScope[] } | undefined {
     if (!/^gk_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/.test(raw)) return undefined;
-    const row = this.db.prepare("SELECT id, org_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL").get(hash(raw)) as
-      | { id: string; org_id: string }
+    const row = this.db.prepare("SELECT id, org_id, scopes FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)").get(hash(raw), at.toISOString()) as
+      | { id: string; org_id: string; scopes: string | null }
       | undefined;
     const org = row ? this.getOrg(row.org_id) : undefined;
-    return row && org ? { keyId: row.id, org } : undefined;
+    return row && org ? { keyId: row.id, org, scopes: readScopes(row.scopes) } : undefined;
   }
 
   // ---- pilot requests (leads from the public landing page) ----
