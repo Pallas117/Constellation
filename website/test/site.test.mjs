@@ -656,6 +656,26 @@ test("public release: the config holds only what the public pages need, and keep
   ], "lightbound.space is the main site; www reaches the Worker, which redirects it to the apex");
 });
 
+// VC-016: the Worker answers only on its lightbound.space routes. On *.workers.dev or a preview URL it would sit outside
+// the custom domain's Access application and dashboard rules, so both are off in every release, and the smoke check
+// defaults to the custom domain instead of a workers.dev host.
+test("routes only: no workers.dev or preview URLs in either release, and the smoke check defaults to lightbound.space", () => {
+  const parse = (raw) => JSON.parse(raw.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
+  const o = { data: "0123456789abcdef0123456789abcdef", team: "example.cloudflareaccess.com", aud: "ab".repeat(32) };
+  const base = configFor(WRANGLER_RAW, "public");
+  for (const [release, config] of [["committed", WRANGLER], ["public", parse(base)], ["full", parse(configFor(base, "full", o))]]) {
+    assert.equal(config.workers_dev, false, `${release}: workers_dev must be false (no *.workers.dev host)`);
+    assert.equal(config.preview_urls, false, `${release}: preview_urls must be false (no per-version preview hosts)`);
+  }
+  const apex = WRANGLER.routes.find((r) => r.custom_domain)?.pattern;
+  assert.equal(apex, "lightbound.space");
+  const smoke = readFileSync(join(pub, "..", "tools", "smoke.mjs"), "utf8");
+  const target = smoke.match(/^const DEFAULT_BASE = "([^"]+)";$/m)?.[1];
+  assert.ok(target, "smoke.mjs names its default target in DEFAULT_BASE");
+  assert.equal(target, `https://${apex}`, "the smoke check defaults to the production custom domain");
+  assert.doesNotMatch(smoke, /workers\.dev/, "the smoke check no longer targets or mentions workers.dev");
+});
+
 test("public release: public pages link to sign-in only inside <!--full--> blocks, which the Worker removes", () => {
   for (const [route, page] of Object.entries(html)) {
     if (route.startsWith("/app/") || route === "/argo/") continue;

@@ -242,7 +242,9 @@ Details are in the Argo README, and the tests are in `tools/argo/adaptive_test.g
 What the runs taught us, and what changed because of them:
 - **A bundle's source must be the node ID.** Receipts didn't match until it was (RFC 9171 §4.3.1).
 - **A ground station on the mule path never learned the sender's key.** Carried folders now include the exporter's
-  public key, pinned only for a device not pinned yet.
+  public key. Since VC-015 (Dec 2026) it is never pinned from the folder, because the carrier could swap it: import
+  reports the device and its code and holds its bundles until the operator checks the code with the owner and runs
+  `argo keys trust DEVICE DIR CODE`.
 - **Re-importing the same stick queued a second receipt.** Now one is in flight per bundle.
 - **Idle ticks rewrote the state file with a full fsync every minute.** That was mostly from a "last OK" timestamp.
   Path health now changes only on an up/down transition, and an unchanged state isn't written. The simulation went
@@ -362,7 +364,7 @@ Thresholds against a real hostel log; radio airtime and range with real Meshtast
 |---|---|---|
 | Hub operator or anyone who breaches it | See who sends to whom, when, and how much; delay or drop bundles (the sender sees "picked up" never turn into "confirmed", and re-sends if the hub says "unknown") | Read or alter content; forge a sender or a receipt; move a ciphertext into another bundle |
 | Network on the path | Same as the hub, minus mailbox contents (traffic is inside the tailnet) | As above |
-| Carrier of a mule drive | Copy, drop or delay bundles | Read or alter them |
+| Carrier of a mule drive | Copy, drop or delay bundles; offer a wrong key for a device not pinned yet (reported, never pinned) | Read or alter them; get a key trusted without the operator checking its code (VC-015); make the importer read past 2 MiB per bundle or follow a symlink |
 | Holder of a stolen device token | Upload as that device (receivers refuse anything not signed with its key); publish keys for it **only if it never published any** | Replace an already published key (409); read anyone's files |
 | Compromised hub on first contact | Offer a wrong key for a device nobody has pinned yet (trust on first use) | Change a pinned key silently: Argo alerts and keeps the old one. Mitigation: compare fingerprints out of band |
 | Either device of a linked pair | Make bundles that look as if the other device sent them to it (it holds the pair's key) | Show them to anyone else as proof: link bundles carry no signature; use one to or from a third device |
