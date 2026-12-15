@@ -234,7 +234,7 @@ id" "logs -1" "../bin/sh"; do
   SSH_ORIGINAL_COMMAND="$r" bash "$RC" >/dev/null 2>&1; [ $? = 2 ] || bad=1
 done
 [ "$bad" = 0 ]; expect "hub read-only command refuses shell syntax, unknown verbs and extra arguments before running anything" $?
-SSH_ORIGINAL_COMMAND=help bash "$RC" 2>/dev/null | grep -q 'status | logs'; expect "hub read-only command lists its fixed checks" $?
+out=$(SSH_ORIGINAL_COMMAND=help bash "$RC" 2>/dev/null); grep -q 'status | logs' <<<"$out"; expect "hub read-only command lists its fixed checks" $?
 bad=0
 for a in "" abc 0 2001 "5 6" "-5"; do bash "$RL" $a >/dev/null 2>&1; [ $? = 2 ] || bad=1; done
 [ "$bad" = 0 ]; expect "hub read-only log helper takes exactly one line count from 1 to 2000" $?
