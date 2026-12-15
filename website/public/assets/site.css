@@ -84,11 +84,17 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
 /* The film is decoration: taps go through it. Safari draws a start-playback button on a <video> it won't autoplay
    (Low Power Mode) and the pseudo-elements below no longer hide it (Josh, 10 Dec 2026), so WebKit (the only engine with
    hanging-punctuation) never shows the <video>: it shows the still. (An MP4 in the <picture> broke to a "?" in Low Power
-   Mode; only image types go there. An animated AVIF could bring motion back to Safari later.)
+   Mode; only image types go there.)
    Until a frame paints, the image box shows the still, so there is no flash. */
 .hero .film{pointer-events:none}
 .hero .poster{background:#050505 url(media/blackhole-poster.jpg) 50% 50%/cover no-repeat}
 @supports (hanging-punctuation:first){.hero .film{display:none}}
+/* Safari's motion: the film as an animated AVIF (website/tools/make_hero_avif.py), painted as a background over the still. Not a
+   <video>, so no play button; not an <img> source, so no broken-image "?": if it can't be decoded, the still under it shows.
+   The <img>'s own picture is moved out of its box so the background is what you see. Other engines never fetch it. */
+@supports (hanging-punctuation:first){@media (prefers-reduced-motion:no-preference){
+  .hero .poster{object-position:-9999px 0;background-image:url(media/blackhole-960.avif),url(media/blackhole-poster.jpg)}
+}}
 .hero .film::-webkit-media-controls-start-playback-button{display:none!important;-webkit-appearance:none}
 .hero .film::-webkit-media-controls-overlay-play-button{display:none!important}
 .hero .film::-webkit-media-controls{display:none!important}

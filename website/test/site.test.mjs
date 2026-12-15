@@ -113,6 +113,21 @@ test("landing film: never a play button or broken image; WebKit shows the still,
   assert.match(home, /<link rel="preload" href="\/assets\/media\/blackhole-poster\.jpg" as="image" fetchpriority="high">/);
 });
 
+// Safari gets its motion back (Josh, 15 Dec 2026) as an animated AVIF painted as a CSS background over the still: no <video>, so no
+// play button; not an <img> source, so nothing can draw a broken-image "?". A browser that can't decode it paints the still below it.
+test("landing film in Safari: an animated AVIF background over the still, never for reduced motion or other engines", () => {
+  const css = read("assets/site.css");
+  const rule = css.match(/@supports \(hanging-punctuation:first\)\{@media \(prefers-reduced-motion:no-preference\)\{\n([\s\S]*?)\n\}\}/)?.[1];
+  assert.ok(rule, "scoped to WebKit and to people who haven't asked for reduced motion");
+  assert.match(rule, /background-image:url\(media\/blackhole-960\.avif\),url\(media\/blackhole-poster\.jpg\)/, "the still is the layer underneath");
+  assert.match(rule, /object-position:-9999px 0/, "the <img>'s own still is moved out of its box so the background shows");
+  assert.equal((css.match(/blackhole-960\.avif/g) || []).length, 1, "nowhere else: other engines never download it");
+  assert.doesNotMatch(html["/"], /\.avif/, "not in the HTML: a <picture> source would be fetched by every engine and can break");
+  const avif = readFileSync(join(pub, "assets/media/blackhole-960.avif"));
+  assert.equal(avif.toString("latin1", 4, 12), "ftypavis", "an AVIF image sequence, not a single frame");
+  assert.ok(avif.length < 120 * 1024, `AVIF is ${avif.length} bytes`);
+});
+
 test("landing film on phones: soft-edged hole, slogan on screen, no play button, hidden once covered", () => {
   const css = read("assets/site.css");
   const portrait = css.match(/@media \(max-aspect-ratio:1\/1\)\{\n[\s\S]*?\n\}/)[0];
@@ -462,7 +477,10 @@ test("budgets: first view under 200 KB before the film; film under 300 KB; whole
   assert.ok(size("assets/media/blackhole-720p.mp4") < 300 * 1024, "film too big");
   // Share cards (assets/media/share/) are fetched by social sites, never by a visitor's browser: they have their own cap below.
   const shareDir = join(pub, "assets", "media", "share");
-  const total = walk(pub).filter((f) => !f.startsWith(shareDir)).reduce((n, f) => n + statSync(f).size, 0);
+  // A visitor gets the film or Safari's AVIF of it, never both: count the larger (the film), and keep the AVIF the smaller one.
+  const safariFilm = join(pub, "assets", "media", "blackhole-960.avif");
+  assert.ok(statSync(safariFilm).size < size("assets/media/blackhole-720p.mp4"), "Safari's film must stay the lighter one");
+  const total = walk(pub).filter((f) => !f.startsWith(shareDir) && f !== safariFilm).reduce((n, f) => n + statSync(f).size, 0);
   assert.ok(total < 1024 * 1024, `site is ${total} bytes`);
 });
 
