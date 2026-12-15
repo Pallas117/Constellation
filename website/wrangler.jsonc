@@ -32,9 +32,12 @@
   },
   // One optional secret in a public release: LL2_API_KEY (`npx wrangler@4 secret put LL2_API_KEY`; README, "Launch").
   // SOURCE_SHA is set at deploy time (README, "Launch"), so /api/health names the commit.
-  "observability": { "enabled": true }
-  // When the workers.dev preview passes the smoke check, uncomment to serve lightbound.space (adds proxied A/AAAA
-  // records only; the Google Workspace MX records are not touched). Needs Josh's go-ahead: it's the DNS change.
+  "observability": { "enabled": true },
+  // VC-016: answer only on the routes below. No *.workers.dev host and no per-version preview URLs: those would sit
+  // outside lightbound.space's Access application and dashboard rules. Smoke-check the custom domain after a deploy.
+  "workers_dev": false,
+  "preview_urls": false
+  // lightbound.space is the custom domain (proxied A/AAAA records only; the Google Workspace MX records are not touched).
   // www: a plain route on the proxied `AAAA www 100::` record (Josh, 2026-12-10); the Worker 301s it to the apex
   // keeping path and query. Not a custom domain: that would fight the existing www record (code 100117).
   ,"routes": [
