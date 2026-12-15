@@ -156,7 +156,7 @@ fi
 
 # --- 4. Go (only to build Argo; stays out of PATH for the service) --------------------
 say "4/9 Go toolchain for Argo"
-GO_VER=1.26.10
+GO_VER=1.26.12
 if [ -f "$HERE/../../../tools/argo/go.mod" ]; then
   GO_VER=$(awk '$1=="toolchain"{sub(/^go/,"",$2); print $2}' "$HERE/../../../tools/argo/go.mod")
 fi
