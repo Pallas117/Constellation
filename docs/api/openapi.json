@@ -880,12 +880,13 @@
       },
       "Org": {
         "type": "object",
-        "required": ["id", "name", "plan", "createdAt"],
+        "required": ["id", "name", "plan", "createdAt", "endsOn"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "name": { "type": "string" },
           "plan": { "$ref": "#/components/schemas/Plan" },
-          "createdAt": { "type": "string", "format": "date-time" }
+          "createdAt": { "type": "string", "format": "date-time" },
+          "endsOn": { "type": ["string", "null"], "format": "date", "description": "Last day (UTC) of the pilot or contract, set by an admin. Stored logs and results are deleted 30 days after it. Null: not set, and no logs can be stored." }
         }
       },
       "ApiKeyInfo": {
