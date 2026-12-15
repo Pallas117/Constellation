@@ -51,16 +51,27 @@ func TestRelayCommandsCarryAFileWithoutAHub(t *testing.T) {
 		t.Fatalf("keys list = %q", out)
 	}
 
-	// Bob's key reaches Alice in a carried folder; she trusts it on first sight.
+	// Bob's key reaches Alice in a carried folder. It is never trusted by itself (VC-015):
+	// she checks the code with Bob and trusts it.
 	toAlice := filepath.Join(t.TempDir(), "to-alice")
 	if out := bob.must("mule", "export", toAlice); !strings.Contains(out, "wrote 0 bundles") {
 		t.Fatalf("bob export = %q", out)
 	}
-	if out := alice.must("mule", "import", toAlice); !strings.Contains(out, "trusted new key") || !strings.Contains(out, "bob ") {
+	bobCode := strings.TrimSpace(strings.TrimPrefix(strings.SplitN(bob.must("keys"), "\n", 2)[0], "bob"))
+	if out := alice.must("mule", "import", toAlice); !strings.Contains(out, "not trusted yet") || !strings.Contains(out, "bob, code "+bobCode) || !strings.Contains(out, "argo keys trust bob") {
 		t.Fatalf("alice import = %q", out)
 	}
+	if out := alice.must("keys", "list"); !strings.Contains(out, "no other devices trusted yet") {
+		t.Fatalf("a carried folder was trusted by itself: %q", out)
+	}
+	if _, err := alice.run("keys", "trust", "bob", toAlice, "0000"); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("wrong code: %v", err)
+	}
+	if out := alice.must("keys", "trust", "bob", toAlice, bobCode); !strings.Contains(out, "now trusting bob "+bobCode) {
+		t.Fatalf("trust = %q", out)
+	}
 	if out := alice.must("keys", "list"); !strings.HasPrefix(out, "bob ") {
-		t.Fatalf("keys list after import = %q", out)
+		t.Fatalf("keys list after trust = %q", out)
 	}
 
 	// Alice sends; with no hub the bundle waits for a carrier.
@@ -82,6 +93,11 @@ func TestRelayCommandsCarryAFileWithoutAHub(t *testing.T) {
 	if out := bob.must("inbox"); !strings.Contains(out, "nothing received yet") {
 		t.Fatalf("bob inbox before = %q", out)
 	}
+	if out := bob.must("mule", "import", toBob); !strings.Contains(out, "received 0, confirmed 0, refused 0") || !strings.Contains(out, "held 2 bundles") {
+		t.Fatalf("bob import before trust = %q", out)
+	}
+	aliceCode := strings.TrimSpace(strings.TrimPrefix(strings.SplitN(alice.must("keys"), "\n", 2)[0], "alice"))
+	bob.must("keys", "trust", "alice", toBob, aliceCode)
 	if out := bob.must("mule", "import", toBob); !strings.Contains(out, "received 1, confirmed 0, refused 0") {
 		t.Fatalf("bob import = %q", out)
 	}
@@ -130,6 +146,7 @@ func TestRelayCommandErrorsSayWhatToDo(t *testing.T) {
 		{"sync", nil, "no Gauss hub configured"},
 		{"keys", []string{"publish"}, "no Gauss hub configured"},
 		{"keys", []string{"trust"}, "usage: argo keys trust"},
+		{"keys", []string{"trust", "bob", d.home}, "usage: argo keys trust"},
 		{"keys", []string{"bogus"}, "usage: argo keys"},
 		{"mule", []string{"export"}, "usage: argo mule"},
 		{"mule", []string{"carry", "x"}, "usage: argo mule"},
