@@ -39,6 +39,13 @@ fi
 [ "$1 $2" = "run test:ops" ] && [ "$mode" = opsfail ] && rc=1
 [ "$1 $2" = "run test:ops" ] && [ -s "$OPSSLEEP" ] && sleep "$(cat "$OPSSLEEP")"
 [ "$1 $2" = "run test:ui:gate" ] && [ "$mode" = uifail ] && rc=1
+# 16 Dec (review of #437): the UI gate and the VCRM need the packages npm ci installed; Node finds node_modules in the
+# folder or a parent, so a checkout with neither can't run them (playwright: not found, rc 127).
+[ "$1" = ci ] && mkdir -p node_modules
+if [ "$1 $2" = "run test:ui:gate" ] || [ "$1 $2" = "run verify" ]; then
+  p=$PWD; while [ ! -d "$p/node_modules" ] && [ "$p" != / ]; do p=$(dirname "$p"); done
+  [ -d "$p/node_modules" ] || { echo "sh: 1: playwright: not found"; echo "$(date +%s%N) $id end $* (127)" >>"$STUBLOG"; exit 127; }
+fi
 echo "$(date +%s%N) $id end $*" >>"$STUBLOG"
 exit $rc
 EOF

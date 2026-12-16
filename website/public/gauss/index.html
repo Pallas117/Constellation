@@ -45,40 +45,35 @@
     <img class="lockup vt-gauss" src="/assets/marks/gauss-aurora-horizontal-colour-dark-v2.svg" alt="Gauss Aurora" width="480" height="96">
     <p class="k">01_GAUSS · FLEET INTEGRATION</p>
     <h1 id="hero-h">Know which satellite data and onboard-AI outputs you can trust.</h1>
-    <p class="lead">Radiation and space weather can silently corrupt telemetry and AI results in orbit. A corrupted output looks the same as a good one. Gauss replays your telemetry and inference logs against the space environment they were produced in, and shows your ground team what held up, what didn't, and what is unknown.</p>
-    <p class="who"><strong>Built for</strong> mission-data, ground-segment and mission-operations teams, and onboard-AI and orbital-compute teams who need evidence, not dashboards. Fleet Integration is a ground-first mission-data assurance and protection layer.</p>
+    <p class="lead">A corrupted output looks the same as a good one. Gauss shows which held up, which didn&rsquo;t, and what is unknown.</p>
+    <p class="who"><strong>Built for</strong> mission-data, ground-segment and mission-operations teams, and onboard-AI and orbital-compute teams. Fleet Integration is a ground-first mission-data assurance and protection layer.</p>
     <p class="actions"><a class="btn" href="/gauss/apply/?plan=pilot">Start with a pilot</a> <a class="btn ghost" href="#replay">Watch a replay</a></p>
     <nav class="subnav" aria-label="On this page"><a href="#replay">Replay demo</a><a href="#how">How it works</a><a href="#plans">Plans and prices</a><a href="#fit">Where it fits</a><a href="#connectivity">Connectivity</a><a href="#team">Team</a><a href="#contact">Contact</a></nav>
+    <!--live:gauss-now--><!--/live:gauss-now-->
   </div>
 </section>
 
 <section id="replay" aria-labelledby="replay-h">
   <div class="wrap">
-    <div class="section-head"><div><p class="k">01_REPLAY</p><h2 id="replay-h">One storm, replayed record by record.</h2></div><span class="chip sim">Synthetic · screening evidence</span></div>
-    <p class="lead">An illustrative pass through a geomagnetic storm. Watch what Gauss does to each telemetry record and each onboard-AI output as conditions change.</p>
-    <figure class="replay-chart">
-      <svg viewBox="0 0 600 120" role="img" aria-labelledby="rc-t" preserveAspectRatio="none">
-        <title id="rc-t">Synthetic activity: the proton level (S) and the geomagnetic level (G) rise into a storm and recover</title>
-        <rect x="200" y="0" width="200" height="120" fill="#E7B14A" fill-opacity="0.08"/>
-        <line x1="0" y1="110" x2="600" y2="110" stroke="#252A2A" stroke-width="1"/>
-        <path d="M0 100 C60 98 90 96 120 92 S170 70 200 52 S260 12 300 10 S350 28 400 52 S470 86 520 96 S580 100 600 100 L600 110 L0 110 Z" fill="#E7B14A" fill-opacity="0.14"/>
-        <path d="M0 100 C60 98 90 96 120 92 S170 70 200 52 S260 12 300 10 S350 28 400 52 S470 86 520 96 S580 100 600 100" fill="none" stroke="#E7B14A" stroke-width="2" vector-effect="non-scaling-stroke"/>
-        <path d="M0 98 C50 96 80 90 110 80 S160 50 210 40 S280 24 330 30 S420 46 470 66 S560 94 600 98" fill="none" stroke="#F3F0E8" stroke-width="1.5" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/>
+    <div class="section-head"><div><p class="k">01_REPLAY</p><h2 id="replay-h">Seven answers. One storm.</h2></div><span class="chip sim">Made-up log · measured storm</span></div>
+    <figure class="flux">
+      <!--replay:chart--><svg class="wide" viewBox="0 0 960 380" role="img" aria-label="Protons measured by GOES, 02:00 to 06:00 UTC, 19 January 2026. They cross NOAA's S2 level at 04:40. Rows 1, 2 ran before it, rows 4, 6, 7 after. Rows 3 and 5 were sent back.">
+        <path d="M40.0 170.2L58.9 188.5L77.8 169.3L96.8 142.1L115.7 131.5L134.6 134.0L153.5 139.5L172.4 157.2L191.3 169.4L210.3 167.6L229.2 182.0L248.1 189.7L267.0 187.5L285.9 182.6L304.8 181.7L323.8 177.4L342.7 163.9L361.6 160.8L380.5 163.7L399.4 154.0L418.3 149.9L437.3 140.5L456.2 143.4L475.1 146.2L494.0 137.5L512.9 133.8L531.8 128.5L550.8 126.8L569.7 124.1L588.6 121.9L607.5 123.2L626.4 118.6L645.3 114.3L664.3 110.8L683.2 110.7L702.1 108.1L721.0 108.8L739.9 102.0L758.8 94.3L777.8 91.1L796.7 90.3L815.6 90.4L834.5 87.9L853.4 90.0L872.3 99.0L891.3 95.0L910.2 88.2L929.1 82.8L948.0 77.1" fill="none" stroke="#F3F0E8" stroke-width="2" stroke-linejoin="round"/><line x1="77.8" y1="188.5" x2="77.8" y2="306" stroke="#F3F0E8" stroke-opacity=".35"/><circle cx="77.8" cy="188.5" r="7" fill="#F3F0E8"/><text x="77.8" y="214.5" text-anchor="middle" class="num" fill="#F3F0E8">1</text><line x1="267.0" y1="189.7" x2="267.0" y2="306" stroke="#F3F0E8" stroke-opacity=".35"/><circle cx="267.0" cy="189.7" r="7" fill="#F3F0E8"/><text x="267.0" y="175.7" text-anchor="middle" class="num" fill="#F3F0E8">2</text><line x1="685.1" y1="110.8" x2="685.1" y2="306" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="685.1" cy="110.8" r="7" fill="#E7B14A"/><text x="685.1" y="136.8" text-anchor="middle" class="num" fill="#E7B14A">4</text><line x1="758.8" y1="102.0" x2="758.8" y2="306" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="758.8" cy="102.0" r="7" fill="#E7B14A"/><text x="758.8" y="88.0" text-anchor="middle" class="num" fill="#E7B14A">6</text><line x1="796.7" y1="91.1" x2="796.7" y2="306" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="796.7" cy="91.1" r="7" fill="#E7B14A"/><text x="796.7" y="117.1" text-anchor="middle" class="num" fill="#E7B14A">7</text><text x="267.0" y="362" text-anchor="middle" fill="var(--danger)">✕ 3</text><text x="948" y="362" text-anchor="end" fill="var(--danger)">✕ 5 when?</text>
+        <svg x="40" y="0" width="920" height="380"><g class="sweep"><rect width="960" height="380" fill="#050505"/><line y2="306" stroke="#E7B14A" stroke-width="2"/></g></svg>
+        <rect x="40" y="24" width="908" height="94.0" fill="#E7B14A" fill-opacity=".08"/><line x1="40" y1="118.0" x2="948" y2="118.0" stroke="#E7B14A" stroke-dasharray="5 5"/>
+        <text x="48" y="42" fill="#E7B14A">S2 storm</text><text x="34" y="122.0" text-anchor="end" fill="#87938E">100</text><text x="34" y="306" text-anchor="end" fill="#87938E">10</text>
+        <line x1="40" y1="306" x2="948" y2="306" stroke="#252A2A"/><text x="40.0" y="328" text-anchor="start" fill="#87938E">02:00</text><text x="267.0" y="328" text-anchor="middle" fill="#87938E">03:00</text><text x="494.0" y="328" text-anchor="middle" fill="#87938E">04:00</text><text x="721.0" y="328" text-anchor="middle" fill="#87938E">05:00</text><text x="948.0" y="328" text-anchor="end" fill="#87938E">06:00</text>
       </svg>
-      <figcaption>Synthetic, illustrative. Amber: proton level (NOAA S-scale), which drives bit errors. Dashed: geomagnetic level (G-scale), which drives link and GNSS disturbances. Shaded: storm window.</figcaption>
+      <svg class="narrow" viewBox="0 0 360 340" role="img" aria-label="Protons measured by GOES, 02:00 to 06:00 UTC, 19 January 2026. They cross NOAA's S2 level at 04:40. Rows 1, 2 ran before it, rows 4, 6, 7 after. Rows 3 and 5 were sent back.">
+        <path d="M32.0 149.5L38.6 165.2L45.2 148.7L51.8 125.3L58.3 116.2L64.9 118.4L71.5 123.1L78.1 138.3L84.7 148.7L91.3 147.2L97.8 159.6L104.4 166.2L111.0 164.3L117.6 160.1L124.2 159.3L130.8 155.7L137.3 144.1L143.9 141.4L150.5 143.9L157.1 135.6L163.7 132.0L170.3 124.0L176.8 126.5L183.4 128.9L190.0 121.4L196.6 118.2L203.2 113.7L209.8 112.2L216.3 109.9L222.9 108.0L229.5 109.1L236.1 105.2L242.7 101.5L249.3 98.5L255.8 98.4L262.4 96.1L269.0 96.8L275.6 91.0L282.2 84.3L288.8 81.6L295.3 80.9L301.9 81.0L308.5 78.8L315.1 80.6L321.7 88.4L328.3 84.9L334.8 79.1L341.4 74.4L348.0 69.6" fill="none" stroke="#F3F0E8" stroke-width="2" stroke-linejoin="round"/><line x1="45.2" y1="165.2" x2="45.2" y2="266" stroke="#F3F0E8" stroke-opacity=".35"/><circle cx="45.2" cy="165.2" r="7" fill="#F3F0E8"/><text x="45.2" y="191.2" text-anchor="middle" class="num" fill="#F3F0E8">1</text><line x1="111.0" y1="166.2" x2="111.0" y2="266" stroke="#F3F0E8" stroke-opacity=".35"/><circle cx="111.0" cy="166.2" r="7" fill="#F3F0E8"/><text x="111.0" y="152.2" text-anchor="middle" class="num" fill="#F3F0E8">2</text><line x1="256.5" y1="98.5" x2="256.5" y2="266" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="256.5" cy="98.5" r="7" fill="#E7B14A"/><text x="256.5" y="124.5" text-anchor="middle" class="num" fill="#E7B14A">4</text><line x1="282.2" y1="91.0" x2="282.2" y2="266" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="282.2" cy="91.0" r="7" fill="#E7B14A"/><text x="282.2" y="77.0" text-anchor="middle" class="num" fill="#E7B14A">6</text><line x1="295.3" y1="81.6" x2="295.3" y2="266" stroke="#E7B14A" stroke-opacity=".35"/><circle cx="295.3" cy="81.6" r="7" fill="#E7B14A"/><text x="295.3" y="107.6" text-anchor="middle" class="num" fill="#E7B14A">7</text><text x="111.0" y="322" text-anchor="middle" fill="var(--danger)">✕ 3</text><text x="348" y="322" text-anchor="end" fill="var(--danger)">✕ 5 when?</text>
+        <svg x="32" y="0" width="328" height="340"><g class="sweep"><rect width="360" height="340" fill="#050505"/><line y2="266" stroke="#E7B14A" stroke-width="2"/></g></svg>
+        <rect x="32" y="24" width="316" height="80.7" fill="#E7B14A" fill-opacity=".08"/><line x1="32" y1="104.7" x2="348" y2="104.7" stroke="#E7B14A" stroke-dasharray="5 5"/>
+        <text x="40" y="42" fill="#E7B14A">S2 storm</text><text x="26" y="108.7" text-anchor="end" fill="#87938E">100</text><text x="26" y="266" text-anchor="end" fill="#87938E">10</text>
+        <line x1="32" y1="266" x2="348" y2="266" stroke="#252A2A"/><text x="32.0" y="288" text-anchor="start" fill="#87938E">02:00</text><text x="111.0" y="288" text-anchor="middle" fill="#87938E">03:00</text><text x="190.0" y="288" text-anchor="middle" fill="#87938E">04:00</text><text x="269.0" y="288" text-anchor="middle" fill="#87938E">05:00</text><text x="348.0" y="288" text-anchor="end" fill="#87938E">06:00</text>
+      </svg><!--/replay:chart-->
+      <figcaption>A real run of the tool, 19 January 2026, UTC. Amber: look again. ✕: sent back. Line: protons above 10&nbsp;MeV (pfu), measured by GOES, not at the spacecraft. Source: NOAA Space Weather Prediction Center, via NASA CCMC iSWA.</figcaption>
     </figure>
-    <ol class="replay">
-      <li><span class="t">T&minus;24 min</span><span class="env">G0 · S0 · quiet</span><span class="st nominal">Nominal</span><span class="st nominal">Run</span><span class="why">Inputs fresh, provenance complete.</span></li>
-      <li><span class="t">T&minus;12 min</span><span class="env">G1 · S0 · field turning</span><span class="st nominal">Nominal</span><span class="st nominal">Run</span><span class="why">Watch: geomagnetic activity rising; no proton event yet.</span></li>
-      <li><span class="t">Storm onset</span><span class="env">G2 · S2 · protons rising</span><span class="st degraded">Degraded</span><span class="st degraded">Degrade</span><span class="why">Proton flux up: bit errors climbing; outputs flagged, confidence lowered.</span></li>
-      <li><span class="t">Peak</span><span class="env">G3 · S2 · storm</span><span class="st blocked">Blocked</span><span class="st abstain">Abstain</span><span class="why">Packet integrity failed in the proton event; no trusted input, so no output.</span></li>
-      <li><span class="t">T+10 min</span><span class="env">G2 · S1 · easing</span><span class="st unknown">Unknown</span><span class="st fallback">Fallback</span><span class="why">Geomagnetic link gap: records stay unknown, never "nominal". Deterministic fallback used.</span></li>
-      <li><span class="t">T+30 min</span><span class="env">G0 · S0 · recovered</span><span class="st nominal">Nominal</span><span class="st nominal">Run</span><span class="why">Quality gate passed; every flagged record is in the report.</span></li>
-    </ol>
-    <p class="replay-key">Each step reads top to bottom: <span>space environment</span> (G = geomagnetic, S = solar radiation), then the <span>telemetry record state</span>, the <span>onboard-AI output policy</span>, and what the evidence records. Bit errors follow S; link gaps follow G.</p>
-    <p class="note">Illustrative data, not a mission record. In a pilot, the replay runs on your own inference logs and telemetry exports, against the public space-weather record. Gauss is observe-only and advisory: decisions stay with your operators.</p>
-    <p class="actions"><a class="btn" href="/gauss/replay/">See a real run, row by row</a> <a class="btn ghost" href="/gauss/apply/?plan=pilot">Start with a pilot</a></p>
-    <p class="src">Or see <a href="/gauss/evidence/">a sample evidence report</a> at fleet scale.</p>
+    <p class="actions"><a class="btn" href="/gauss/replay/">See every row, then break the chain</a> <a class="btn ghost" href="/gauss/evidence/">A sample fleet report</a> <a class="btn ghost" href="/gauss/storms/">The May 2024 storm</a></p>
     <!--live:feedback--><!--/live:feedback-->
   </div>
 </section>
@@ -87,10 +82,13 @@
   <div class="wrap">
     <p class="k">02_HOW_IT_WORKS</p>
     <h2 id="how-h">How a replay pilot works</h2>
-    <p class="lead">Fleet Integration v0.1 runs on the ground, on your own logs. Nothing is installed on a spacecraft.</p>
     <ol class="steps">
-      <li><h3>Bring your logs</h3><p>Onboard inference logs and telemetry exports (CSV, JSON or JSONL today; Yamcs and XTCE within the pilot scope), shared under a data-sharing agreement.</p>
-        <details class="log-needs"><summary>What a log needs</summary>
+      <li><h3>Send a log</h3><p>CSV, JSON, JSONL or a Yamcs CSV export.</p></li>
+      <li><h3>We line it up</h3><p>Each row meets the space weather at that minute.</p></li>
+      <li><h3>Every row gets a state</h3><p>Missing or stale inputs stay <em>unknown</em>, never &ldquo;nominal&rdquo;.</p></li>
+      <li><h3>You get the evidence</h3><p>A pack your engineers can check offline.</p></li>
+    </ol>
+    <details class="log-needs"><summary>What a log needs</summary>
           <ul>
             <li><strong>One row per inference.</strong> Column names don't matter: we map yours to ours and show you the result before anything runs.</li>
             <li><strong>Time</strong>, in ISO 8601 with a zone (<code>2026-01-19T02:10:00Z</code>) or as epoch seconds or milliseconds. We never guess a time zone: a time without one is held back unless you confirm it is UTC.</li>
@@ -99,12 +97,23 @@
             <li><strong>Nothing is dropped silently.</strong> Rows we can't use come back with the row number and the reason, so you can fix the log and run it again.</li>
           </ul>
           <p><a href="/gauss/sample-inference-log.csv" download>Download a sample log</a> (made-up data, two rows deliberately wrong).</p>
-        </details></li>
-      <li><h3>Correlate with the space environment</h3><p>Each record is lined up with the space-weather conditions at the time: radiation and geomagnetic activity from public NOAA and NASA HAPI services.</p></li>
-      <li><h3>Score quality and provenance</h3><p>Every value carries its source and age. Missing or stale inputs stay <em>unknown</em>, never "nominal". What Gauss does with an output taken in a storm, we walk through in person, on your own logs.</p></li>
-      <li><h3>Get the evidence</h3><p>A report your engineers and assurance reviewers can check, with success metrics agreed before the pilot starts.</p></li>
-    </ol>
-    <p class="note"><strong>Working today:</strong> live NOAA space-weather ingest, with NASA-archived storms for replay; three L1 spacecraft read, with a flag when SOLAR-1 and IMAP disagree on density; the solar wind propagated to Earth for about 50 minutes of warning; a Kp 3-hour forecast that beats persistence on held-out 2022&ndash;24 data, and is worse during storms, which we say here rather than hide; radiation (S), geomagnetic (G) and radio-blackout (R) levels kept apart, computed from GOES protons, Kp and GOES X-rays to NOAA&rsquo;s thresholds and cross-checked against NOAA&rsquo;s published scales; every input sense-checked, so inconsistent sensor data is flagged with a reason instead of dropped; stale or missing inputs shown as unknown (S?, G?, R?), never as quiet. <strong>Being built for the first pilots:</strong> ingest of your own logs, output flagging and the evidence export.</p>
+        </details>
+    <div class="two">
+      <div><h3>Working today</h3>
+        <ul class="ticks">
+          <li>Replay of your own logs, run with you</li>
+          <li>A state and a reason for every row</li>
+          <li>The evidence pack, as PDF and JSON</li>
+          <li>Live NOAA space weather, with each value&rsquo;s age</li>
+          <li>A 3-hour Kp forecast: beats persistence on held-out 2022&ndash;24 data, but is worse during storms</li>
+        </ul></div>
+      <div><h3>Next, not built yet</h3>
+        <ul class="ticks todo">
+          <li>Uploading logs yourself</li>
+          <li>A live Yamcs link</li>
+          <li>One sign-in for pilot teams</li>
+        </ul></div>
+    </div>
   </div>
 </section>
 
@@ -116,9 +125,9 @@
       <div>
         <h3>We will show you</h3>
         <ul class="ticks">
-          <li>Which records were produced under elevated space-weather conditions (proton and geomagnetic levels)</li>
-          <li>Where data quality or provenance is missing, with "unknown" said plainly</li>
-          <li>Simulation results labelled as simulation</li>
+          <li>Which records ran under elevated space-weather conditions (proton and geomagnetic levels)</li>
+          <li>Where quality or provenance is missing</li>
+          <li>Simulation, labelled as simulation</li>
         </ul>
       </div>
       <div>
@@ -126,7 +135,7 @@
         <ul class="crosses">
           <li>Flight readiness or space qualification</li>
           <li>Radiation dose or hardware damage figures</li>
-          <li>Any ability to command a spacecraft: Gauss is advisory only</li>
+          <li>Any ability to command a spacecraft</li>
         </ul>
       </div>
     </div>
@@ -152,12 +161,11 @@
   <div class="wrap">
     <p class="k">05_FIT</p>
     <h2 id="fit-h">Where Gauss fits</h2>
-    <p class="lead">We design to standard boundaries. We don't replace your mission control.</p>
     <ul class="facts">
-      <li><strong>CCSDS and XTCE</strong> Packet identity and telemetry definitions, as your ground segment already uses them: the boundary a pilot integrates at.</li>
-      <li><strong>Yamcs (pilot integration)</strong> Designed to replay from mission-control archives; built with the first pilot.</li>
+      <li><strong>CCSDS and XTCE</strong> The boundary a pilot integrates at.</li>
+      <li><strong>Yamcs (pilot integration)</strong> CSV exports read today; a live link comes with the first pilot.</li>
       <li><strong>ONNX (pilot integration)</strong> For teams whose models run in orbit: scoped in the pilot, not before.</li>
-      <li><strong>Your operators decide</strong> Observe-only and advisory. Gauss consumes the mission data you already have and never replaces mission control.</li>
+      <li><strong>Your operators decide</strong> Observe-only and advisory.</li>
     </ul>
     <p class="note">Design-partner paths: we are working towards validation pilots with <strong>JAOPS</strong> and <strong>xOrbita</strong>.</p>
     <p class="logos"><img src="/assets/partners/xorbita.png" alt="xOrbita" width="122" height="40" loading="lazy" decoding="async"></p>
@@ -168,14 +176,12 @@
   <div class="wrap">
     <p class="k">06_CONNECTIVITY</p>
     <h2 id="connectivity-h">Assured Connectivity for the team on the ground.</h2>
-    <p class="lead">Argo keeps an operations team's laptops and ground hosts working on hotspots, hotel and caf&eacute; Wi-Fi. It finds what broke, fixes what it safely can, and tells a person what it can't.</p>
+    <p class="lead">Argo keeps your team&rsquo;s laptops online on hotspots, hotel and caf&eacute; Wi-Fi.</p>
     <ul class="facts">
-      <li><strong>Self-healing</strong> Checks the connection every minute, names DNS and proxy faults and fixes the ones that need no administrator, opens Wi-Fi login pages, and remembers what worked on each network. One alert per problem, not one every few minutes.</li>
-      <li><strong>Power, memory and disk</strong> Watches all three, holds optional work back when they run short, and keeps a 10% battery floor.</li>
-      <li><strong>Wi-Fi security</strong> Flags weakly encrypted networks and devices left open to everyone on them. Advice only: it never changes your sharing or security settings.</li>
-      <li><strong>Exit country</strong> Checks which country your traffic leaves from and says when a SIM or network sends it somewhere unexpected.</li>
-      <li><strong>Team status</strong> Each device reports to the Gauss operator console, and a phone that drops off the team network gets a text with the fix.</li>
-      <li><strong>Mac and Linux</strong> Runs on macOS laptops, and on Linux ground hosts as a small non-root container.</li>
+      <li><strong>Self-healing</strong> Checks every minute, fixes what it safely can, and tells a person the rest.</li>
+      <li><strong>Wi-Fi security</strong> Flags weak networks. Advice only.</li>
+      <li><strong>Exit country</strong> Says when your traffic leaves from somewhere unexpected.</li>
+      <li><strong>Mac and Linux</strong> Laptops and ground hosts.</li>
     </ul>
     <p class="note">Running today on Lightbound's own laptops. Offered to pilot teams, scoped per team.</p>
     <p class="actions"><a class="btn" href="mailto:jzwnathan@lightbound.uk?subject=Assured%20Connectivity%20pilot">Ask about a connectivity pilot</a></p>
@@ -200,7 +206,7 @@
   <div class="wrap">
     <p class="k">08_CONTACT</p>
     <h2 id="contact-h">Talk to us</h2>
-    <p class="lead">Tell us about your mission and the logs you have. We'll reply with whether a replay pilot fits and what it would cover.<!--full--> Approved teams sign in to their Gauss workspace.<!--/full--></p>
+    <p class="lead">Tell us about your mission and your logs.<!--full--> Approved teams sign in to their Gauss workspace.<!--/full--></p>
     <p class="actions"><a class="btn" href="/gauss/apply/">Send a pilot brief</a> <a class="btn ghost" href="mailto:jzwnathan@lightbound.uk?subject=Gauss">Email Josh, the founder</a><!--full--> <a class="btn ghost" href="/app/">Sign in</a><!--/full--></p>
   </div>
 </section>

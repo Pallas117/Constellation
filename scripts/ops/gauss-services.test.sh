@@ -1743,6 +1743,85 @@ vc_run "$AP3" 83; grep -q "^[^ ]* $AP3 [^ ]* MERGED PR #83 merged by the train" 
 expect "train: an approved pass whose newest review approves still merges" $?
 GAUSS_APPROVALS="$T/no-such-approvals.tsv" vc_run "$AP4" 84; vc_held 84 "$AP4" "no approval (approvals file unreadable"
 expect "train: a missing approvals file fails closed (HELD, not merged)" $?
+# 15 Dec 2026 (Josh, "Yes"; review of #439): a PR on a protected path merges on the train once Josh's approval row is
+# live AND the newest review of it is a single-PR file that recommends approve AND names the exact head it read
+# ("Head: <40-hex sha>"), whose change against main is the same patch as the head being merged (a clean merge of
+# main keeps it; a later commit or code added in a merge does not). The train's own code still waits for Josh.
+PA1=$(tc "$RM" backend/auth-pa1.ts a); PA2o=$(tc "$RM" backend/auth-pa2.ts b); PA2=$(tc "$PA2o" backend/auth-pa2.ts 'b; later')
+PA3=$(tc "$RM" backend/auth-pa3.ts c); PA4=$(tc "$RM" .github/workflows/pa4.yml 'on: push')
+PA5=$(tc "$RM" backend/auth-pa5.ts e); PA6=$(tc "$RM" backend/auth-pa6.ts f)
+PA7r=$(tc "$RM" backend/auth-pa7.ts g); PA7x=$(tc "$PA7r" backend/auth-pa7.ts 'g; sneaked in')
+PA7=$(g commit-tree "$(g rev-parse "$PA7x^{tree}")" -p "$PA7r" -p "$RM" -m "Merge main")   # a merge that adds code
+PA8r=$(tc "$RM" backend/auth-pa8.ts h)
+PA9r=$(tc "$RM" backend/auth-pa9.py $'if u.admin:\n    return True\nreturn False')
+PA9=$(tc "$PA9r" backend/auth-pa9.py $'if u.admin:\nreturn True\nreturn False')   # only the indent differs: anyone passes
+PA10r=$(tc "$RM" backend/auth-pa10.yml $'roles:\n  operator: [/admin]')
+PA10=$(g commit-tree "$(g rev-parse "$PA10r^{tree}")" -p "$RM" -m "same change, another commit")
+PA8=$(g commit-tree "$(g rev-parse "$PA8r^{tree}")" -p "$PA8r" -p "$RM" -m "Merge main")   # a clean merge of main
+g push -q origin "$PA1:refs/heads/pa1" "$PA2:refs/heads/pa2" "$PA3:refs/heads/pa3" "$PA4:refs/heads/pa4" \
+  "$PA5:refs/heads/pa5" "$PA6:refs/heads/pa6" "$PA7:refs/heads/pa7" "$PA8:refs/heads/pa8" "$PA9:refs/heads/pa9" "$PA10:refs/heads/pa10" && g fetch -q origin
+for n in 1 2 3 4 5 6 7 8 9; do echo "OPEN pa$n main false CLEAN" >"$GHD/pr9$n"; done; echo "OPEN pa10 main false CLEAN" >"$GHD/pr910"
+for n in 1 2 3 4 5 6 7 8 9 10; do printf '9%s\t%s\t%s\tJosh: merge 9%s\n' "$n" "$today" "$fut" "$n"; done >>"$T/approvals.tsv"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA1" >"$RV/pr-review-91-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA2o" >"$RV/pr-review-92-2026-12-15.md"
+printf '# Review\n**Reviewed head:** `%s`\nRecommendation: approve\n' "$PA4" >"$RV/pr-review-94-2026-12-15.md"
+printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-95-2026-12-15.md"
+printf '# Review\nHead: %s\n#95: hold\nRecommendation: approve\n' "$PA6" >"$RV/pr-review-95-96-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA7r" >"$RV/pr-review-97-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA8r" >"$RV/pr-review-98-2026-12-15.md"
+printf '# Review\n> Head: %s (quoted from the PR body)\nHead: %s\nRecommendation: approve\n' "$PA9" "$PA9r" >"$RV/pr-review-99-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA10r" >"$RV/pr-review-910-2026-12-15.md"
+vc_run "$PA1" 91; grep -q "^[^ ]* $PA1 [^ ]* MERGED PR #91 merged by the train" "$GR" && grep -q "gh merge 91 $PA1" "$T/actions"
+expect "train: a protected-path PR with Josh's live approval and an approving review of its exact head merges" $?
+vc_run "$PA2" 92; vc_held 92 "$PA2" "touches backend/auth-pa2.ts: Josh merges"
+expect "train: an approving review of an older head does not count, whatever its file time (HELD)" $?
+vc_run "$PA3" 93; vc_held 93 "$PA3" "touches backend/auth-pa3.ts: Josh merges"
+expect "train: a protected-path PR with an approval but no review is HELD" $?
+vc_run "$PA4" 94; vc_held 94 "$PA4" "touches .github/workflows/pa4.yml: Josh merges (the train's own code)"
+expect "train: the train's own code waits for Josh even with an approval and an approving review" $?
+vc_run "$PA5" 95; vc_held 95 "$PA5" "touches backend/auth-pa5.ts: Josh merges"
+expect "train: an approving review that names no head does not count (HELD)" $?
+vc_run "$PA6" 96; vc_held 96 "$PA6" "touches backend/auth-pa6.ts: Josh merges"
+expect "train: a review file covering several PRs never approves a protected merge (HELD)" $?
+vc_run "$PA7" 97; vc_held 97 "$PA7" "touches backend/auth-pa7.ts: Josh merges"
+expect "train: code added in a merge after the reviewed head is not covered by the review (HELD)" $?
+vc_run "$PA8" 98; grep -q "^[^ ]* $PA8 [^ ]* MERGED PR #98 merged by the train" "$GR" && grep -q "gh merge 98 $PA8" "$T/actions"
+expect "train: a clean merge of main after the reviewed head still counts as reviewed (merges)" $?
+vc_run "$PA9" 99; vc_held 99 "$PA9" "touches backend/auth-pa9.py: Josh merges"
+expect "train: a whitespace-only change after the reviewed head is not covered (indent changes Python logic); a quoted Head line is ignored (HELD)" $?
+vc_run "$PA10" 910; vc_held 910 "$PA10" "touches backend/auth-pa10.yml: Josh merges"
+expect "train: a review covers only its own commit and clean merges of main after it, never another commit with an equal-looking diff (HELD)" $?
+grep -q 'diff --no-renames --name-only "refs/remotes/origin/main...$sha"' "$SCRIPT"
+expect "train: the protected-path check lists both sides of a rename (--no-renames)" $?
+# Fourth review of #439 (16 Dec): only a plain "approve" counts; quoted or fenced lines never decide; a hold on the same
+# head in any review file of the PR wins, whatever the file times say.
+PB1=$(tc "$RM" backend/auth-pb1.ts p); PB2=$(tc "$RM" backend/auth-pb2.ts q); PB3=$(tc "$RM" backend/auth-pb3.ts r)
+g push -q origin "$PB1:refs/heads/pb1" "$PB2:refs/heads/pb2" "$PB3:refs/heads/pb3" && g fetch -q origin
+for n in 1 2 3; do echo "OPEN pb$n main false CLEAN" >"$GHD/pr92$n"; printf '92%s\t%s\t%s\tJosh: merge 92%s\n' "$n" "$today" "$fut" "$n" >>"$T/approvals.tsv"; done
+printf '# Review\nHead: %s\nRecommendation: approve once the missing role check is fixed\n' "$PB1" >"$RV/pr-review-921-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: hold\n\n> Recommendation: approve\n```\nRecommendation: approve\n```\n' "$PB2" >"$RV/pr-review-922-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: hold\n' "$PB3" >"$RV/pr-review-923-2026-12-16.md"; touch -t 202612160000 "$RV/pr-review-923-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PB3" >"$RV/pr-review-923-2026-12-15.md"   # edited later: newer mtime
+vc_run "$PB1" 921; vc_held 921 "$PB1" "touches backend/auth-pb1.ts: Josh merges"
+expect "train: a conditional 'approve once …' is not an approval (HELD)" $?
+vc_run "$PB2" 922; ! grep -q "gh merge 922 " "$T/actions"
+expect "train: a quoted or fenced 'Recommendation: approve' never overrides the reviewer's hold" $?
+vc_run "$PB3" 923; vc_held 923 "$PB3" "touches backend/auth-pb3.ts: Josh merges"
+expect "train: a hold on the same head in any review of the PR wins over an approval with a newer file time (HELD)" $?
+# Fifth review of #439: a hold on any commit from the approved head up to the merged sha wins; a fence still open at
+# the end of a review leaves no verdict (an unclosed fence can't hide a final hold).
+PB4r=$(tc "$RM" backend/auth-pb4.ts s)
+PB4=$(g commit-tree "$(g rev-parse "$PB4r^{tree}")" -p "$PB4r" -p "$RM" -m "Merge main")
+PB5=$(tc "$RM" backend/auth-pb5.ts t)
+g push -q origin "$PB4:refs/heads/pb4" "$PB5:refs/heads/pb5" && g fetch -q origin
+for n in 4 5; do echo "OPEN pb$n main false CLEAN" >"$GHD/pr92$n"; printf '92%s\t%s\t%s\tJosh: merge 92%s\n' "$n" "$today" "$fut" "$n" >>"$T/approvals.tsv"; done
+printf '# Review\nHead: %s\nRecommendation: hold\n' "$PB4" >"$RV/pr-review-924-2026-12-16.md"; touch -t 202612160000 "$RV/pr-review-924-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PB4r" >"$RV/pr-review-924-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n\n```\nnotes\nRecommendation: hold\n' "$PB5" >"$RV/pr-review-925-2026-12-16.md"
+vc_run "$PB4" 924; vc_held 924 "$PB4" "touches backend/auth-pb4.ts: Josh merges"
+expect "train: a hold on the merged sha (after the approved head) wins over the older approval (HELD)" $?
+vc_run "$PB5" 925; vc_held 925 "$PB5" "touches backend/auth-pb5.ts: Josh merges"
+expect "train: a review whose code fence is never closed has no verdict, so it can't approve (HELD)" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }
