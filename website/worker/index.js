@@ -18,6 +18,7 @@
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
 import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
+import { renderFunding } from "./opportunities.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
 import { cleanPlan, cleanSrc, handleApply, renderApplyForm, renderContact, renderSent } from "./forms.js";
@@ -46,6 +47,7 @@ const LIVE_PAGES = {
     weather: (f, t) => renderWeather(f.weather, t),
     "gauss-door": (f, t) => renderGaussDoor(f.weather, t),
     events: (f, t, url) => renderEvents(f.events, t, pickedZone(url)),
+    funding: (f, t) => renderFunding(f, t),
     support: (f, t, url, env) => renderSupport(isFull(env) ? env.SUPPORT_URL : ""),
   }),
   "/constellation/time/": () => ({ planner: (f, t, url) => renderPlanner(plannerParams(url, t)) }),
@@ -75,7 +77,11 @@ async function readAll(env, ctx, request) {
     bootstrapping = true;
     ctx.waitUntil(refreshFeeds(env).catch(() => {}));
   }
-  return { launches, weather, events };
+  if (new URL(request.url).pathname !== "/constellation/") return { launches, weather, events };
+  // The funding list. A feed whose setting is missing is left out even if KV still holds an old copy, so unsetting
+  // PROGRAMMES_CSV_URL takes the programmes down at once.
+  const [programmes, ukri, uksa] = await Promise.all(["programmes", "ukri", "uksa"].map((n) => (configured(env, n) ? readFeed(env, n) : null)));
+  return { launches, weather, events, programmes, ukri, uksa };
 }
 
 // The canonical origin. Plain HTTP and www on the custom domain redirect here (301) in the Worker itself, so the

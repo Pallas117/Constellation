@@ -54,8 +54,11 @@ const (
 	swapRiseGB     = 1.0 // GAU-165: +1 GB of swap within 60 min while at warn
 	swapRiseOver   = 60 * time.Minute
 	swapGrowingGB  = 0.3 // over swapRiseOver: high swap that is still climbing stays a risk
-	minToFloor     = 60  // minutes of battery left before the floor that still count as safe
-	historyGap     = 15 * time.Minute
+	// High swap is also cold after this long at normal with swap-outs under coldSwapMBMin (isColdSwap).
+	coldSwapCalm  = 30 * time.Minute
+	coldSwapMBMin = 10.0
+	minToFloor    = 60 // minutes of battery left before the floor that still count as safe
+	historyGap    = 15 * time.Minute
 	// Coping at warn (2026-10-31, Josh "a better way to sense development demand vs mac
 	// resources"): on this 8 GB Mac the kernel says warn ~half the time while barely paging
 	// (swap 2.25 GB at warn vs 1.94 at normal over 24-31 Oct). Warn with little swap-out and
@@ -187,6 +190,20 @@ func calmFor(hist []Sample, cur Sample, window time.Duration) bool {
 	return true
 }
 
+// isColdSwap is true when high swap is only left over: not growing, and either a calm hour or a
+// calm half hour with a measured swap-out rate near zero. An unknown rate needs the full hour.
+// Replayed on judith (10-15 Dec 2026, readings with 4+ GB of swap at normal that the calm hour
+// alone held): 56 pass, and within 30 min 38% saw warn again and 4% real trouble (critical, 64+
+// MB/min or +1 GB of swap), against 39% and 15% for readings under 4 GB. With no calm window at
+// all it was 58% and 20%, so a low rate right now is not enough.
+func isColdSwap(hist []Sample, cur Sample, a Assessment) bool {
+	if a.SwapRiseGB >= swapGrowingGB {
+		return false
+	}
+	return calmHour(hist, cur) ||
+		a.PagingMBMin >= 0 && a.PagingMBMin < coldSwapMBMin && calmFor(hist, cur, coldSwapCalm)
+}
+
 // paging is swap-out MB per minute from the newest earlier reading at least
 // pagingOver old (and within historyGap), -1 when there is none or the counter
 // went back (a reboot).
@@ -286,12 +303,12 @@ func assess(hist []Sample, cur Sample) Assessment {
 	}
 	// macOS only frees swap when the swapped pages are touched or their process
 	// exits, so "used" stays high long after pressure is back to normal. High
-	// swap is a watch only after a calm hour on record (normal throughout, swap
-	// not growing); otherwise a risk. The GAU-165 crash began at normal with
+	// swap is a watch only when it is cold on record (isColdSwap: normal throughout,
+	// swap not growing); otherwise a risk. The GAU-165 crash began at normal with
 	// 4.2 GB and no history, so "normal right now" is not enough. (2026-10-28: a
 	// stale 4.6 GB held five gate runs at normal on AC for 12 h until they gave up.)
 	if cur.SwapGB >= swapMaxGB {
-		if !calmHour(hist, cur) || a.SwapRiseGB >= swapGrowingGB {
+		if !isColdSwap(hist, cur, a) {
 			a.add("memory", "swap-high", LevelRisk, "%.1f GB of swap in use (limit %.0f GB)", cur.SwapGB, swapMaxGB)
 		} else {
 			a.add("memory", "swap-high", LevelWatch, "%.1f GB of swap in use (limit %.0f GB) but not growing and pressure is normal", cur.SwapGB, swapMaxGB)
