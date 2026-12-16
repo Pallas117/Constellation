@@ -169,7 +169,7 @@ Order and owners. Nothing here runs from an agent. Judith's data is never change
 | 10 | Judith stays stopped (`gauss-services.sh stop` keeps the memory service, Argo, the guard and the nightly job; only the backend and site agents are unloaded, and the guard ignores unloaded agents) | Josh | no |
 
 `send` refuses while anything answers on Judith's `:3001/health`. It reads the store paths (`AUTH_DB_PATH`, `COMMERCE_DB_PATH`,
-`GAUSS_BEDROCK_DIR`, `MESH_STORE_PATH`, `MESH_BUNDLE_PATH`) from the shell's environment only, never from `.env`, else the
+`GAUSS_BEDROCK_DIR`, `MESH_STORE_PATH`, `MESH_BUNDLE_PATH`, `ORG_DATA_ROOT`) from the shell's environment only, never from `.env`, else the
 backend's defaults in the checkout; it prints the paths it used, so if Judith's `.env` sets any of them, export the same value
 in that shell first. Sign-in sessions are removed from the copy (auth-backup.sh), so everyone signs in again. `stop` uses
 `launchctl disable`, so the backend and site stay down after a reboot until `start`; while stopped, `deploy`, `install` and
