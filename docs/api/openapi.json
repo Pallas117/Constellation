@@ -4,7 +4,7 @@
     "title": "Gauss pilot API",
     "version": "0.1.0",
     "summary": "The HTTP routes a Fleet Integration pilot calls: refined space-weather data and PR-01 trust records by organisation API key, organisation key and usage self-service by signed-in session, and the public health summary.",
-    "description": "Each operation states its access in `security` and in `x-gauss-access`:\n\n- `/api/v1/*` (`api-key`): an organisation API key, `Authorization: Bearer gk_…`. Mounted before session auth (backend/commerce/routers.ts, createDataApiRouter). The organisation's plan must include API access; each key has a per-minute limit and each organisation a daily quota. Successful calls (status < 400) are metered by route template, never by query string.\n- `/api/orgs/*` (`user`): a signed-in Gauss session with at least the `user` role (backend/rbac.ts, API_POLICY). The router also requires membership of the organisation; operators and admins may read any organisation's usage. Organisations, plans and members are managed by an admin with `npm run org`.\n- `GET /health` (`public`): no credentials; `x-public-reason` says why.\n\nEvery `/api` request first passes CyberTiger, the server's intrusion guard. It answers 429 when the client IP is over its per-IP rate limit or blocked, and 400 when a request matches an attack signature, with `{ \"error\", \"requestId\" }`. Repeated 401 and 403 responses from one IP block that IP for a while, so fix credentials rather than retrying. Every `/api` response carries an `x-request-id` header; quote it when reporting a problem.\n\nUnknown values are never filled with guesses: each schema says how it shows them (null, `unknown`, or quality flags on a carried-forward point). Fields may be added within 0.x; ignore fields you don't know.\n\nErrors are JSON `{ \"error\": \"…\" }`. A request body that is not valid JSON is answered 400 `{ \"error\": \"invalid JSON\" }`, and one over 2 MB is answered 413. Both are answered before CyberTiger and before credentials are checked, so they carry no `x-request-id` and do not count toward the IP block.\n\nNot covered: sign-in (`/api/auth/*`, served by better-auth); customer-log ingest and evidence packs (PR-03a and PR-04 are command-line tools, `npm run trust:ingest` and `npm run trust:verify`, with no HTTP routes); admin tooling. backend/commerce/openapi.test.ts fails if a pilot route and this file drift apart.\n\n`/api/v1` responses of 1 KB or more are compressed with brotli or gzip when the request's `Accept-Encoding` allows it (a 720-point history is about 67 times smaller gzipped)."
+    "description": "Each operation states its access in `security` and in `x-gauss-access`:\n\n- `/api/v1/*` (`api-key`): an organisation API key, `Authorization: Bearer gk_…`. Mounted before session auth (backend/commerce/routers.ts, createDataApiRouter). The key must be unexpired and have the scope in `x-gauss-scope`; a path that isn't listed here is refused with 403. The organisation's plan must include API access; each key has a per-minute limit and each organisation a daily quota. Successful calls (status < 400) are metered by route template, never by query string.\n- `/api/orgs/*` (`user`): a signed-in Gauss session with at least the `user` role (backend/rbac.ts, API_POLICY). The router also requires membership of the organisation; operators and admins may read any organisation's usage. Organisations, plans and members are managed by an admin with `npm run org`.\n- `GET /health` (`public`): no credentials; `x-public-reason` says why.\n\nEvery `/api` request first passes CyberTiger, the server's intrusion guard. It answers 429 when the client IP is over its per-IP rate limit or blocked, and 400 when a request matches an attack signature, with `{ \"error\", \"requestId\" }`. Repeated 401 and 403 responses from one IP block that IP for a while, so fix credentials rather than retrying. Every `/api` response carries an `x-request-id` header; quote it when reporting a problem.\n\nUnknown values are never filled with guesses: each schema says how it shows them (null, `unknown`, or quality flags on a carried-forward point). Fields may be added within 0.x; ignore fields you don't know.\n\nErrors are JSON `{ \"error\": \"…\" }`. A request body that is not valid JSON is answered 400 `{ \"error\": \"invalid JSON\" }`, and one over 2 MB is answered 413. Both are answered before CyberTiger and before credentials are checked, so they carry no `x-request-id` and do not count toward the IP block.\n\nNot covered: sign-in (`/api/auth/*`, served by better-auth); customer-log ingest and evidence packs (PR-03a and PR-04 are command-line tools, `npm run trust:ingest` and `npm run trust:verify`, with no HTTP routes); admin tooling. backend/commerce/openapi.test.ts fails if a pilot route and this file drift apart.\n\n`/api/v1` responses of 1 KB or more are compressed with brotli or gzip when the request's `Accept-Encoding` allows it (a 720-point history is about 67 times smaller gzipped)."
   },
   "servers": [{ "url": "/", "description": "The Gauss backend origin (default http://127.0.0.1:3001)" }],
   "security": [{ "apiKey": [] }],
@@ -12,6 +12,7 @@
     "/api/v1/data/space-weather/latest": {
       "get": {
         "x-gauss-access": "api-key",
+        "x-gauss-scope": "data:read",
         "operationId": "getLatestSpaceWeather",
         "summary": "Most recent refined space-weather point",
         "description": "The newest point from the live feed. A point whose values were measured more than 15 minutes ago is still returned, but flagged stale (quality.stale and quality.lowConfidence true, quality.tier 3).",
@@ -32,6 +33,7 @@
     "/api/v1/data/space-weather/history": {
       "get": {
         "x-gauss-access": "api-key",
+        "x-gauss-scope": "data:read",
         "operationId": "getSpaceWeatherHistory",
         "summary": "Refined space-weather points over a lookback window",
         "parameters": [
@@ -64,6 +66,7 @@
     "/api/v1/data/sources/status": {
       "get": {
         "x-gauss-access": "api-key",
+        "x-gauss-scope": "data:read",
         "operationId": "getSourceStatus",
         "summary": "Health of each upstream data source",
         "responses": {
@@ -82,6 +85,7 @@
     "/api/v1/data/trust/records": {
       "post": {
         "x-gauss-access": "api-key",
+        "x-gauss-scope": "records:read",
         "operationId": "createTrustRecords",
         "summary": "PR-01: a trust record for one inference, or a batch",
         "description": "Send one inference object, or {\"inferences\": [...]} with 1 to 100 items. Each item is validated on its own: in a batch, invalid items come back in `rejected` with their errors and are never guessed. Inference times older than the plan's lookback are refused (older windows are a replay pilot, PR-03). The environment is read from Gauss's held history at the inference time; records state their sources, ages, confidence and limitations. Every record returned is logged once (spacecraft and month) for invoicing before the response is sent; rejected items are not logged.",
@@ -153,15 +157,15 @@
         "x-gauss-access": "user",
         "operationId": "createApiKey",
         "summary": "Create an API key for your organisation",
-        "description": "Members only. The plain key is in this response and nowhere else: Gauss stores only its SHA-256. Put it in a secret manager; never in a URL, a log or source control.",
+        "description": "Members only. Every key needs an expiry and at least one scope; give it only the scopes it uses. The plain key is in this response and nowhere else: Gauss stores only its SHA-256. Put it in a secret manager; never in a URL, a log or source control.",
         "parameters": [
           { "name": "orgId", "in": "path", "required": true, "description": "Organisation id, from `GET /api/orgs/mine`", "schema": { "type": "string", "format": "uuid" } }
         ],
-        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateKeyRequest" } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateKeyRequest" } } } },
         "responses": {
           "201": { "description": "The new key, shown once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatedKey" } } } },
           "400": {
-            "description": "The body was not valid JSON (`invalid JSON`), or CyberTiger refused the request because it matched an attack signature (with `requestId`)",
+            "description": "`expiresInDays` or `scopes` was missing or not allowed, the body was not valid JSON (`invalid JSON`), or CyberTiger refused the request because it matched an attack signature (with `requestId`)",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
           "401": { "$ref": "#/components/responses/SessionRequired" },
@@ -263,11 +267,11 @@
     },
     "responses": {
       "Unauthorized": {
-        "description": "Missing, malformed, unknown or revoked API key. Repeated 401s count towards CyberTiger's IP block.",
+        "description": "Missing, malformed, unknown, revoked or expired API key. Repeated 401s count towards CyberTiger's IP block.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "PlanForbidden": {
-        "description": "The organisation's plan does not include API access",
+        "description": "The organisation's plan does not include API access; on `/api/v1`, also when the API key lacks the route's scope (`x-gauss-scope`)",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "RateLimited": {
@@ -879,7 +883,7 @@
       "ApiKeyInfo": {
         "type": "object",
         "description": "An API key's metadata. The secret itself is never returned after creation.",
-        "required": ["id", "orgId", "name", "prefix", "createdBy", "createdAt", "lastUsedAt", "revokedAt"],
+        "required": ["id", "orgId", "name", "prefix", "createdBy", "createdAt", "lastUsedAt", "revokedAt", "expiresAt", "scopes"],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "orgId": { "type": "string", "format": "uuid" },
@@ -888,7 +892,9 @@
           "createdBy": { "type": "string", "description": "User id of the member who created it" },
           "createdAt": { "type": "string", "format": "date-time" },
           "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Last successful call; null when never used" },
-          "revokedAt": { "type": ["string", "null"], "format": "date-time", "description": "Null while the key is active" }
+          "revokedAt": { "type": ["string", "null"], "format": "date-time", "description": "Null until the key is revoked" },
+          "expiresAt": { "type": ["string", "null"], "format": "date-time", "description": "From this moment the key is refused with 401. Null only for keys made before expiry existed: they have no cut-off; revoke them when no longer needed." },
+          "scopes": { "type": "array", "items": { "$ref": "#/components/schemas/KeyScope" }, "description": "What the key may do. Keys made before scopes existed have `data:read` and `records:read`." }
         }
       },
       "OrgWithKeys": {
@@ -905,9 +911,24 @@
         ]
       },
       "OrgsResponse": { "type": "object", "required": ["orgs"], "properties": { "orgs": { "type": "array", "items": { "$ref": "#/components/schemas/OrgWithKeys" } } } },
+      "KeyScope": {
+        "type": "string",
+        "enum": ["data:read", "records:read", "ingest:write"],
+        "description": "`data:read`: space-weather points and source status. `records:read`: score inferences and get their trust records; each call also writes issued-record rows, which are metered. `ingest:write`: reserved for log upload; no route uses it yet, so no key can be given it."
+      },
+      "GrantableKeyScope": {
+        "type": "string",
+        "enum": ["data:read", "records:read"],
+        "description": "Scopes a new key may be given: those a route uses today. See KeyScope."
+      },
       "CreateKeyRequest": {
         "type": "object",
-        "properties": { "name": { "type": "string", "description": "A label for the key; trimmed and cut to 80 characters. Empty or missing: \"API key\"." } }
+        "required": ["expiresInDays", "scopes"],
+        "properties": {
+          "name": { "type": "string", "description": "A label for the key; trimmed and cut to 80 characters. Empty or missing: \"API key\"." },
+          "expiresInDays": { "type": "integer", "minimum": 1, "maximum": 365, "description": "Days until the key stops working" },
+          "scopes": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/GrantableKeyScope" } }
+        }
       },
       "CreatedKey": {
         "type": "object",
