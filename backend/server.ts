@@ -67,6 +67,7 @@ import { bootSwitches } from "./lib/boot-switches.js";
 import deviceRegistryRouter from "./device-registry.js";
 import { createMeshRouters } from "./mesh/router.js";
 import { enforceApiPolicy, isPublic } from "./rbac.js";
+import { OrgStorage, orgDataRoot, startOrgRetention } from "./commerce/org-storage.js";
 import { CommerceStore } from "./commerce/store.js";
 import { createDataApiRouter, createOrgRouter, createPilotRequestHandler } from "./commerce/routers.js";
 import { EnvironmentHistory } from "./trust/environment.js";
@@ -325,7 +326,8 @@ app.use("/api/mesh", mesh.agent);
 
 // Paid data API: organisation API keys, plans, quotas and metering. Keys, not
 // sessions, so this also sits before session auth (backend/commerce/).
-const commerce = new CommerceStore(path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db"));
+const commerceDb = path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db");
+const commerce = new CommerceStore(commerceDb);
 app.use(
   "/api/v1",
   createDataApiRouter(commerce, {
@@ -853,6 +855,7 @@ const swapIntervalMs = envNumber(process.env.SWAP_BALANCE_INTERVAL_MS, 45_000, {
 let swapInterval: NodeJS.Timeout | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 let stopRetention: (() => void) | null = null;
+let stopOrgRetention: (() => void) | null = null;
 let backendStarted = false;
 
 export async function startBackend(options?: { host?: string; port?: number }): Promise<{ app: express.Express; server: http.Server; host: string; port: number }> {
@@ -906,6 +909,8 @@ export async function startBackend(options?: { host?: string; port?: number }): 
       worker.start();
       // Telemetry retention: 3 days live, every archive kept (Josh 2026-10-29; telemetry-retention.ts).
       stopRetention = startTelemetryRetention(bedrock, retentionFromEnv());
+      // Customer data: deleted 30 days after a pilot ends (GAU-297).
+      stopOrgRetention = startOrgRetention(commerce, new OrgStorage(orgDataRoot(commerceDb)));
 
       const address = server.address();
       const actualPort = typeof address === "object" && address?.port ? address.port : port;
@@ -940,6 +945,8 @@ export async function stopBackend(): Promise<void> {
   }
   stopRetention?.();
   stopRetention = null;
+  stopOrgRetention?.();
+  stopOrgRetention = null;
 
   await new Promise<void>((resolve, reject) => {
     server.close((error) => {

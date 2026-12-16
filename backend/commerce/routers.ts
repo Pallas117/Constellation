@@ -47,7 +47,6 @@ export function createDataApiRouter(
   plans: Readonly<Record<Plan, PlanLimits>> = PLANS,
 ) {
   const router = express.Router();
-  const minuteWindows = new Map<string, { start: number; count: number }>();
 
   router.use((req: KeyedRequest, res, next) => {
     const header = req.header("authorization") ?? "";
@@ -64,11 +63,18 @@ export function createDataApiRouter(
     }
 
     const t = now();
-    const window = minuteWindows.get(resolved.keyId);
-    if (!window || t.getTime() - window.start >= 60_000) {
-      minuteWindows.set(resolved.keyId, { start: t.getTime(), count: 1 });
-    } else if (++window.count > limits.requestsPerMinute) {
-      res.setHeader("Retry-After", String(Math.ceil((window.start + 60_000 - t.getTime()) / 1000)));
+    let minute: { count: number; resetsInMs: number };
+    try {
+      minute = store.countMinute(resolved.keyId, t);
+    } catch (err) {
+      // Fail closed: a request that can't be counted is not served.
+      console.error("[data-api] rate limit store failed; request refused:", err instanceof Error ? err.message : err);
+      res.setHeader("Retry-After", "5");
+      res.status(503).json({ error: "Temporarily unavailable. Please retry." });
+      return;
+    }
+    if (minute.count > limits.requestsPerMinute) {
+      res.setHeader("Retry-After", String(Math.ceil(minute.resetsInMs / 1000)));
       res.status(429).json({ error: `Rate limit: ${limits.requestsPerMinute} requests per minute per key` });
       return;
     }
