@@ -9,7 +9,9 @@
 //   npm run org -- usage <org-id> [YYYY-MM]          (for invoicing / pilot evidence)
 //   npm run org -- usage-csv <org-id> <from YYYY-MM> [to YYYY-MM] > usage.csv
 //                                                    (trust records per spacecraft-month, GAU-70)
-//   npm run org -- end-date <org-id> <YYYY-MM-DD>    (last day; needed before any log is stored, data deleted 30 days after)
+//   npm run org -- end-date <org-id> <YYYY-MM-DD> ["<name>"]
+//                                                    (last day; needed before any log is stored, data deleted 30 days after;
+//                                                    the name is needed when that deletion day has already come)
 //   npm run org -- export-data <org-id> <new folder> (every stored log and result, for the customer)
 //   npm run org -- delete-data <org-id> "<name>"     (deletes every stored log and result now; billing records stay)
 //   npm run org -- leads                             ("Request a pilot" submissions)
@@ -18,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { authDbPath } from "../auth-db.js";
 import { isPlan, PLANS } from "../commerce/plans.js";
-import { OrgStorage, orgDataRoot, RETENTION_DAYS } from "../commerce/org-storage.js";
+import { deleteOrgData, deletionDue, OrgStorage, orgDataRoot } from "../commerce/org-storage.js";
 import { CommerceStore } from "../commerce/store.js";
 import { summarise, trustUsageCsv } from "../commerce/usage-export.js";
 
@@ -104,14 +106,19 @@ switch (cmd) {
     break;
   }
   case "end-date": {
-    const [id, day] = args;
+    const [id, day = "", name] = args;
     const o = org(id);
-    try {
-      store.setEndDate(o.id, day ?? "");
-    } catch {
-      fail("Usage: npm run org -- end-date <org-id> <YYYY-MM-DD>");
+    const due = deletionDue(day);
+    // A mistyped year must not wipe a running pilot: its data is in no backup.
+    if (due <= new Date() && name !== o.name) {
+      fail(`With last day ${day}, every stored log and result of ${o.name} is deleted within 6 hours, for good. Check the year. To go ahead: npm run org -- end-date ${o.id} ${day} "${o.name}"`);
     }
-    console.log(`${o.name}: last day ${day}; stored data is deleted ${RETENTION_DAYS} days after it`);
+    try {
+      store.setEndDate(o.id, day);
+    } catch {
+      fail('Usage: npm run org -- end-date <org-id> <YYYY-MM-DD> ["<name>"]');
+    }
+    console.log(`${o.name}: last day ${day}; stored data is deleted on ${due.toISOString().slice(0, 10)}`);
     break;
   }
   case "export-data": {
@@ -127,8 +134,7 @@ switch (cmd) {
     const [id, name] = args;
     const o = org(id);
     if (name !== o.name) fail(`This deletes every stored log and result of ${o.name} for good. To go ahead: npm run org -- delete-data ${o.id} "${o.name}"`);
-    const { files, bytes } = storage.deleteOrg(o);
-    store.recordDataEvent(o.id, "delete", files, bytes, "admin command");
+    const { files, bytes } = deleteOrgData(store, storage, o, "admin command", new Date());
     console.log(`${o.name}: deleted ${files} files (${bytes} bytes). Billing records are kept.`);
     break;
   }

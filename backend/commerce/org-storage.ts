@@ -65,6 +65,29 @@ function sizeOf(dir: string): { files: number; bytes: number } {
   return { files: files.length, bytes: files.reduce((n, f) => n + fs.statSync(f).size, 0) };
 }
 
+function flushDir(dir: string): void {
+  const fd = fs.openSync(dir, "r");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Written and flushed, so a power cut after the move can't leave a listed file empty. */
+function writeFlushed(file: string, content: Buffer | string): void {
+  const fd = fs.openSync(file, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** When an organisation's data is due for deletion (UTC midnight). */
+export const deletionDue = (endsOn: string) => new Date(Date.parse(endsOn) + RETENTION_DAYS * DAY_MS);
+
 export class OrgStorage {
   private readonly root: string;
 
@@ -85,7 +108,12 @@ export class OrgStorage {
     return new OrgFiles(this.dirOf(org), org.endsOn, this.caps);
   }
 
-  /** Removes everything held for an organisation. Its billing records are elsewhere and stay. */
+  /** What is held for an organisation, temp files included. */
+  held(org: Org): { files: number; bytes: number } {
+    return sizeOf(this.dirOf(org));
+  }
+
+  /** Removes everything held for an organisation. Its billing records are elsewhere and stay. Call it through deleteOrgData, which records it. */
   deleteOrg(org: Org): { files: number; bytes: number } {
     const dir = this.dirOf(org);
     const size = sizeOf(dir);
@@ -127,16 +155,19 @@ export class OrgFiles {
     if (!UPLOAD_TYPES.includes(type)) throw new OrgStorageError("bad-name", "Unknown file type");
     if (content.length > this.caps.uploadBytes) throw new OrgStorageError("file-too-large", `The file is over ${this.caps.uploadBytes} bytes`);
     this.checkWrite(content.length, at);
-    if (this.list().length >= this.caps.uploads) throw new OrgStorageError("storage-full", `This organisation already has ${this.caps.uploads} uploads`);
+    if (this.ingestIds().length >= this.caps.uploads) throw new OrgStorageError("storage-full", `This organisation already has ${this.caps.uploads} uploads`);
     const info: UploadInfo = { id: randomUUID(), type, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex"), storedAt: at.toISOString() };
     // Written in tmp, then moved in one step, so a listed upload is always complete.
     const staged = path.join(this.dir, "tmp", info.id);
     privateDir(staged);
     try {
-      fs.writeFileSync(path.join(staged, `upload.${type}`), content, { mode: 0o600 });
-      fs.writeFileSync(path.join(staged, "meta.json"), JSON.stringify(info), { mode: 0o600 });
-      privateDir(path.join(this.dir, "ingests"));
-      fs.renameSync(staged, path.join(this.dir, "ingests", info.id));
+      writeFlushed(path.join(staged, `upload.${type}`), content);
+      writeFlushed(path.join(staged, "meta.json"), JSON.stringify(info));
+      flushDir(staged);
+      const ingests = path.join(this.dir, "ingests");
+      privateDir(ingests);
+      fs.renameSync(staged, path.join(ingests, info.id));
+      flushDir(ingests);
     } catch (err) {
       fs.rmSync(staged, { recursive: true, force: true });
       throw err;
@@ -151,31 +182,44 @@ export class OrgFiles {
     this.checkWrite(content.length, at);
     const staged = path.join(this.dir, "tmp", randomUUID());
     try {
-      fs.writeFileSync(staged, content, { mode: 0o600 });
+      writeFlushed(staged, content);
       fs.renameSync(staged, path.join(dir, name));
+      flushDir(dir);
     } catch (err) {
       fs.rmSync(staged, { force: true });
       throw err;
     }
   }
 
-  private meta(dir: string): UploadInfo {
-    return JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8")) as UploadInfo;
+  private ingestIds(): string[] {
+    const dir = path.join(this.dir, "ingests");
+    return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   }
 
-  /** Oldest first. */
+  /** An upload's details; undefined (and logged, by id only) when they are damaged, so one bad file can't lock the organisation out. */
+  private meta(id: string): UploadInfo | undefined {
+    try {
+      const info = JSON.parse(fs.readFileSync(path.join(this.dir, "ingests", id, "meta.json"), "utf8")) as UploadInfo | null;
+      if (info?.id === id && UPLOAD_TYPES.includes(info.type) && typeof info.storedAt === "string") return info;
+    } catch {
+      // Reported below. The error itself can hold a path or file contents.
+    }
+    console.error(`[org-data] upload ${id} has damaged details and is skipped; it can still be exported or removed`);
+    return undefined;
+  }
+
+  /** Oldest first. Damaged uploads are left out but still count towards the caps. */
   list(): UploadInfo[] {
-    const dir = path.join(this.dir, "ingests");
-    if (!fs.existsSync(dir)) return [];
-    return fs
-      .readdirSync(dir)
-      .map((id) => this.meta(path.join(dir, id)))
+    return this.ingestIds()
+      .map((id) => this.meta(id))
+      .filter((info): info is UploadInfo => info !== undefined)
       .sort((a, b) => a.storedAt.localeCompare(b.storedAt) || a.id.localeCompare(b.id));
   }
 
   readUpload(id: string): Buffer | undefined {
     const dir = this.ingestDir(id);
-    return dir ? fs.readFileSync(path.join(dir, `upload.${this.meta(dir).type}`)) : undefined;
+    const info = dir ? this.meta(id) : undefined;
+    return dir && info ? fs.readFileSync(path.join(dir, `upload.${info.type}`)) : undefined;
   }
 
   readResult(id: string, name: ResultName): Buffer | undefined {
@@ -195,19 +239,38 @@ export class OrgFiles {
 /** Where the data lives: ORG_DATA_ROOT, else beside the commerce database (private, never in git). */
 export const orgDataRoot = (commerceDb: string) => path.resolve(process.env.ORG_DATA_ROOT || path.join(path.dirname(commerceDb), "orgs"));
 
+/** A deletion that was started but not recorded as finished. */
+const unfinished = (store: CommerceStore, org: Org) => {
+  const last = store.dataEvents(org.id).at(-1);
+  return last?.action === "delete-started" ? last : undefined;
+};
+
+/**
+ * Deletes everything held for an organisation and records it. The record is started first, so
+ * nothing is deleted without a trace; if finishing it fails, the next call finishes it.
+ */
+export function deleteOrgData(store: CommerceStore, storage: OrgStorage, org: Org, reason: string, at: Date): { files: number; bytes: number } {
+  const held = storage.held(org);
+  const open = held.files === 0 ? unfinished(store, org) : undefined;
+  const { files, bytes } = open ?? held;
+  if (!open) store.recordDataEvent(org.id, "delete-started", files, bytes, reason, at);
+  storage.deleteOrg(org);
+  store.recordDataEvent(org.id, "delete", files, bytes, open?.reason ?? reason, at);
+  return { files, bytes };
+}
+
 /** Deletes the data of every organisation whose last day was RETENTION_DAYS or more ago; returns their ids. */
 export function sweepEndedOrgs(store: CommerceStore, storage: OrgStorage, at: Date): string[] {
   const swept: string[] = [];
   for (const org of store.listOrgs()) {
-    if (!org.endsOn || at.getTime() < Date.parse(org.endsOn) + RETENTION_DAYS * DAY_MS) continue;
+    if (!org.endsOn || at < deletionDue(org.endsOn)) continue;
     try {
-      const { files, bytes } = storage.deleteOrg(org);
-      if (files === 0) continue;
-      store.recordDataEvent(org.id, "delete", files, bytes, `${RETENTION_DAYS} days after the pilot ended`, at);
+      if (storage.held(org).files === 0 && !unfinished(store, org)) continue;
+      const { files, bytes } = deleteOrgData(store, storage, org, `${RETENTION_DAYS} days after the pilot ended`, at);
       console.log(`[org-data] deleted ${files} files (${bytes} bytes) of organisation ${org.id}: ${RETENTION_DAYS} days after its pilot ended`);
       swept.push(org.id);
     } catch (err) {
-      console.error(`[org-data] could not delete the data of organisation ${org.id}; will retry:`, err instanceof Error ? err.message : err);
+      console.error(`[org-data] could not delete, or record deleting, the data of organisation ${org.id}; will retry:`, err instanceof Error ? err.message : err);
     }
   }
   return swept;
