@@ -12,6 +12,7 @@ import { PLANS } from "./plans.js";
 import { createDataApiRouter, type DataProvider } from "./routers.js";
 import { CommerceStore } from "./store.js";
 import { csvField, summarise, trustUsageCsv } from "./usage-export.js";
+import { ALL_SCOPES } from "./test-keys.js";
 
 const NOW = Date.parse("2026-10-24T03:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -42,7 +43,7 @@ const inference = (spacecraftId: string, over: Record<string, unknown> = {}) => 
 
 async function withApi(store: CommerceStore, fn: (post: (body: unknown) => Promise<Response>, orgId: string) => Promise<void>) {
   const org = store.createOrg("xOrbita", "pilot");
-  const key = store.createKey(org.id, "ops", "u").key;
+  const key = store.createKey(org.id, "ops", "u", ALL_SCOPES).key;
   const app = express();
   app.use(express.json());
   app.use("/api/v1", createDataApiRouter(store, data, () => new Date(NOW), PLANS));

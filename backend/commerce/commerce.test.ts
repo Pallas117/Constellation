@@ -7,6 +7,7 @@ import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import { CyberTigerDaemon } from "../cybertiger/daemon.js";
 import { createDataApiRouter, createOrgRouter, createPilotRequestHandler, type DataProvider } from "./routers.js";
 import { CommerceStore, type ApiKeyInfo, type Org } from "./store.js";
+import { ALL_SCOPES } from "./test-keys.js";
 
 // Data API response bodies: the test provider's points carry `kp`.
 type DataMeta = { org: string; plan: Plan; generatedAt: string };
@@ -52,7 +53,7 @@ const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
 test("keys are stored only as hashes, resolve to their org, and stop working when revoked", () => {
   const store = new CommerceStore(":memory:");
   const org = store.createOrg("xOrbita", "pilot");
-  const { key, info } = store.createKey(org.id, "ops", "u1");
+  const { key, info } = store.createKey(org.id, "ops", "u1", ALL_SCOPES);
   assert.match(key, /^gk_[0-9a-f]{8}_/);
   assert.equal(JSON.stringify(store.listKeys(org.id)).includes(key), false);
   assert.equal(store.resolveKey(key)?.org.name, "xOrbita");
@@ -64,8 +65,8 @@ test("keys are stored only as hashes, resolve to their org, and stop working whe
 
 test("data API: key required, plan enforced, refined data returned with meta", async () => {
   await withApp(async (base, store) => {
-    const free = store.createKey(store.createOrg("Free Co", "free").id, "k", "u").key;
-    const pilot = store.createKey(store.createOrg("xOrbita", "pilot").id, "k", "u").key;
+    const free = store.createKey(store.createOrg("Free Co", "free").id, "k", "u", ALL_SCOPES).key;
+    const pilot = store.createKey(store.createOrg("xOrbita", "pilot").id, "k", "u", ALL_SCOPES).key;
 
     assert.equal((await fetch(`${base}/v1/data/space-weather/latest`)).status, 401);
     assert.equal((await fetch(`${base}/v1/data/space-weather/latest`, { headers: bearer("gk_nope") })).status, 401);
@@ -83,8 +84,8 @@ test("data API: key required, plan enforced, refined data returned with meta", a
 test("data API: per-key minute limit, per-org daily quota, history capped by plan", async () => {
   await withApp(async (base, store, clock) => {
     const org = store.createOrg("JAOPS", "pilot");
-    const k1 = store.createKey(org.id, "a", "u").key;
-    const k2 = store.createKey(org.id, "b", "u").key;
+    const k1 = store.createKey(org.id, "a", "u", ALL_SCOPES).key;
+    const k2 = store.createKey(org.id, "b", "u", ALL_SCOPES).key;
     const get = (key: string, path = "/v1/data/sources/status") => fetch(`${base}${path}`, { headers: bearer(key) });
 
     for (let i = 0; i < 3; i++) assert.equal((await get(k1)).status, 200);
@@ -103,7 +104,7 @@ test("data API: per-key minute limit, per-org daily quota, history capped by pla
 test("metering counts successful calls by route template, not failures or query strings", async () => {
   await withApp(async (base, store) => {
     const org = store.createOrg("Meter Co", "pilot");
-    const key = store.createKey(org.id, "k", "u").key;
+    const key = store.createKey(org.id, "k", "u", ALL_SCOPES).key;
     await fetch(`${base}/v1/data/space-weather/history?lookback=PT5M&secret=x`, { headers: bearer(key) });
     await fetch(`${base}/v1/data/space-weather/latest`, { headers: bearer(key) });
     await fetch(`${base}/v1/data/nope`, { headers: bearer(key) });
@@ -126,7 +127,7 @@ test("org self-service: members create and revoke keys; outsiders get 404; opera
     const mine = (await (await fetch(`${base}/orgs/mine`, { headers: as("alice") })).json()) as { orgs: Org[] };
     assert.deepEqual(mine.orgs.map((o) => o.name).sort(), ["Free Co", "xOrbita"]);
 
-    const created = await fetch(`${base}/orgs/${org.id}/keys`, { method: "POST", headers: as("alice"), body: JSON.stringify({ name: "ci" }) });
+    const created = await fetch(`${base}/orgs/${org.id}/keys`, { method: "POST", headers: as("alice"), body: JSON.stringify({ name: "ci", ...ALL_SCOPES }) });
     assert.equal(created.status, 201);
     const { key, info } = (await created.json()) as { key: string; info: ApiKeyInfo };
     assert.ok(store.resolveKey(key));
