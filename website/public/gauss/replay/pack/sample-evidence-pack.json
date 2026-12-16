@@ -1,0 +1,1370 @@
+{
+  "schema": "gauss.evidence-pack/0.1",
+  "window": {
+    "from": "2026-01-19T00:00:00.000Z",
+    "to": "2026-01-20T02:00:00.000Z"
+  },
+  "generatedAt": "2026-01-20T02:00:00.000Z",
+  "inputs": {
+    "log": {
+      "fileSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+      "bytes": 542,
+      "rows": 7,
+      "mappingId": "generic-csv",
+      "mappingVersion": "0.1.0",
+      "rejected": [
+        {
+          "row": 3,
+          "errors": [
+            "duplicate of row 2 (same spacecraft, model and time)"
+          ]
+        },
+        {
+          "row": 5,
+          "errors": [
+            "time \"2026-01-19T05:00:00\" has no time zone; set assumeUtc in the mapping only if the customer confirms UTC"
+          ]
+        }
+      ]
+    },
+    "environment": {
+      "source": "replay jan-2026",
+      "archiveSha256": "e244daca86b037c821796910b109a2ee347428e99d430e8181cb551e8f5ec676"
+    },
+    "policy": {
+      "id": "gauss-default-0.1",
+      "degradedAtRadiation": 2,
+      "degradedAtGeomagnetic": 3,
+      "requireOrbitContext": false
+    },
+    "software": {
+      "name": "Gauss",
+      "commit": "e5c4e1323bfeef0d92cea563d43955265727bd3b",
+      "requirementsVersion": "1.27.0",
+      "trustRecordSchema": "gauss.trust-record/0.1"
+    },
+    "previousPackHash": null
+  },
+  "scope": {
+    "spacecraft": [
+      "DEMO-SAT-1",
+      "DEMO-SAT-2"
+    ],
+    "models": [
+      "cloudmask-v3.2",
+      "ship-detect-v1.4"
+    ],
+    "processorProfiles": []
+  },
+  "summary": {
+    "records": 5,
+    "verdicts": {
+      "consistent": 2,
+      "degraded-context": 3,
+      "unknown": 0
+    },
+    "bySpacecraft": [
+      {
+        "spacecraftId": "DEMO-SAT-1",
+        "verdicts": {
+          "consistent": 2,
+          "degraded-context": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "spacecraftId": "DEMO-SAT-2",
+        "verdicts": {
+          "consistent": 0,
+          "degraded-context": 2,
+          "unknown": 0
+        }
+      }
+    ],
+    "reasons": [
+      {
+        "reason": "South Atlantic Anomaly not assessed",
+        "count": 5
+      },
+      {
+        "reason": "Radiation storm S2 at geostationary orbit when the inference ran",
+        "count": 3
+      },
+      {
+        "reason": "Radiation S1 and geomagnetic G0, below the policy thresholds",
+        "count": 2
+      }
+    ]
+  },
+  "chain": {
+    "head": "cba2390e25c35a0f6b79983d37d036ada3b953f7e9a448b1cf35b76bf773bc68",
+    "links": [
+      {
+        "recordId": "tr_98721adfeadf9f1a90ff",
+        "recordHash": "a0c450dd1da858f5b016698d489509dcb6a312358bb01468268eeeeb3a212df4",
+        "link": "26423c6f231df00d645a37eb79692998908e81ccb23055583d1a536116450cdd"
+      },
+      {
+        "recordId": "tr_b9f4a5a0270861fa3ee7",
+        "recordHash": "5a4b36c9089a62218f11121cdedc2a47cb54116d3a7aade96e4fda630e34c6f6",
+        "link": "48488f1f1f535948a8ed32ed8cbf695b57c3fefbb851f70ffef6503a0a7e47bc"
+      },
+      {
+        "recordId": "tr_ced2849f1654150cb146",
+        "recordHash": "d2444a9c1d61706691859eace3f1da7bb8d7f47a4bd0b8bb8f3c39db01816185",
+        "link": "c489496b7cb5f2d4463737e0508075a0088f973f686c1ceefd8490ec8d7e4a3a"
+      },
+      {
+        "recordId": "tr_ee29c449ce3069e47e43",
+        "recordHash": "923d0b19113b1c85b1a8bee8b9e7272e77e36c36f69bba7362a1eab48fcad3be",
+        "link": "74c577c11dc9ae8136598ceee25b0a7de3462b1effe83b7fe50ee35432f231f4"
+      },
+      {
+        "recordId": "tr_748ae0aa10503339045e",
+        "recordHash": "210b1810d97fb4fecda5244bb9c046f3d18b19616ce43ef59b4cb578e27e9682",
+        "link": "cba2390e25c35a0f6b79983d37d036ada3b953f7e9a448b1cf35b76bf773bc68"
+      }
+    ]
+  },
+  "records": [
+    {
+      "schema": "gauss.trust-record/0.1",
+      "generatedAt": "2026-01-20T02:00:00.000Z",
+      "inference": {
+        "time": "2026-01-19T02:10:00.000Z",
+        "spacecraftId": "DEMO-SAT-1",
+        "modelId": "cloudmask-v3.2",
+        "processorProfileId": null,
+        "output": {
+          "label": "clear"
+        },
+        "confidence": 0.94,
+        "ingest": {
+          "fileSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+          "row": 1,
+          "mappingId": "generic-csv",
+          "mappingVersion": "0.1.0"
+        }
+      },
+      "environmentSource": "replay jan-2026",
+      "environment": {
+        "radiation": {
+          "value": {
+            "level": 1,
+            "label": "S1"
+          },
+          "source": "NOAA S-scale from GOES ≥10 MeV integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "fetchedAt": "2026-01-19T02:10:00.000Z",
+          "observedAt": "2026-01-19T02:05:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured: GOES >=10 MeV protons 42 pfu",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position."
+          ]
+        },
+        "geomagnetic": {
+          "value": {
+            "level": 0,
+            "label": "G0"
+          },
+          "source": "NOAA G-scale from planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "fetchedAt": "2026-01-19T02:10:00.000Z",
+          "observedAt": "2026-01-18T21:00:00.000Z",
+          "ageSeconds": 18600,
+          "confidence": "high",
+          "method": "measured: Kp 3.00 (last completed 3-hour Kp)",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "radioBlackout": {
+          "value": {
+            "level": 0,
+            "label": "R0"
+          },
+          "source": "NOAA R-scale from GOES 0.1–0.8 nm X-rays",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json",
+          "fetchedAt": "2026-01-19T02:10:00.000Z",
+          "observedAt": "2026-01-19T02:09:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "high",
+          "method": "measured: GOES 0.1-0.8nm X-rays 4.6e-6 W/m² (C4.6)",
+          "limitations": [
+            "Affects dayside HF radio and GNSS links, not onboard electronics directly."
+          ]
+        },
+        "particleFlux": {
+          "value": {
+            "value": 42.15359878540039,
+            "unit": "pfu",
+            "channel": ">=10 MeV",
+            "satellite": "GOES-18"
+          },
+          "source": "GOES-18 integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "observedAt": "2026-01-19T02:05:00.000Z",
+          "fetchedAt": "2026-01-19T02:10:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position.",
+            "Integral flux above 10 MeV; not a spectrum at this spacecraft."
+          ]
+        },
+        "kp": {
+          "value": {
+            "value": 3,
+            "kind": "planetary-3h"
+          },
+          "source": "NOAA planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "observedAt": "2026-01-18T21:00:00.000Z",
+          "fetchedAt": "2026-01-19T02:10:00.000Z",
+          "ageSeconds": 18600,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "dst": {
+          "value": {
+            "value": -76.02915722409382
+          },
+          "source": "Gauss nowcast model",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T02:09:00.000Z",
+          "fetchedAt": "2026-01-19T02:10:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "low",
+          "method": "model: O'Brien & McPherron (2000) ring-current, from solarWind.speed, magneticField.z, solarWind.dynamicPressure",
+          "limitations": [
+            "Modelled, not measured; it under-reads intense storms (−276 vs −406 nT measured, May 2024 replay)."
+          ]
+        }
+      },
+      "orbit": {
+        "position": {
+          "value": {
+            "latDeg": 12.4,
+            "lonDeg": 101.7,
+            "altKm": 525
+          },
+          "source": "Supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T02:10:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "as supplied",
+          "limitations": [
+            "Read as geocentric latitude and longitude, altitude above a 6371.2 km sphere."
+          ]
+        },
+        "saa": {
+          "value": null,
+          "source": "South Atlantic Anomaly from IGRF-14 |B| (AMS-01 thresholds, Fiandrini et al. 2002/2003)",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)"
+          ]
+        },
+        "fieldStrength": {
+          "value": 32484,
+          "source": "IGRF-14 (IAGA V-MOD)",
+          "sourceUrl": "https://www.ngdc.noaa.gov/IAGA/vmod/coeffs/igrf14coeffs.txt",
+          "observedAt": "2026-01-19T02:10:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "spherical-harmonic synthesis to degree 13 at the position and date",
+          "limitations": [
+            "Earth's internal (main) field only: no external or storm-time field."
+          ]
+        },
+        "lShell": {
+          "value": 1.086,
+          "source": "Computed from the supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T02:10:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "medium",
+          "method": "centred-dipole L = (r/RE)/cos²(magnetic latitude), IGRF-14 2025 dipole pole",
+          "limitations": [
+            "Centred-dipole approximation: differs most from the full-field L where the field is least dipolar, including the South Atlantic Anomaly."
+          ]
+        }
+      },
+      "upsetRisk": {
+        "value": null,
+        "source": "Processor radiation profile",
+        "sourceUrl": null,
+        "observedAt": null,
+        "fetchedAt": null,
+        "ageSeconds": null,
+        "confidence": "none",
+        "method": "unknown",
+        "limitations": [
+          "No processor profile given; an upset-rate band needs a cited profile (PR-02, GAU-58)."
+        ]
+      },
+      "checks": [
+        {
+          "id": "l1-field-magnitude",
+          "status": "pass",
+          "reason": "ACE Bt and |B| agree in all 30 samples of the last 30 min"
+        },
+        {
+          "id": "l1-plasma-tracking",
+          "status": "pass",
+          "reason": "ACE speed varied 26 km/s with |B| 7.7–8.4 nT over the last 60 min"
+        },
+        {
+          "id": "goes-proton-spectrum",
+          "status": "pass",
+          "reason": "Integral flux falls with energy across >=10 MeV, >=50 MeV, >=100 MeV"
+        },
+        {
+          "id": "goes-proton-channels",
+          "status": "pass",
+          "reason": ">=10 MeV, >=50 MeV, >=100 MeV: current and varying"
+        },
+        {
+          "id": "goes-xray",
+          "status": "pass",
+          "reason": "0.1-0.8nm: current and varying"
+        },
+        {
+          "id": "noaa-scales",
+          "status": "unknown",
+          "reason": "NOAA scales not available"
+        }
+      ],
+      "verdict": {
+        "value": "consistent",
+        "reasons": [
+          "Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged",
+          "South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)"
+        ],
+        "policy": {
+          "id": "gauss-default-0.1",
+          "degradedAtRadiation": 2,
+          "degradedAtGeomagnetic": 3,
+          "requireOrbitContext": false
+        }
+      },
+      "limitations": [
+        "This record describes the space environment when the inference ran. It says nothing about the spacecraft's hardware or whether the output was right.",
+        "Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.",
+        "Advisory only: Gauss has no telecommand authority over any spacecraft.",
+        "No regulatory or compliance claim is made."
+      ],
+      "recordId": "tr_98721adfeadf9f1a90ff",
+      "hash": "a0c450dd1da858f5b016698d489509dcb6a312358bb01468268eeeeb3a212df4"
+    },
+    {
+      "schema": "gauss.trust-record/0.1",
+      "generatedAt": "2026-01-20T02:00:00.000Z",
+      "inference": {
+        "time": "2026-01-19T03:00:00.000Z",
+        "spacecraftId": "DEMO-SAT-1",
+        "modelId": "cloudmask-v3.2",
+        "processorProfileId": null,
+        "output": {
+          "label": "cloud"
+        },
+        "confidence": 0.81,
+        "ingest": {
+          "fileSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+          "row": 2,
+          "mappingId": "generic-csv",
+          "mappingVersion": "0.1.0"
+        }
+      },
+      "environmentSource": "replay jan-2026",
+      "environment": {
+        "radiation": {
+          "value": {
+            "level": 1,
+            "label": "S1"
+          },
+          "source": "NOAA S-scale from GOES ≥10 MeV integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "fetchedAt": "2026-01-19T03:00:00.000Z",
+          "observedAt": "2026-01-19T02:55:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured: GOES >=10 MeV protons 42 pfu",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position."
+          ]
+        },
+        "geomagnetic": {
+          "value": {
+            "level": 0,
+            "label": "G0"
+          },
+          "source": "NOAA G-scale from planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "fetchedAt": "2026-01-19T03:00:00.000Z",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "ageSeconds": 10800,
+          "confidence": "high",
+          "method": "measured: Kp 3.33 (last completed 3-hour Kp)",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "radioBlackout": {
+          "value": {
+            "level": 0,
+            "label": "R0"
+          },
+          "source": "NOAA R-scale from GOES 0.1–0.8 nm X-rays",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json",
+          "fetchedAt": "2026-01-19T03:00:00.000Z",
+          "observedAt": "2026-01-19T02:59:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "high",
+          "method": "measured: GOES 0.1-0.8nm X-rays 3.8e-6 W/m² (C3.8)",
+          "limitations": [
+            "Affects dayside HF radio and GNSS links, not onboard electronics directly."
+          ]
+        },
+        "particleFlux": {
+          "value": {
+            "value": 41.52965545654297,
+            "unit": "pfu",
+            "channel": ">=10 MeV",
+            "satellite": "GOES-18"
+          },
+          "source": "GOES-18 integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "observedAt": "2026-01-19T02:55:00.000Z",
+          "fetchedAt": "2026-01-19T03:00:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position.",
+            "Integral flux above 10 MeV; not a spectrum at this spacecraft."
+          ]
+        },
+        "kp": {
+          "value": {
+            "value": 3.33,
+            "kind": "planetary-3h"
+          },
+          "source": "NOAA planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "fetchedAt": "2026-01-19T03:00:00.000Z",
+          "ageSeconds": 10800,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "dst": {
+          "value": {
+            "value": -73.05553608364596
+          },
+          "source": "Gauss nowcast model",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T02:59:00.000Z",
+          "fetchedAt": "2026-01-19T03:00:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "low",
+          "method": "model: O'Brien & McPherron (2000) ring-current, from solarWind.speed, magneticField.z, solarWind.dynamicPressure",
+          "limitations": [
+            "Modelled, not measured; it under-reads intense storms (−276 vs −406 nT measured, May 2024 replay)."
+          ]
+        }
+      },
+      "orbit": {
+        "position": {
+          "value": {
+            "latDeg": 14.9,
+            "lonDeg": 104.2,
+            "altKm": 525
+          },
+          "source": "Supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T03:00:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "as supplied",
+          "limitations": [
+            "Read as geocentric latitude and longitude, altitude above a 6371.2 km sphere."
+          ]
+        },
+        "saa": {
+          "value": null,
+          "source": "South Atlantic Anomaly from IGRF-14 |B| (AMS-01 thresholds, Fiandrini et al. 2002/2003)",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)"
+          ]
+        },
+        "fieldStrength": {
+          "value": 32968,
+          "source": "IGRF-14 (IAGA V-MOD)",
+          "sourceUrl": "https://www.ngdc.noaa.gov/IAGA/vmod/coeffs/igrf14coeffs.txt",
+          "observedAt": "2026-01-19T03:00:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "spherical-harmonic synthesis to degree 13 at the position and date",
+          "limitations": [
+            "Earth's internal (main) field only: no external or storm-time field."
+          ]
+        },
+        "lShell": {
+          "value": 1.093,
+          "source": "Computed from the supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T03:00:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "medium",
+          "method": "centred-dipole L = (r/RE)/cos²(magnetic latitude), IGRF-14 2025 dipole pole",
+          "limitations": [
+            "Centred-dipole approximation: differs most from the full-field L where the field is least dipolar, including the South Atlantic Anomaly."
+          ]
+        }
+      },
+      "upsetRisk": {
+        "value": null,
+        "source": "Processor radiation profile",
+        "sourceUrl": null,
+        "observedAt": null,
+        "fetchedAt": null,
+        "ageSeconds": null,
+        "confidence": "none",
+        "method": "unknown",
+        "limitations": [
+          "No processor profile given; an upset-rate band needs a cited profile (PR-02, GAU-58)."
+        ]
+      },
+      "checks": [
+        {
+          "id": "l1-field-magnitude",
+          "status": "pass",
+          "reason": "ACE Bt and |B| agree in all 13 samples of the last 30 min"
+        },
+        {
+          "id": "l1-plasma-tracking",
+          "status": "pass",
+          "reason": "ACE speed varied 27 km/s with |B| 8.2–8.6 nT over the last 60 min"
+        },
+        {
+          "id": "goes-proton-spectrum",
+          "status": "pass",
+          "reason": "Integral flux falls with energy across >=10 MeV, >=50 MeV, >=100 MeV"
+        },
+        {
+          "id": "goes-proton-channels",
+          "status": "pass",
+          "reason": ">=10 MeV, >=50 MeV, >=100 MeV: current and varying"
+        },
+        {
+          "id": "goes-xray",
+          "status": "pass",
+          "reason": "0.1-0.8nm: current and varying"
+        },
+        {
+          "id": "noaa-scales",
+          "status": "unknown",
+          "reason": "NOAA scales not available"
+        }
+      ],
+      "verdict": {
+        "value": "consistent",
+        "reasons": [
+          "Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged",
+          "South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 525 km (range 300–450 km)"
+        ],
+        "policy": {
+          "id": "gauss-default-0.1",
+          "degradedAtRadiation": 2,
+          "degradedAtGeomagnetic": 3,
+          "requireOrbitContext": false
+        }
+      },
+      "limitations": [
+        "This record describes the space environment when the inference ran. It says nothing about the spacecraft's hardware or whether the output was right.",
+        "Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.",
+        "Advisory only: Gauss has no telecommand authority over any spacecraft.",
+        "No regulatory or compliance claim is made."
+      ],
+      "recordId": "tr_b9f4a5a0270861fa3ee7",
+      "hash": "5a4b36c9089a62218f11121cdedc2a47cb54116d3a7aade96e4fda630e34c6f6"
+    },
+    {
+      "schema": "gauss.trust-record/0.1",
+      "generatedAt": "2026-01-20T02:00:00.000Z",
+      "inference": {
+        "time": "2026-01-19T04:50:30.000Z",
+        "spacecraftId": "DEMO-SAT-1",
+        "modelId": "cloudmask-v3.2",
+        "processorProfileId": null,
+        "output": {
+          "label": "cloud"
+        },
+        "confidence": 0.88,
+        "ingest": {
+          "fileSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+          "row": 4,
+          "mappingId": "generic-csv",
+          "mappingVersion": "0.1.0"
+        }
+      },
+      "environmentSource": "replay jan-2026",
+      "environment": {
+        "radiation": {
+          "value": {
+            "level": 2,
+            "label": "S2"
+          },
+          "source": "NOAA S-scale from GOES ≥10 MeV integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "fetchedAt": "2026-01-19T04:50:00.000Z",
+          "observedAt": "2026-01-19T04:45:00.000Z",
+          "ageSeconds": 330,
+          "confidence": "high",
+          "method": "measured: GOES >=10 MeV protons 109 pfu",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position."
+          ]
+        },
+        "geomagnetic": {
+          "value": {
+            "level": 0,
+            "label": "G0"
+          },
+          "source": "NOAA G-scale from planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "fetchedAt": "2026-01-19T04:50:00.000Z",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "ageSeconds": 17430,
+          "confidence": "high",
+          "method": "measured: Kp 3.33 (last completed 3-hour Kp)",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "radioBlackout": {
+          "value": {
+            "level": 0,
+            "label": "R0"
+          },
+          "source": "NOAA R-scale from GOES 0.1–0.8 nm X-rays",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json",
+          "fetchedAt": "2026-01-19T04:50:00.000Z",
+          "observedAt": "2026-01-19T04:49:00.000Z",
+          "ageSeconds": 90,
+          "confidence": "high",
+          "method": "measured: GOES 0.1-0.8nm X-rays 3.0e-6 W/m² (C3.0)",
+          "limitations": [
+            "Affects dayside HF radio and GNSS links, not onboard electronics directly."
+          ]
+        },
+        "particleFlux": {
+          "value": {
+            "value": 109.27397155761719,
+            "unit": "pfu",
+            "channel": ">=10 MeV",
+            "satellite": "GOES-18"
+          },
+          "source": "GOES-18 integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "observedAt": "2026-01-19T04:45:00.000Z",
+          "fetchedAt": "2026-01-19T04:50:00.000Z",
+          "ageSeconds": 330,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position.",
+            "Integral flux above 10 MeV; not a spectrum at this spacecraft."
+          ]
+        },
+        "kp": {
+          "value": {
+            "value": 3.33,
+            "kind": "planetary-3h"
+          },
+          "source": "NOAA planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "fetchedAt": "2026-01-19T04:50:00.000Z",
+          "ageSeconds": 17430,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "dst": {
+          "value": {
+            "value": -66.99676292917118
+          },
+          "source": "Gauss nowcast model",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T04:49:00.000Z",
+          "fetchedAt": "2026-01-19T04:50:00.000Z",
+          "ageSeconds": 90,
+          "confidence": "low",
+          "method": "model: O'Brien & McPherron (2000) ring-current, from solarWind.speed, magneticField.z, solarWind.dynamicPressure",
+          "limitations": [
+            "Modelled, not measured; it under-reads intense storms (−276 vs −406 nT measured, May 2024 replay)."
+          ]
+        }
+      },
+      "orbit": {
+        "position": {
+          "value": null,
+          "source": "Spacecraft position",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "No ephemeris or TLE given."
+          ]
+        },
+        "saa": {
+          "value": null,
+          "source": "South Atlantic Anomaly",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "No ephemeris or TLE given."
+          ]
+        },
+        "fieldStrength": {
+          "value": null,
+          "source": "IGRF-14 (IAGA V-MOD)",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "No ephemeris or TLE given."
+          ]
+        },
+        "lShell": {
+          "value": null,
+          "source": "L-shell",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "No ephemeris or TLE given."
+          ]
+        }
+      },
+      "upsetRisk": {
+        "value": null,
+        "source": "Processor radiation profile",
+        "sourceUrl": null,
+        "observedAt": null,
+        "fetchedAt": null,
+        "ageSeconds": null,
+        "confidence": "none",
+        "method": "unknown",
+        "limitations": [
+          "No processor profile given; an upset-rate band needs a cited profile (PR-02, GAU-58)."
+        ]
+      },
+      "checks": [
+        {
+          "id": "l1-field-magnitude",
+          "status": "pass",
+          "reason": "ACE Bt and |B| agree in all 30 samples of the last 30 min"
+        },
+        {
+          "id": "l1-plasma-tracking",
+          "status": "pass",
+          "reason": "ACE speed varied 14 km/s with |B| 8.2–8.5 nT over the last 60 min"
+        },
+        {
+          "id": "goes-proton-spectrum",
+          "status": "pass",
+          "reason": "Integral flux falls with energy across >=10 MeV, >=50 MeV, >=100 MeV"
+        },
+        {
+          "id": "goes-proton-channels",
+          "status": "pass",
+          "reason": ">=10 MeV, >=50 MeV, >=100 MeV: current and varying"
+        },
+        {
+          "id": "goes-xray",
+          "status": "pass",
+          "reason": "0.1-0.8nm: current and varying"
+        },
+        {
+          "id": "noaa-scales",
+          "status": "unknown",
+          "reason": "NOAA scales not available"
+        }
+      ],
+      "verdict": {
+        "value": "degraded-context",
+        "reasons": [
+          "Radiation storm S2 at geostationary orbit when the inference ran",
+          "South Atlantic Anomaly not assessed: No ephemeris or TLE given."
+        ],
+        "policy": {
+          "id": "gauss-default-0.1",
+          "degradedAtRadiation": 2,
+          "degradedAtGeomagnetic": 3,
+          "requireOrbitContext": false
+        }
+      },
+      "limitations": [
+        "This record describes the space environment when the inference ran. It says nothing about the spacecraft's hardware or whether the output was right.",
+        "Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.",
+        "Advisory only: Gauss has no telecommand authority over any spacecraft.",
+        "No regulatory or compliance claim is made."
+      ],
+      "recordId": "tr_ced2849f1654150cb146",
+      "hash": "d2444a9c1d61706691859eace3f1da7bb8d7f47a4bd0b8bb8f3c39db01816185"
+    },
+    {
+      "schema": "gauss.trust-record/0.1",
+      "generatedAt": "2026-01-20T02:00:00.000Z",
+      "inference": {
+        "time": "2026-01-19T05:10:00.000Z",
+        "spacecraftId": "DEMO-SAT-2",
+        "modelId": "ship-detect-v1.4",
+        "processorProfileId": null,
+        "output": {
+          "label": "vessel"
+        },
+        "confidence": 0.91,
+        "ingest": {
+          "fileSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+          "row": 6,
+          "mappingId": "generic-csv",
+          "mappingVersion": "0.1.0"
+        }
+      },
+      "environmentSource": "replay jan-2026",
+      "environment": {
+        "radiation": {
+          "value": {
+            "level": 2,
+            "label": "S2"
+          },
+          "source": "NOAA S-scale from GOES ≥10 MeV integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "fetchedAt": "2026-01-19T05:10:00.000Z",
+          "observedAt": "2026-01-19T05:05:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured: GOES >=10 MeV protons 122 pfu",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position."
+          ]
+        },
+        "geomagnetic": {
+          "value": {
+            "level": 0,
+            "label": "G0"
+          },
+          "source": "NOAA G-scale from planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "fetchedAt": "2026-01-19T05:10:00.000Z",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "ageSeconds": 18600,
+          "confidence": "high",
+          "method": "measured: Kp 3.33 (last completed 3-hour Kp)",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "radioBlackout": {
+          "value": {
+            "level": 0,
+            "label": "R0"
+          },
+          "source": "NOAA R-scale from GOES 0.1–0.8 nm X-rays",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json",
+          "fetchedAt": "2026-01-19T05:10:00.000Z",
+          "observedAt": "2026-01-19T05:09:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "high",
+          "method": "measured: GOES 0.1-0.8nm X-rays 3.1e-6 W/m² (C3.0)",
+          "limitations": [
+            "Affects dayside HF radio and GNSS links, not onboard electronics directly."
+          ]
+        },
+        "particleFlux": {
+          "value": {
+            "value": 121.606201171875,
+            "unit": "pfu",
+            "channel": ">=10 MeV",
+            "satellite": "GOES-18"
+          },
+          "source": "GOES-18 integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "observedAt": "2026-01-19T05:05:00.000Z",
+          "fetchedAt": "2026-01-19T05:10:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position.",
+            "Integral flux above 10 MeV; not a spectrum at this spacecraft."
+          ]
+        },
+        "kp": {
+          "value": {
+            "value": 3.33,
+            "kind": "planetary-3h"
+          },
+          "source": "NOAA planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "fetchedAt": "2026-01-19T05:10:00.000Z",
+          "ageSeconds": 18600,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "dst": {
+          "value": {
+            "value": -65.98047183119412
+          },
+          "source": "Gauss nowcast model",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T05:09:00.000Z",
+          "fetchedAt": "2026-01-19T05:10:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "low",
+          "method": "model: O'Brien & McPherron (2000) ring-current, from solarWind.speed, magneticField.z, solarWind.dynamicPressure",
+          "limitations": [
+            "Modelled, not measured; it under-reads intense storms (−276 vs −406 nT measured, May 2024 replay)."
+          ]
+        }
+      },
+      "orbit": {
+        "position": {
+          "value": {
+            "latDeg": -3.1,
+            "lonDeg": 71,
+            "altKm": 540
+          },
+          "source": "Supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T05:10:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "as supplied",
+          "limitations": [
+            "Read as geocentric latitude and longitude, altitude above a 6371.2 km sphere."
+          ]
+        },
+        "saa": {
+          "value": null,
+          "source": "South Atlantic Anomaly from IGRF-14 |B| (AMS-01 thresholds, Fiandrini et al. 2002/2003)",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)"
+          ]
+        },
+        "fieldStrength": {
+          "value": 30785,
+          "source": "IGRF-14 (IAGA V-MOD)",
+          "sourceUrl": "https://www.ngdc.noaa.gov/IAGA/vmod/coeffs/igrf14coeffs.txt",
+          "observedAt": "2026-01-19T05:10:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "spherical-harmonic synthesis to degree 13 at the position and date",
+          "limitations": [
+            "Earth's internal (main) field only: no external or storm-time field."
+          ]
+        },
+        "lShell": {
+          "value": 1.122,
+          "source": "Computed from the supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T05:10:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "medium",
+          "method": "centred-dipole L = (r/RE)/cos²(magnetic latitude), IGRF-14 2025 dipole pole",
+          "limitations": [
+            "Centred-dipole approximation: differs most from the full-field L where the field is least dipolar, including the South Atlantic Anomaly."
+          ]
+        }
+      },
+      "upsetRisk": {
+        "value": null,
+        "source": "Processor radiation profile",
+        "sourceUrl": null,
+        "observedAt": null,
+        "fetchedAt": null,
+        "ageSeconds": null,
+        "confidence": "none",
+        "method": "unknown",
+        "limitations": [
+          "No processor profile given; an upset-rate band needs a cited profile (PR-02, GAU-58)."
+        ]
+      },
+      "checks": [
+        {
+          "id": "l1-field-magnitude",
+          "status": "pass",
+          "reason": "ACE Bt and |B| agree in all 30 samples of the last 30 min"
+        },
+        {
+          "id": "l1-plasma-tracking",
+          "status": "pass",
+          "reason": "ACE speed varied 14 km/s with |B| 8.2–8.5 nT over the last 60 min"
+        },
+        {
+          "id": "goes-proton-spectrum",
+          "status": "pass",
+          "reason": "Integral flux falls with energy across >=10 MeV, >=50 MeV, >=100 MeV"
+        },
+        {
+          "id": "goes-proton-channels",
+          "status": "pass",
+          "reason": ">=10 MeV, >=50 MeV, >=100 MeV: current and varying"
+        },
+        {
+          "id": "goes-xray",
+          "status": "pass",
+          "reason": "0.1-0.8nm: current and varying"
+        },
+        {
+          "id": "noaa-scales",
+          "status": "unknown",
+          "reason": "NOAA scales not available"
+        }
+      ],
+      "verdict": {
+        "value": "degraded-context",
+        "reasons": [
+          "Radiation storm S2 at geostationary orbit when the inference ran",
+          "South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)"
+        ],
+        "policy": {
+          "id": "gauss-default-0.1",
+          "degradedAtRadiation": 2,
+          "degradedAtGeomagnetic": 3,
+          "requireOrbitContext": false
+        }
+      },
+      "limitations": [
+        "This record describes the space environment when the inference ran. It says nothing about the spacecraft's hardware or whether the output was right.",
+        "Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.",
+        "Advisory only: Gauss has no telecommand authority over any spacecraft.",
+        "No regulatory or compliance claim is made."
+      ],
+      "recordId": "tr_ee29c449ce3069e47e43",
+      "hash": "923d0b19113b1c85b1a8bee8b9e7272e77e36c36f69bba7362a1eab48fcad3be"
+    },
+    {
+      "schema": "gauss.trust-record/0.1",
+      "generatedAt": "2026-01-20T02:00:00.000Z",
+      "inference": {
+        "time": "2026-01-19T05:20:00.000Z",
+        "spacecraftId": "DEMO-SAT-2",
+        "modelId": "ship-detect-v1.4",
+        "processorProfileId": null,
+        "output": {
+          "label": "vessel"
+        },
+        "confidence": 0.77,
+        "ingest": {
+          "fileSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+          "row": 7,
+          "mappingId": "generic-csv",
+          "mappingVersion": "0.1.0"
+        }
+      },
+      "environmentSource": "replay jan-2026",
+      "environment": {
+        "radiation": {
+          "value": {
+            "level": 2,
+            "label": "S2"
+          },
+          "source": "NOAA S-scale from GOES ≥10 MeV integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "fetchedAt": "2026-01-19T05:20:00.000Z",
+          "observedAt": "2026-01-19T05:15:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured: GOES >=10 MeV protons 139 pfu",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position."
+          ]
+        },
+        "geomagnetic": {
+          "value": {
+            "level": 0,
+            "label": "G0"
+          },
+          "source": "NOAA G-scale from planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "fetchedAt": "2026-01-19T05:20:00.000Z",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "ageSeconds": 19200,
+          "confidence": "high",
+          "method": "measured: Kp 3.33 (last completed 3-hour Kp)",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "radioBlackout": {
+          "value": {
+            "level": 0,
+            "label": "R0"
+          },
+          "source": "NOAA R-scale from GOES 0.1–0.8 nm X-rays",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json",
+          "fetchedAt": "2026-01-19T05:20:00.000Z",
+          "observedAt": "2026-01-19T05:19:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "high",
+          "method": "measured: GOES 0.1-0.8nm X-rays 3.1e-6 W/m² (C3.1)",
+          "limitations": [
+            "Affects dayside HF radio and GNSS links, not onboard electronics directly."
+          ]
+        },
+        "particleFlux": {
+          "value": {
+            "value": 139.01234436035156,
+            "unit": "pfu",
+            "channel": ">=10 MeV",
+            "satellite": "GOES-18"
+          },
+          "source": "GOES-18 integral protons",
+          "sourceUrl": "https://services.swpc.noaa.gov/json/goes/primary/integral-protons-6-hour.json",
+          "observedAt": "2026-01-19T05:15:00.000Z",
+          "fetchedAt": "2026-01-19T05:20:00.000Z",
+          "ageSeconds": 300,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Measured by GOES at geostationary orbit, not at this spacecraft's position.",
+            "Integral flux above 10 MeV; not a spectrum at this spacecraft."
+          ]
+        },
+        "kp": {
+          "value": {
+            "value": 3.33,
+            "kind": "planetary-3h"
+          },
+          "source": "NOAA planetary Kp",
+          "sourceUrl": "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
+          "observedAt": "2026-01-19T00:00:00.000Z",
+          "fetchedAt": "2026-01-19T05:20:00.000Z",
+          "ageSeconds": 19200,
+          "confidence": "high",
+          "method": "measured",
+          "limitations": [
+            "Last completed 3-hour Kp: can lag a rising storm by up to 3 h."
+          ]
+        },
+        "dst": {
+          "value": {
+            "value": -65.45308702521841
+          },
+          "source": "Gauss nowcast model",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T05:19:00.000Z",
+          "fetchedAt": "2026-01-19T05:20:00.000Z",
+          "ageSeconds": 60,
+          "confidence": "low",
+          "method": "model: O'Brien & McPherron (2000) ring-current, from solarWind.speed, magneticField.z, solarWind.dynamicPressure",
+          "limitations": [
+            "Modelled, not measured; it under-reads intense storms (−276 vs −406 nT measured, May 2024 replay)."
+          ]
+        }
+      },
+      "orbit": {
+        "position": {
+          "value": {
+            "latDeg": -1.2,
+            "lonDeg": 75.3,
+            "altKm": 540
+          },
+          "source": "Supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T05:20:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "as supplied",
+          "limitations": [
+            "Read as geocentric latitude and longitude, altitude above a 6371.2 km sphere."
+          ]
+        },
+        "saa": {
+          "value": null,
+          "source": "South Atlantic Anomaly from IGRF-14 |B| (AMS-01 thresholds, Fiandrini et al. 2002/2003)",
+          "sourceUrl": null,
+          "observedAt": null,
+          "fetchedAt": null,
+          "ageSeconds": null,
+          "confidence": "none",
+          "method": "unknown",
+          "limitations": [
+            "The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)"
+          ]
+        },
+        "fieldStrength": {
+          "value": 31092,
+          "source": "IGRF-14 (IAGA V-MOD)",
+          "sourceUrl": "https://www.ngdc.noaa.gov/IAGA/vmod/coeffs/igrf14coeffs.txt",
+          "observedAt": "2026-01-19T05:20:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "high",
+          "method": "spherical-harmonic synthesis to degree 13 at the position and date",
+          "limitations": [
+            "Earth's internal (main) field only: no external or storm-time field."
+          ]
+        },
+        "lShell": {
+          "value": 1.112,
+          "source": "Computed from the supplied ephemeris",
+          "sourceUrl": null,
+          "observedAt": "2026-01-19T05:20:00.000Z",
+          "fetchedAt": null,
+          "ageSeconds": 0,
+          "confidence": "medium",
+          "method": "centred-dipole L = (r/RE)/cos²(magnetic latitude), IGRF-14 2025 dipole pole",
+          "limitations": [
+            "Centred-dipole approximation: differs most from the full-field L where the field is least dipolar, including the South Atlantic Anomaly."
+          ]
+        }
+      },
+      "upsetRisk": {
+        "value": null,
+        "source": "Processor radiation profile",
+        "sourceUrl": null,
+        "observedAt": null,
+        "fetchedAt": null,
+        "ageSeconds": null,
+        "confidence": "none",
+        "method": "unknown",
+        "limitations": [
+          "No processor profile given; an upset-rate band needs a cited profile (PR-02, GAU-58)."
+        ]
+      },
+      "checks": [
+        {
+          "id": "l1-field-magnitude",
+          "status": "pass",
+          "reason": "ACE Bt and |B| agree in all 30 samples of the last 30 min"
+        },
+        {
+          "id": "l1-plasma-tracking",
+          "status": "pass",
+          "reason": "ACE speed varied 15 km/s with |B| 8.2–8.5 nT over the last 60 min"
+        },
+        {
+          "id": "goes-proton-spectrum",
+          "status": "pass",
+          "reason": "Integral flux falls with energy across >=10 MeV, >=50 MeV, >=100 MeV"
+        },
+        {
+          "id": "goes-proton-channels",
+          "status": "pass",
+          "reason": ">=10 MeV, >=50 MeV, >=100 MeV: current and varying"
+        },
+        {
+          "id": "goes-xray",
+          "status": "pass",
+          "reason": "0.1-0.8nm: current and varying"
+        },
+        {
+          "id": "noaa-scales",
+          "status": "unknown",
+          "reason": "NOAA scales not available"
+        }
+      ],
+      "verdict": {
+        "value": "degraded-context",
+        "reasons": [
+          "Radiation storm S2 at geostationary orbit when the inference ran",
+          "South Atlantic Anomaly not assessed: The B thresholds were set at about 320–390 km; not applied at 540 km (range 300–450 km)"
+        ],
+        "policy": {
+          "id": "gauss-default-0.1",
+          "degradedAtRadiation": 2,
+          "degradedAtGeomagnetic": 3,
+          "requireOrbitContext": false
+        }
+      },
+      "limitations": [
+        "This record describes the space environment when the inference ran. It says nothing about the spacecraft's hardware or whether the output was right.",
+        "Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.",
+        "Advisory only: Gauss has no telecommand authority over any spacecraft.",
+        "No regulatory or compliance claim is made."
+      ],
+      "recordId": "tr_748ae0aa10503339045e",
+      "hash": "210b1810d97fb4fecda5244bb9c046f3d18b19616ce43ef59b4cb578e27e9682"
+    }
+  ],
+  "limitations": [
+    "Environment, not spacecraft: this pack describes the space environment when each inference ran, from public monitors and models. Nothing in it was measured on the spacecraft, and it says nothing about the spacecraft's hardware or whether any output was right.",
+    "Advisory only: Gauss has no telecommand authority over any spacecraft.",
+    "No regulatory or compliance claim is made.",
+    "Integrity and authorship: the hashes show whether the pack changed after it was made. A valid signature from a key in the published Gauss keyring shows that Gauss made it; an unsigned pack shows integrity only, given a trusted copy of the pack hash.",
+    "Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.",
+    "Measured by GOES at geostationary orbit, not at this spacecraft's position.",
+    "Last completed 3-hour Kp: can lag a rising storm by up to 3 h.",
+    "Affects dayside HF radio and GNSS links, not onboard electronics directly.",
+    "Integral flux above 10 MeV; not a spectrum at this spacecraft.",
+    "Modelled, not measured; it under-reads intense storms (−276 vs −406 nT measured, May 2024 replay).",
+    "Read as geocentric latitude and longitude, altitude above a 6371.2 km sphere.",
+    "Earth's internal (main) field only: no external or storm-time field.",
+    "Centred-dipole approximation: differs most from the full-field L where the field is least dipolar, including the South Atlantic Anomaly."
+  ],
+  "signature": null,
+  "packId": "ep_d04c8445bf6edd4d7030",
+  "packHash": "d3cc046c0d9ff6a3520431c256af5ce8e2701bb7c3649121521c6199cca5cf59"
+}

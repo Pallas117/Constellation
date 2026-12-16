@@ -4,6 +4,7 @@
 # and scripts are checked as text.
 #   bash scripts/ops/vps/vps-kit.test.sh      (part of the ops tests)
 #   GAUSS_OPS_JUNIT=<file> also writes a JUnit report, one case per expect, named as the expect.
+# shellcheck disable=SC2319 # "[ condition ]; expect <name> $?" is this file's pattern: $? is the condition's result, read at once.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 JUNIT="${GAUSS_OPS_JUNIT:-}"; [ -z "$JUNIT" ] || . "$D/../junit.sh"
@@ -33,8 +34,13 @@ out_nokey=$(env -u TS_AUTHKEY bash "$B" --dry-run 2>&1); rc=$?
 has 'tailscale ip -4 >/dev/null 2>&1 \\' "$B" && has 'login was not approved' "$B"; expect "vps bootstrap checks the tailnet answers after the login and says clearly when it did not" $?
 
 # --- Node pinned, clone ownership, hub.env ---
-[ "$(tr -d '[:space:]' < "$D/node-version")" = 26.13.0 ]; expect "vps Node version is pinned to 26.13.0 (Judith's) in node-version" $?
-[[ "$out" == *"node-v26.13.0-linux-"*"https://nodejs.org/dist/v26.13.0/"* ]] && ! has 'latest-v' "$B"; expect "vps bootstrap fetches exactly the pinned Node from nodejs.org/dist/v<version>" $?
+[ "$(tr -d '[:space:]' < "$D/node-version")" = 26.15.0 ]; expect "vps Node version is pinned to 26.15.0 (Dec 2026 security release) in node-version" $?
+[[ "$out" == *"node-v26.15.0-linux-"*"https://nodejs.org/dist/v26.15.0/"* ]] && ! has 'latest-v' "$B"; expect "vps bootstrap fetches exactly the pinned Node from nodejs.org/dist/v<version>" $?
+# One Go version everywhere: go.mod's toolchain, the Containerfile (pinned by digest) and bootstrap's fallback (GAU-330).
+GO_PIN=$(awk '$1=="toolchain"{sub(/^go/,"",$2); print $2}' "$D/../../../tools/argo/go.mod")
+[ "$GO_PIN" = 1.26.12 ]; expect "Argo's Go toolchain is pinned to 1.26.12 (Dec 2026 security release)" $?
+grep -Eq "^FROM docker\.io/library/golang:${GO_PIN//./\\.}@sha256:[0-9a-f]{64} AS build$" "$D/../../../tools/argo/Containerfile"; expect "Argo's Containerfile builds with go.mod's Go version, pinned by digest" $?
+grep -Eq "^GO_VER=${GO_PIN//./\\.}$" "$B"; expect "vps bootstrap's fallback Go version matches go.mod" $?
 has 'TODO(GAU-282 follow-up): also verify SHASUMS256.txt.sig' "$B"; expect "vps Node signature check is a named follow-up until a keyring is pinned" $?
 has 'chown -R "$SVC_USER:$SVC_USER" "$SRC"' "$B" && has 'fetch --unshallow' "$B"; expect "vps bootstrap hands a root-owned clone to gauss and deepens a shallow one" $?
 [[ "$out" == *"chown -R gauss:gauss /opt/gauss/src"* ]]; expect "vps bootstrap --dry-run says what it does with a cloud-init clone" $?
@@ -141,6 +147,8 @@ sqlite3 "$MT/judith/commerce/commerce.db" "CREATE TABLE orgs(id TEXT); INSERT IN
 echo '[{"name":"judith","owner":"u1","tokenHash":"h","enrolledAt":"2026-11-01T00:00:00Z"}]' >"$MT/judith/mesh/devices.json"
 echo 'ciphertext-bundle' >"$MT/judith/mesh/bundles/judith/b1.bundle"
 echo '{"bz_gsm_nT":-3.2}' >"$MT/judith/bedrock/telemetry.jsonl"; echo partial >"$MT/judith/bedrock/telemetry.jsonl.part"
+OID=11111111-1111-4111-8111-111111111111; mkdir -p "$MT/judith/commerce/orgs/$OID/ingests/i1" "$MT/judith/commerce/orgs/$OID/tmp/half"
+echo 'CLIENTLOGPLAINTEXT' >"$MT/judith/commerce/orgs/$OID/ingests/i1/upload.csv"; echo half >"$MT/judith/commerce/orgs/$OID/tmp/half/upload.csv"
 before=$(cd "$MT/judith" && find . -type f -exec shasum {} + | LC_ALL=C sort)
 JENV=(AUTH_DB_PATH="$AUTHDB" COMMERCE_DB_PATH="$MT/judith/commerce/commerce.db" MESH_STORE_PATH="$MT/judith/mesh/devices.json"
   MESH_BUNDLE_PATH="$MT/judith/mesh/bundles" GAUSS_BEDROCK_DIR="$MT/judith/bedrock" TMPDIR="$MT/tmp")
@@ -167,6 +175,7 @@ expect "migrate receive-key creates a 0600 key and prints only the age1 recipien
   echo "${k%%=*}=$R/var/lib/gauss/${k#*=}"; done; echo "BETTER_AUTH_SECRET=NOTPRINTEDSECRET"; } >"$R/etc/gauss/hub.env"
 echo '[{"name":"vps","owner":"u9","tokenHash":"v","enrolledAt":"2026-12-01T00:00:00Z"},{"name":"old","owner":"u9","tokenHash":"o","enrolledAt":"2026-12-01T00:00:00Z"}]' >"$R/var/lib/gauss/mesh/devices.json"
 echo old-auth >"$R/var/lib/gauss/auth/auth.db"
+mkdir -p "$R/var/lib/gauss/commerce/orgs"; echo old-org >"$R/var/lib/gauss/commerce/orgs/old"
 out=$(env "${JENV[@]}" PATH="$SB:$PATH" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:1/health" bash "$M" send "$REC_REAL" --to-dir "$MT/to" 2>&1); rc=$?
 f=$(ls "$MT/to"); sum=$(printf '%s\n' "$out" | sed -n 's/^sha256: //p')
 after=$(cd "$MT/judith" && find . -type f ! -name '*-wal' ! -name '*-shm' -exec shasum {} + | LC_ALL=C sort)
@@ -188,13 +197,16 @@ L="$R/var/lib/gauss"
   && [ "$(sqlite3 "$L/commerce/commerce.db" 'SELECT count(*) FROM orgs;')" = 3 ] && [ -f "$L/mesh/bundles/judith/b1.bundle" ] \
   && [ -f "$L/bedrock/telemetry.jsonl" ] && [ ! -e "$L/bedrock/telemetry.jsonl.part" ]
 expect "migrate round trip: auth (sessions removed), commerce, mesh bundles and bedrock arrive" $?
+cmp -s "$MT/judith/commerce/orgs/$OID/ingests/i1/upload.csv" "$L/commerce/orgs/$OID/ingests/i1/upload.csv" && [ ! -e "$L/commerce/orgs/$OID/tmp" ] \
+  && [ "$(cat "$L"/commerce/orgs.before-migrate-*/old)" = old-org ] && [[ "$out" != *CLIENTLOGPLAINTEXT* ]]
+expect "[REQ-OPS-054] migrate round trip: client files arrive without half-written uploads, and what they replace is kept aside" $?
 ls "$L"/auth/auth.db.before-migrate-* >/dev/null 2>&1 && ls "$L"/mesh/devices.json.before-migrate-* >/dev/null 2>&1 \
   && [ "$(cat "$L"/auth/auth.db.before-migrate-*)" = old-auth ]
 expect "migrate restore moves what it replaces aside as .before-migrate-<UTC>, never deletes" $?
 node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(a.map(d=>d.name).join(",")==="judith,vps"?0:1)' "$L/mesh/devices.json" \
   && [[ "$out" == *'kept this VPS'* ]]
 expect "migrate restore keeps the VPS's own device vps (only that entry) when the incoming store lacks it" $?
-[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(ls -A "$L" | grep '^\.migrate\.')" ] \
+[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(find "$L" -mindepth 1 -maxdepth 1 -name '.migrate.*')" ] \
   && [ -z "$(find "$L" -mindepth 1 -type f -perm +077 2>/dev/null || find "$L" -mindepth 1 -type f -perm /077)" ] && [ -z "$(find "$L" -mindepth 1 -type d -perm +077 2>/dev/null || find "$L" -mindepth 1 -type d -perm /077)" ]
 expect "migrate restore stops and starts the hub (and the relay it stopped), wipes scratch, files 0600 and dirs 0700" $?
 [[ "$out" != *NOTPRINTEDSECRET* && "$out" != *a@example.invalid* ]]; expect "migrate restore never prints hub.env secrets or store contents" $?
@@ -207,14 +219,40 @@ out=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R2" GAUSS_MIGRATE_HEALTH_URL="http:/
 L2="$R2/var/lib/gauss"
 [ $rc = 0 ] && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM passkey;')" = 0 ] && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM user;')" = 2 ] \
   && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] && [[ "$out" == *"dropped 2 passkey(s)"* ]] \
-  && ! grep -aq 'PASSKEYCREDID\|PASSKEYPUBLICKEY' "$L2/auth/auth.db" && [ -z "$(ls -A "$L2" | grep '^\.migrate\.')" ]
+  && ! grep -aq 'PASSKEYCREDID\|PASSKEYPUBLICKEY' "$L2/auth/auth.db" && [ -z "$(find "$L2" -mindepth 1 -maxdepth 1 -name '.migrate.*')" ]
 expect "migrate restore --drop-passkeys deletes every passkey row from the restored sign-in db and keeps the accounts" $?
 [ $REAL_AGE = 1 ] || echo "    (age not installed here: round trip used a pass-through stand-in; real encryption UNVERIFIED)"
 { kill "$HPID"; wait "$HPID"; } 2>/dev/null
 
 # --- static checks ---
-if command -v shellcheck >/dev/null; then shellcheck -S warning "$B" "$C" "$D/migrate-data.sh" "$0"; expect "vps scripts are shellcheck-clean" $?
-else bash -n "$B" && bash -n "$C" && bash -n "$D/migrate-data.sh" && bash -n "$0"; expect "vps scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
+# --- read-only hub access (gauss-ro, GAU-295) ---
+RA="$D/readonly-access.sh"; RC="$D/readonly/gauss-ro-cmd"; RL="$D/readonly/gauss-ro-logs"
+rt=$(mktemp -d); ssh-keygen -q -t ed25519 -N '' -C hub-ro-test -f "$rt/k" >/dev/null 2>&1; pub=$(cat "$rt/k.pub")
+out=$(bash "$RA" --dry-run install "$pub" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'restrict,from="100.64.0.0/10,fd7a:115c:a1e0::/48",command="/usr/local/sbin/gauss-ro-cmd" ssh-ed25519 ' <<<"$out"
+expect "hub read-only key is restricted: tailnet sources only, forced command, no shell or forwarding" $?
+grep -q 'gauss-ro ALL=(root) NOPASSWD: /usr/local/sbin/gauss-ro-logs$' <<<"$out" && ! grep -q -i -E 'sshd_config|ufw ' <<<"$out"
+expect "hub read-only sudo rule allows only the log helper and the kit never edits sshd_config or the firewall" $?
+bad=0
+for k in "$(sed 's/ssh-ed25519/ssh-rsa/' "$rt/k.pub")" "command=\"/bin/sh\" $pub" "$pub
+$pub" "$(head -1 "$rt/k")" "$pub; id"; do
+  bash "$RA" --dry-run install "$k" >/dev/null 2>&1 && bad=1
+done
+[ "$bad" = 0 ]; expect "hub read-only install refuses non-ed25519 keys, key options, several lines and private key text" $?
+rm -rf "$rt"
+bad=0
+for r in "status; id" "logs 5 && id" '$(id)' "logs 5 6" "health 3" "sh" "status
+id" "logs -1" "../bin/sh"; do
+  SSH_ORIGINAL_COMMAND="$r" bash "$RC" >/dev/null 2>&1; [ $? = 2 ] || bad=1
+done
+[ "$bad" = 0 ]; expect "hub read-only command refuses shell syntax, unknown verbs and extra arguments before running anything" $?
+out=$(SSH_ORIGINAL_COMMAND=help bash "$RC" 2>/dev/null); grep -q 'status | logs' <<<"$out"; expect "hub read-only command lists its fixed checks" $?
+bad=0
+for a in "" abc 0 2001 "5 6" "-5"; do bash "$RL" $a >/dev/null 2>&1; [ $? = 2 ] || bad=1; done
+[ "$bad" = 0 ]; expect "hub read-only log helper takes exactly one line count from 1 to 2000" $?
+
+if command -v shellcheck >/dev/null; then shellcheck -S warning "$B" "$C" "$D/migrate-data.sh" "$RA" "$RC" "$RL" "$0"; expect "vps scripts are shellcheck-clean" $?
+else bash -n "$B" && bash -n "$C" && bash -n "$D/migrate-data.sh" && bash -n "$RA" && bash -n "$RC" && bash -n "$RL" && bash -n "$0"; expect "vps scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
 
 [ -z "$JUNIT" ] || junit_write vps-kit "$JUNIT"
 echo "vps-kit: $pass passed, $failed failed"

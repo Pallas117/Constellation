@@ -3,7 +3,7 @@ import { describeHttpFailure } from "./http-error";
 // Client for organisation self-service (/api/orgs) and the public pilot form.
 // Session cookies are attached by lib/api/backend-credentials.
 
-export const BACKEND_URL = apiBase();
+const BACKEND_URL = apiBase();
 
 export type Plan = "free" | "pilot" | "enterprise";
 
@@ -16,6 +16,8 @@ export interface PlanLimits {
   pointsPerDay: number;
 }
 
+export type KeyScope = "data:read" | "records:read" | "ingest:write";
+
 export interface ApiKeyInfo {
   id: string;
   name: string;
@@ -23,6 +25,9 @@ export interface ApiKeyInfo {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Null only for keys made before expiry existed. */
+  expiresAt: string | null;
+  scopes: KeyScope[];
 }
 
 export interface Org {
@@ -56,8 +61,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const commerceApi = {
   myOrgs: () => call<{ orgs: Org[] }>("/orgs/mine").then((r) => r.orgs),
-  createKey: (orgId: string, name: string) =>
-    call<{ key: string; info: ApiKeyInfo }>(`/orgs/${encodeURIComponent(orgId)}/keys`, { method: "POST", body: JSON.stringify({ name }) }),
+  createKey: (orgId: string, body: { name: string; expiresInDays: number; scopes: KeyScope[] }) =>
+    call<{ key: string; info: ApiKeyInfo }>(`/orgs/${encodeURIComponent(orgId)}/keys`, { method: "POST", body: JSON.stringify(body) }),
   revokeKey: (orgId: string, keyId: string) =>
     call<void>(`/orgs/${encodeURIComponent(orgId)}/keys/${encodeURIComponent(keyId)}`, { method: "DELETE" }),
   usage: (orgId: string) => call<Usage>(`/orgs/${encodeURIComponent(orgId)}/usage`),

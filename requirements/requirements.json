@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.27.0",
+  "version": "1.31.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -390,8 +390,8 @@
         "Dst: weak southward IMF gives a modest equilibrium, never the -400 clamp",
         "Dst: strong driving deepens over hours and relaxes back after",
         "nowcast: constant input keeps Bz's sign and value across ticks (no component-mean shift)",
-    "GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe",
-    "Kyoto Dst: the trend comes from two measured hours 1-3 h apart, and only while current (GAU-293)"
+        "GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe",
+        "Kyoto Dst: the trend comes from two measured hours 1-3 h apart, and only while current (GAU-293)"
       ]
     },
     {
@@ -2707,6 +2707,42 @@
       ]
     },
     {
+      "id": "REQ-OPS-053",
+      "title": "Hub read-only diagnosis access",
+      "statement": "The VPS kit shall offer one read-only SSH account for diagnosing the hub whose key is accepted only from tailnet addresses, runs only a fixed list of read checks (service state, its own unit logs, health, connectivity, version, disk, memory, egress) with no shell, terminal or forwarding, refuses any other input before running a program, takes sudo for nothing but the bounded log reader, and never edits sshd_config or the firewall.",
+      "rationale": "Diagnosing the hub needed its administrator to run each check by hand (GAU-295, AIRGAP on 12 Dec 2026); a narrow key lets agents read state without a shell or root.",
+      "parent": "GAU-295",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "hub read-only key is restricted: tailnet sources only, forced command, no shell or forwarding",
+        "hub read-only sudo rule allows only the log helper and the kit never edits sshd_config or the firewall",
+        "hub read-only install refuses non-ed25519 keys, key options, several lines and private key text",
+        "hub read-only command refuses shell syntax, unknown verbs and extra arguments before running anything",
+        "hub read-only log helper takes exactly one line count from 1 to 2000"
+      ]
+    },
+    {
+      "id": "REQ-OPS-054",
+      "title": "Customer files in backups, the hub copy and restores",
+      "statement": "The nightly backup (scripts/ops/backup-all.sh) and the hub copy (scripts/ops/vps/migrate-data.sh) shall include stored customer uploads and results, encrypted like every other store and without half-written uploads. Restoring a full archive and its incrementals with `unpack` shall rebuild the stores as they were at the chosen archive, without files deleted before it, and shall refuse a chain with a missing archive. The backup shall refuse a configuration that keeps nightly archives beyond 35 days.",
+      "rationale": "Customer files (GAU-297) were in neither copy, so a lost host lost them; restoring incrementals by hand would bring back files a customer had deleted, against the privacy statement (GAU-226).",
+      "parent": "GAU-297",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-OPS-054] backup: client files are in the encrypted archive, without half-written uploads",
+        "[REQ-OPS-054] verify: the restore drill covers client files",
+        "[REQ-OPS-054] backup: client files are incremental and the manifest records which still exist",
+        "[REQ-OPS-054] unpack: rebuilds a full + incremental chain exactly; files deleted in between do not come back",
+        "[REQ-OPS-054] unpack: refuses a folder that is not empty",
+        "[REQ-OPS-054] unpack: works from off-host copies without a config, and refuses a chain with a missing archive",
+        "[REQ-OPS-054] backup: a client file deleted during the run is left out and the run succeeds",
+        "[REQ-OPS-054] backup: refuses a config that would keep nightly archives beyond 35 days",
+        "[REQ-OPS-054] migrate round trip: client files arrive without half-written uploads, and what they replace is kept aside"
+      ]
+    },
+    {
       "id": "REQ-SEC-029",
       "title": "No passkey lockout after a host name change",
       "statement": "The ground stack shall give a break-glass way to clear passkeys that can no longer be used: npm run auth:reset-passkeys -- <email> shall delete only that account's passkeys and sessions, print counts only (never credential IDs, public keys or tokens), refuse an unknown email or a missing database without changing or creating anything, and leave the account able to enrol a first passkey again; and migrate-data.sh restore --drop-passkeys shall delete every passkey row from the incoming sign-in database before the swap, while a restore without it shall keep them and report their count with the way to drop them.",
@@ -2734,6 +2770,78 @@
       "owner": "Josh",
       "verifiedBy": [
         "auth backup: a copy and a restore hold no OAuth provider token, and work when the account table has no token columns"
+      ]
+    },
+    {
+      "id": "REQ-SEC-031",
+      "title": "API keys expire and carry least-privilege scopes",
+      "statement": "Every organisation API key created shall have an expiry of at most 365 days and one or more scopes that a route uses; /api/v1 shall refuse an expired or revoked key with 401 on its next request and, with 403, any route the key has no scope for or that names no scope. Keys created before this requirement shall keep the read scopes they had, without a cut-off.",
+      "rationale": "A leaked key must stop working and must not reach more than it was made for, before customer data is stored. No cut-off for existing keys: Josh, 15 Dec 2026 (GAU-296).",
+      "parent": "GAU-296",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "api keys: a key cannot be created without an expiry or with an unknown scope",
+        "api keys: an expired key is refused with 401 on every /api/v1 route",
+        "api keys: a revoked key is refused on the next request",
+        "api keys: deny by default, every /api/v1 route names a known scope",
+        "api keys: a route missing from the scope table is refused before its handler runs",
+        "api keys: each route refuses a key that has every scope except the one it needs",
+        "api keys: HEAD, a trailing slash and upper case need the same scope as the route they reach",
+        "api keys: keys made before expiry and scopes keep working with read scopes and no cut-off",
+        "api keys: the plain key is never stored or logged"
+      ]
+    },
+    {
+      "id": "REQ-SEC-032",
+      "title": "The data API's per-key limit is shared and fails closed",
+      "statement": "The per-key minute limit on /api/v1 shall be counted in the commerce database, so that it holds across a restart and across backend processes, shall be keyed on the API key and no request field, shall keep at most one row per key, and shall refuse the request with 503 when the count cannot be written.",
+      "rationale": "An in-memory limit is reset by a restart and multiplied by each process (GAU-296).",
+      "parent": "GAU-296",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "rate limit: two servers on one database share the per-key minute window",
+        "rate limit: the window survives a restart, then resets after a minute",
+        "rate limit: one key at its limit does not slow another",
+        "rate limit: a limiter that cannot count fails closed with 503",
+        "rate limit: the table holds one row per key however many requests arrive",
+        "rate limit: a small clock difference between servers does not reset the window; a large step back does"
+      ]
+    },
+    {
+      "id": "REQ-SEC-033",
+      "title": "Customer data is isolated per organisation",
+      "statement": "Customer logs and results shall be stored in a private directory per organisation, selected only from an organisation the server has already resolved and never from a request field; no organisation's handle shall read, list, change or delete another's files, and an organisation at its file, total or upload-count cap shall be refused without affecting another.",
+      "rationale": "One bug in one route must not show pilot A's logs or evidence to pilot B (GAU-297).",
+      "parent": "GAU-297",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "org storage: each organisation's files sit under its own private directory",
+        "org storage: an id that is not an organisation uuid is refused and touches nothing",
+        "org storage: a handle for A cannot read, list, write to or delete B's ingests, nor reach them by path",
+        "org storage: every module that opens it is known here, so a new data route needs its cross-organisation tests",
+        "org storage: a file over the per-file cap is refused and nothing is written",
+        "org storage: an organisation at its total or upload-count cap is refused while another still writes"
+      ]
+    },
+    {
+      "id": "REQ-SEC-034",
+      "title": "Customer data is deleted on time and on request, and can be exported",
+      "statement": "No customer data shall be stored for an organisation without an end date or after it; stored data shall be deleted 30 days after the end date and at once by an admin command; an admin shall be able to export one organisation's data; each deletion and export shall be recorded with counts and no contents, while billing records are kept.",
+      "rationale": "The privacy statement (GAU-226) promises deletion 30 days after a pilot and on request within one month (Josh, 15 Dec 2026).",
+      "parent": "GAU-297",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "org storage: nothing is stored for an organisation with no end date, or after its last day",
+        "org storage: data is deleted 30 days after the pilot's last day, and only then",
+        "org storage: one organisation that can't be deleted does not stop the sweep",
+        "org storage: delete removes every file of that organisation, temp files included, and no one else's",
+        "org storage: export writes every upload and result of that organisation only, and never over existing files",
+        "org storage: log lines and the event log hold ids and counts, never file contents",
+        "org storage: the admin command sets an end date, exports and deletes one organisation's data, and records it"
       ]
     }
   ]

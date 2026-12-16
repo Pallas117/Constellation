@@ -8,6 +8,7 @@ import { CommerceStore } from "../commerce/store.js";
 import type { CanonicalSpaceWeatherPoint } from "../types.js";
 import { EnvironmentHistory } from "./environment.js";
 import type { TrustRecord } from "./record.js";
+import { ALL_SCOPES } from "../commerce/test-keys.js";
 
 const NOW = Date.parse("2026-10-20T06:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -38,8 +39,8 @@ const provider = (withEnvironment = true): DataProvider => ({
 
 async function withApi(fn: (base: string, keys: { pilot: string; free: string }, store: CommerceStore) => Promise<void>, withEnvironment = true) {
   const store = new CommerceStore(":memory:");
-  const pilot = store.createKey(store.createOrg("xOrbita", "pilot").id, "ops", "u").key;
-  const free = store.createKey(store.createOrg("Free Co", "free").id, "k", "u").key;
+  const pilot = store.createKey(store.createOrg("xOrbita", "pilot").id, "ops", "u", ALL_SCOPES).key;
+  const free = store.createKey(store.createOrg("Free Co", "free").id, "k", "u", ALL_SCOPES).key;
   const app = express();
   app.use(express.json({ limit: "2mb" }));
   app.use("/api/v1", createDataApiRouter(store, provider(withEnvironment), () => new Date(NOW), PLANS));

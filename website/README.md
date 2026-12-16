@@ -13,6 +13,7 @@ closed until `RELEASE: "full"`. See "Launch" and "Opening accounts later".
 | `/` | Hero: the brand kit's ray-traced black-hole film, then the descent (below). Doors show live data: Gauss shows space weather now, Constellation shows the next launch, Turnstone is classified. Three projects only (Josh, 2026-10-22); Gauss for Education is a line pointing to Constellation's outreach. |
 | `/gauss/` | The GAU-12 evidence-first Gauss page. It leads with Fleet Integration and has an on-page menu. A script-free **replay demo** walks one synthetic storm through the nominal, degraded, abstain, unknown and blocked states, labelled as screening evidence. Also: claims and boundaries, plans and prices, CCSDS/XTCE/Yamcs/ONNX fit, team. Ends with the other doors. |
 | `/gauss/evidence/` | A synthetic **sample evidence report**: record states, decisions, unknowns and limits, provenance. Clearly labelled; not a mission record. |
+| `/gauss/replay/` | **Replay run** (GAU-315): a real `trust:ingest` run of the sample log against the 19 January 2026 storm, with the evidence pack to download. The data blocks come from the pack: `node website/tools/make_replay.mjs` writes them and the tests fail if they drift. The tool's header says how to refresh it. |
 | `/gauss/storms/` | **Storm story**, "The night the sky went red": the 10–11 May 2024 storm as a short scroll (G4, G5, the X5.8 flare), using only the observed record in `backend/replay/events.ts` (a test pins the figures), credited to NOAA SWPC. Then what a per-record evidence pack would have shown for a model in orbit, labelled an illustration: no real spacecraft, "documented risk", no price. Ends with the post-mortem button (`/gauss/apply/`) and the follow links. Its own share card: `assets/media/storms-share.jpg` (`tools/make_share_card.py`). |
 | Follow and share links | One list, `worker/social.js`: paste a channel's URL there and run `npm run site:social`, which writes the footer strip into every public page (not `/app/`, `/argo/` or `/turnstone/`) and the share links into `/gauss/storms/` and `/gauss/evidence/`. An empty or off-host URL renders nothing. Plain links (`rel="me noopener"`), share URLs tagged `utm_source=share`; no scripts, SDKs or pixels. |
 | `/constellation/` | The community: next 10 launches worldwide, space weather now, a calendar feed, intel rules, and how to join. Ends with the other doors. |
@@ -65,6 +66,21 @@ visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──�
 | Worker requests: 100,000 a day ([limits](https://developers.cloudflare.com/workers/platform/limits/)) | One per view of `/`, `/gauss/` or `/constellation/`, plus API calls |
 | Cron triggers: 5 per account | 1 |
 | KV: 100,000 reads and 1,000 writes a day ([KV limits](https://developers.cloudflare.com/kv/platform/limits/)) | 2 reads per live page view; about 776 writes a day (weather every 2 min 720, launches 48, events 8); a failing feed retries at its own cadence, so outages add none |
+
+
+## Storm films: from the app's 3D view to the website
+
+The films, charts and captions on `/gauss/storms/` all come from `backend/replay/events/<id>.json.gz`, the archive the app's
+storm walkthrough uses. To add or refresh a storm (the app running, e.g. on `:8080`; no account or app change needed):
+
+```sh
+REPO=<checkout with dependencies> APP=http://127.0.0.1:8080 node website/tools/make_storm_film.mjs <id> <frames dir>
+<venv with pillow and av>/bin/python website/tools/encode_film.py <frames dir> <id>
+node website/tools/make_storm.mjs        # after adding a line to STORMS in that file
+```
+
+The recorder stops if the replay's fingerprint differs from `backend/replay/golden/<id>.json`. Films are cached for a week, so give
+a changed film a new name. They load only when someone presses play, and go through the Worker for byte ranges (iPhone Safari).
 
 ## Plans, payment and sign-in
 
@@ -480,15 +496,20 @@ Each deploy, from a clean checkout of the exact commit whose gates passed (`npm 
 ```bash
 cd website
 npx wrangler@4 deploy --var SOURCE_SHA:$(git rev-parse HEAD)
-npm run smoke:website -- https://lightbound-site.<account>.workers.dev $(git rev-parse HEAD)
+npm run smoke:website -- $(git rev-parse HEAD)   # defaults to https://lightbound.space
 ```
+
+The Worker answers only on its routes (`lightbound.space` and `www.lightbound.space/*`): `workers_dev` and
+`preview_urls` are `false` in `wrangler.jsonc` (VC-016), so there is no `*.workers.dev` host or per-version preview
+URL outside the custom domain's Access application and dashboard rules. Smoke-check a local preview first
+(`RELEASE=public npm run site:dev:offline`, then `npm run smoke:website -- http://127.0.0.1:8788`).
 
 `smoke:website` checks every public page and its security headers, the 404s, the email routes, the feeds,
 and that `/api/health` names the commit you meant to deploy. The first visit after a deploy fetches the feeds
 once; after that the cron runs every minute (space weather every 2 minutes; the slower feeds when they are due).
 
 **Then lightbound.space** (the DNS change, so only with Josh's go-ahead):
-1. Uncomment `routes` in `wrangler.jsonc`, deploy again, and run the smoke check against `https://lightbound.space`.
+1. `routes` in `wrangler.jsonc` serve `lightbound.space` (done); the smoke check runs against `https://lightbound.space`.
    This adds proxied A/AAAA records only; the Google Workspace MX records stay as they are.
 2. In the dashboard:
    - SSL/TLS > Edge Certificates: **Always Use HTTPS** on. The smoke check tests the redirect.

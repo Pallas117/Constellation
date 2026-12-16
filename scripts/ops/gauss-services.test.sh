@@ -76,7 +76,7 @@ mkdir -p "$T/diag"
 
 run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
   : >"$T/log"; : >"$T/kicks"; : >"$T/actions"
-  env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" ARGO="$T/bin/argo" LOG="$T/log" KICKS="$T/kicks" GAUSS_PUBLIC_URL=http://127.0.0.1:8080 \
+  env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" TMPDIR="${TRTMP:-/tmp}" ARGO="$T/bin/argo" LOG="$T/log" KICKS="$T/kicks" GAUSS_PUBLIC_URL=http://127.0.0.1:8080 \
     GAUSS_SUDOERS="$T/sudoers" MLX="${MLX:-0}" MLXPORT="${MLXPORT:-8089}" ACTIONS="$T/actions" GAUSS_BALANCE="${GAUSS_BALANCE:-1}" \
     LOADED="${LOADED:-}" HEALTH="${HEALTH:-200}" HEALTH_FILE="${HEALTH_FILE:-}" GAUSS_DEPLOY_WAIT=0 DISKGB="${DISKGB:-50}" \
     GATEORDER="${GATEORDER:-}" GAUSS_PW_CHROMIUM="${GAUSS_PW_CHROMIUM:-}" GATEFAIL="${GATEFAIL:-}" MOVEMAIN="${MOVEMAIN:-}" GAUSS_BY=test-user BOOT="${BOOT:-1000}" GAUSS_DIAG_DIRS="$T/diag" GAUSS_EVENTS_MAX_KB="${GAUSS_EVENTS_MAX_KB:-5120}" \
@@ -1116,7 +1116,7 @@ out=$(cd "$LIVE" && run gates enqueue "$P1" --pr x 2>&1); [ $? = 2 ] && [[ "$out
 expect "train: enqueue --pr needs a PR number" $?
 for x in "$P1 7" "$P2 9" "$P3 11" "$P4 12"; do set -- $x; (cd "$LIVE" && run gates enqueue "$1" --pr "$2" >/dev/null 2>&1); done
 grep -qx "pr=7" "$GQ"/*-"$(tree_of "$P1")".req; expect "train: enqueue --pr records the PR in the request" $?
-out=$(run gates run 2>&1)
+mkdir -p "$T/trtmp"; out=$(TRTMP="$T/trtmp" run gates run 2>&1)
 N1=$(git --git-dir="$ORIGIN" rev-parse refs/heads/train)
 [ "$N1" != "$P1" ] && git --git-dir="$ORIGIN" merge-base --is-ancestor "$M1" "$N1" && [ "$(git --git-dir="$ORIGIN" rev-parse "$N1^1")" = "$P1" ] \
   && grep -q "^[^ ]* $P1 [^ ]* MOVED merged main into PR #7" "$GR" && grep -q "^[^ ]* $N1 [^ ]* PASSED" "$GR"
@@ -1132,6 +1132,8 @@ grep -q "^[^ ]* $P4 [^ ]* SKIPPED PR #12 moved on to ${P4b:0:7}" "$GR" && ! grep
 expect "train: a request whose PR moved on is dropped without a run" $?
 out=$(cd "$LIVE" && run gates result "$N1"); [ $? = 0 ] && [[ "$out" == *HELD* ]]; expect "train: gates result keeps a held run as a gate pass" $?
 [ -z "$(ls "$GQ")" ] && [ -z "$(g worktree list | grep gauss-train)" ]; expect "train: queue drained, scratch worktrees removed" $?
+# 15 Dec: the scratch folder around each merge worktree was left behind (980 empty dirs on Talos, 349 on judith).
+[ -z "$(ls -A "$T/trtmp")" ]; expect "train: no empty gauss-train scratch folders left behind" $?
 # GAU-256: train requests carry a gauss/gates commit status on the exact sha; plain requests post nothing.
 st_of() { grep "^$1 " "$GHD/statuses" 2>/dev/null | cut -d' ' -f2-3 | tr '\n' ' '; } # st_of <sha>: "state context ..." in order
 [[ "$(st_of "$P1")" == "pending gauss/gates "* ]] && grep -q "^$P1 pending gauss/gates queued for the gates (tree $(tree_of "$P1" | cut -c1-7))|repos/Pallas117/Constellation/statuses/$P1$" "$GHD/statuses"
@@ -1370,9 +1372,24 @@ g push -q -f origin "$OLDMAIN:refs/heads/main" && g fetch -q origin
 # The forced command on the gatebox: one copy in the repo, the same in cloud-init; it refuses unknown options.
 GR_RUN="$(dirname "$SCRIPT")/gatebox/gauss-gate-run"
 python3 -Ic 'import sys; y=open(sys.argv[1]).read(); f=open(sys.argv[2]).read()
-emb="".join(l[6:] if l.strip() else "\n" for l in y.split("    content: |\n", 3)[3].split("\nruncmd:")[0].splitlines(True))
+emb="".join(l[6:] if l.strip() else "\n" for l in y.split("  - path: /usr/local/bin/gauss-gate-run\n", 1)[1].split("    content: |\n", 1)[1].split("\nruncmd:")[0].splitlines(True))
 sys.exit(0 if emb.rstrip("\n") == f.rstrip("\n") else 1)' "$(dirname "$SCRIPT")/gatebox/cloud-init.yaml" "$GR_RUN" && bash -n "$GR_RUN"
 expect "gatebox: cloud-init installs the same gauss-gate-run as scripts/ops/gatebox/gauss-gate-run" $?
+# VC-012 (12 Dec 2026): the gate key is 'restrict'ed to the forced command and lives in a root-owned file the gate
+# user (who runs PR code) cannot edit; sshd reads only that file for gate, and no ~/.ssh/rc runs for anyone.
+python3 -Ic 'import re, sys; y = open(sys.argv[1]).read()
+keys = [l for l in y.splitlines() if "gauss-gatebox@judith" in l]
+blk = re.search(r"- path: /etc/ssh/authorized_keys/gate\n((?:    .*\n|\s*\n)+)", y)
+conf = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss[^\n]*\n((?:    .*\n|\s*\n)+)", y)
+match = re.search(r"- path: /etc/ssh/sshd_config\.d/(\d\d)-gauss-gate\.conf\n((?:    .*\n|\s*\n)+)", y)
+ok = (len(keys) == 1 and keys[0].strip().startswith("restrict,command=\"/usr/local/bin/gauss-gate-run\" ssh-ed25519 ")
+  and not re.search(r"^\s+ssh_authorized_keys:", y.split("write_files:")[0], re.M)
+  and blk and "owner: root:root" in blk.group(1) and "permissions: \x270644\x27" in blk.group(1) and keys[0] in blk.group(1)
+  and conf and re.search(r"^\s+PermitUserRC no$", conf.group(2), re.M)
+  and match and int(match.group(1)) >= 99 and re.search(r"^\s+Match User gate\n\s+AuthorizedKeysFile /etc/ssh/authorized_keys/%u\n\s+PermitUserRC no\s*$", match.group(2), re.M)
+  and "AuthorizedKeysFile" not in conf.group(2))
+sys.exit(0 if ok else 1)' "$(dirname "$SCRIPT")/gatebox/cloud-init.yaml"
+expect "gatebox (VC-012): cloud-init installs the gate key with restrict, root-owned under /etc/ssh/authorized_keys, PermitUserRC no" $?
 out=$(SSH_ORIGINAL_COMMAND="Pallas117/Constellation $O1 rm" bash "$GR_RUN" 2>&1); rc=$?
 out2=$(SSH_ORIGINAL_COMMAND="Other/repo $O1 ops" bash "$GR_RUN" 2>&1); rc2=$?
 [ $rc = 64 ] && [[ "$out" == "option not allowed: rm" ]] && [ $rc2 = 64 ] && [[ "$out2" == "repo not allowed: Other/repo" ]]
@@ -1401,7 +1418,7 @@ out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_TIMEOUT_S=1 GBSEQ="hang hang say1" GBS
 [ "$(subs "$V2")" = 3 ] && ! grep -q '^heavy ' "$T/actions" && [ "$(tail -1 "$GR" | cut -d' ' -f2,4)" = "$V2 FAILED" ] && [[ "$out" == *"the job is done; reattaching"* ]]
 expect "gatebox v3: a quiet connection (142) while the job runs waits for it, then fetches its result" $?
 gbreset; V3=$(newgb v3c); (cd "$LIVE" && run gates enqueue "$V3" >/dev/null 2>&1)
-out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_WAIT_S=1 GAUSS_GATEBOX_RETRY_S=1 GBRC=255 GBSTATUS="down" run gates run 2>&1)
+out=$(GAUSS_GATEBOX=gatebox GAUSS_GATEBOX_WAIT_S=3 GAUSS_GATEBOX_RETRY_S=1 GBRC=255 GBSTATUS="down" run gates run 2>&1)
 [ "$(subs "$V3")" -ge 2 ] && [[ "$out" == *"gatebox could not screen ${V3:0:7} (exit 255"* ]] && grep -q '^heavy --wait' "$T/actions" \
   && grep -q -- "-key gatebox-fallback -every 6h Gates on the Mac Talos could not check ${V3:0:7}" "$T/log"
 expect "gatebox v3: unreachable past the wait: retried with backoff, then gated here with one deduplicated text" $?
@@ -1689,8 +1706,22 @@ vc_held() { # vc_held <pr> <sha> <why>: passed, HELD with that reason, and the m
 }
 vc_run "$VC1" 61; vc_held 61 "$VC1" "touches tools/argo/relay.go: Josh merges"; expect "train (VC-002): a PR touching tools/argo/relay.go waits for Josh" $?
 vc_run "$VC2" 62; vc_held 62 "$VC2" "touches .github/workflows/x.yml: Josh merges"; expect "train (VC-002): a PR touching .github/workflows waits for Josh" $?
-vc_run "$VC3" 63; vc_held 63 "$VC3" "author/fork not trusted: Josh merges"; expect "train (VC-003): a fork PR waits for Josh" $?
-vc_run "$VC4" 64; vc_held 64 "$VC4" "author/fork not trusted: Josh merges"; expect "train (VC-003): a PR from an author outside GAUSS_TRAIN_AUTHORS waits for Josh" $?
+# VC-003 (12 Dec 2026): a fork's or a stranger's PR is not gated at all (its code would run on the gate box):
+# 'gates enqueue --pr' refuses it, by sha or by number, and writes no queue row.
+vc_refused() { # vc_refused <pr> <sha>: enqueue --pr exits 1 with the reason, nothing queued, nothing run
+  local o1 o2 r1 r2
+  o1=$(cd "$LIVE" && run gates enqueue "$2" --pr "$1" 2>&1); r1=$?
+  o2=$(cd "$LIVE" && run gates enqueue --pr "$1" 2>&1); r2=$?
+  [ $r1 = 1 ] && [ $r2 = 1 ] && [[ "$o1" == *"Refused: PR #$1 is from a fork or an author outside the train list"* ]] \
+    && [[ "$o2" == *"Refused: PR #$1 is from a fork"* ]] && [ -z "$(ls "$GQ")" ] && ! grep -q " $2 " "$GR" \
+    || { echo "  PR #$1: rc=$r1/$r2 $o1 | $o2 | queue: $(ls "$GQ")"; rm -f "$GQ"/*.req; return 1; }
+}
+vc_refused 63 "$VC3"; expect "train (VC-003): gates enqueue --pr refuses a fork PR (isCrossRepository) and queues nothing" $?
+vc_refused 64 "$VC4"; expect "train (VC-003): gates enqueue --pr refuses an author outside GAUSS_TRAIN_AUTHORS and queues nothing" $?
+# Defence in depth: a row queued while the PR still looked trusted passes but never merges.
+cp "$GHD/who-default" "$GHD/pr64.who"; (cd "$LIVE" && run gates enqueue "$VC4" --pr 64 >/dev/null 2>&1)
+echo '{"author":{"login":"stranger"},"isCrossRepository":false}' >"$GHD/pr64.who"; run gates run >/dev/null 2>&1
+vc_held 64 "$VC4" "author/fork not trusted: Josh merges"; expect "train (VC-003): a PR whose author is no longer trusted at merge time waits for Josh" $?
 vc_run "$VC5" 65; grep -q "^[^ ]* $VC5 [^ ]* MERGED PR #65 merged by the train" "$GR" && grep -q "gh merge 65 $VC5" "$T/actions"
 expect "train (VC-002/003): an own, non-fork ops PR outside the held paths still merges" $?
 # 11 Dec 2026 (Josh, "Yes do both"): an automatic merge also needs Josh's approval row (gauss-approve's
@@ -1712,6 +1743,85 @@ vc_run "$AP3" 83; grep -q "^[^ ]* $AP3 [^ ]* MERGED PR #83 merged by the train" 
 expect "train: an approved pass whose newest review approves still merges" $?
 GAUSS_APPROVALS="$T/no-such-approvals.tsv" vc_run "$AP4" 84; vc_held 84 "$AP4" "no approval (approvals file unreadable"
 expect "train: a missing approvals file fails closed (HELD, not merged)" $?
+# 15 Dec 2026 (Josh, "Yes"; review of #439): a PR on a protected path merges on the train once Josh's approval row is
+# live AND the newest review of it is a single-PR file that recommends approve AND names the exact head it read
+# ("Head: <40-hex sha>"), whose change against main is the same patch as the head being merged (a clean merge of
+# main keeps it; a later commit or code added in a merge does not). The train's own code still waits for Josh.
+PA1=$(tc "$RM" backend/auth-pa1.ts a); PA2o=$(tc "$RM" backend/auth-pa2.ts b); PA2=$(tc "$PA2o" backend/auth-pa2.ts 'b; later')
+PA3=$(tc "$RM" backend/auth-pa3.ts c); PA4=$(tc "$RM" .github/workflows/pa4.yml 'on: push')
+PA5=$(tc "$RM" backend/auth-pa5.ts e); PA6=$(tc "$RM" backend/auth-pa6.ts f)
+PA7r=$(tc "$RM" backend/auth-pa7.ts g); PA7x=$(tc "$PA7r" backend/auth-pa7.ts 'g; sneaked in')
+PA7=$(g commit-tree "$(g rev-parse "$PA7x^{tree}")" -p "$PA7r" -p "$RM" -m "Merge main")   # a merge that adds code
+PA8r=$(tc "$RM" backend/auth-pa8.ts h)
+PA9r=$(tc "$RM" backend/auth-pa9.py $'if u.admin:\n    return True\nreturn False')
+PA9=$(tc "$PA9r" backend/auth-pa9.py $'if u.admin:\nreturn True\nreturn False')   # only the indent differs: anyone passes
+PA10r=$(tc "$RM" backend/auth-pa10.yml $'roles:\n  operator: [/admin]')
+PA10=$(g commit-tree "$(g rev-parse "$PA10r^{tree}")" -p "$RM" -m "same change, another commit")
+PA8=$(g commit-tree "$(g rev-parse "$PA8r^{tree}")" -p "$PA8r" -p "$RM" -m "Merge main")   # a clean merge of main
+g push -q origin "$PA1:refs/heads/pa1" "$PA2:refs/heads/pa2" "$PA3:refs/heads/pa3" "$PA4:refs/heads/pa4" \
+  "$PA5:refs/heads/pa5" "$PA6:refs/heads/pa6" "$PA7:refs/heads/pa7" "$PA8:refs/heads/pa8" "$PA9:refs/heads/pa9" "$PA10:refs/heads/pa10" && g fetch -q origin
+for n in 1 2 3 4 5 6 7 8 9; do echo "OPEN pa$n main false CLEAN" >"$GHD/pr9$n"; done; echo "OPEN pa10 main false CLEAN" >"$GHD/pr910"
+for n in 1 2 3 4 5 6 7 8 9 10; do printf '9%s\t%s\t%s\tJosh: merge 9%s\n' "$n" "$today" "$fut" "$n"; done >>"$T/approvals.tsv"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA1" >"$RV/pr-review-91-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA2o" >"$RV/pr-review-92-2026-12-15.md"
+printf '# Review\n**Reviewed head:** `%s`\nRecommendation: approve\n' "$PA4" >"$RV/pr-review-94-2026-12-15.md"
+printf '# Review\nRecommendation: approve\n' >"$RV/pr-review-95-2026-12-15.md"
+printf '# Review\nHead: %s\n#95: hold\nRecommendation: approve\n' "$PA6" >"$RV/pr-review-95-96-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA7r" >"$RV/pr-review-97-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA8r" >"$RV/pr-review-98-2026-12-15.md"
+printf '# Review\n> Head: %s (quoted from the PR body)\nHead: %s\nRecommendation: approve\n' "$PA9" "$PA9r" >"$RV/pr-review-99-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PA10r" >"$RV/pr-review-910-2026-12-15.md"
+vc_run "$PA1" 91; grep -q "^[^ ]* $PA1 [^ ]* MERGED PR #91 merged by the train" "$GR" && grep -q "gh merge 91 $PA1" "$T/actions"
+expect "train: a protected-path PR with Josh's live approval and an approving review of its exact head merges" $?
+vc_run "$PA2" 92; vc_held 92 "$PA2" "touches backend/auth-pa2.ts: Josh merges"
+expect "train: an approving review of an older head does not count, whatever its file time (HELD)" $?
+vc_run "$PA3" 93; vc_held 93 "$PA3" "touches backend/auth-pa3.ts: Josh merges"
+expect "train: a protected-path PR with an approval but no review is HELD" $?
+vc_run "$PA4" 94; vc_held 94 "$PA4" "touches .github/workflows/pa4.yml: Josh merges (the train's own code)"
+expect "train: the train's own code waits for Josh even with an approval and an approving review" $?
+vc_run "$PA5" 95; vc_held 95 "$PA5" "touches backend/auth-pa5.ts: Josh merges"
+expect "train: an approving review that names no head does not count (HELD)" $?
+vc_run "$PA6" 96; vc_held 96 "$PA6" "touches backend/auth-pa6.ts: Josh merges"
+expect "train: a review file covering several PRs never approves a protected merge (HELD)" $?
+vc_run "$PA7" 97; vc_held 97 "$PA7" "touches backend/auth-pa7.ts: Josh merges"
+expect "train: code added in a merge after the reviewed head is not covered by the review (HELD)" $?
+vc_run "$PA8" 98; grep -q "^[^ ]* $PA8 [^ ]* MERGED PR #98 merged by the train" "$GR" && grep -q "gh merge 98 $PA8" "$T/actions"
+expect "train: a clean merge of main after the reviewed head still counts as reviewed (merges)" $?
+vc_run "$PA9" 99; vc_held 99 "$PA9" "touches backend/auth-pa9.py: Josh merges"
+expect "train: a whitespace-only change after the reviewed head is not covered (indent changes Python logic); a quoted Head line is ignored (HELD)" $?
+vc_run "$PA10" 910; vc_held 910 "$PA10" "touches backend/auth-pa10.yml: Josh merges"
+expect "train: a review covers only its own commit and clean merges of main after it, never another commit with an equal-looking diff (HELD)" $?
+grep -q 'diff --no-renames --name-only "refs/remotes/origin/main...$sha"' "$SCRIPT"
+expect "train: the protected-path check lists both sides of a rename (--no-renames)" $?
+# Fourth review of #439 (16 Dec): only a plain "approve" counts; quoted or fenced lines never decide; a hold on the same
+# head in any review file of the PR wins, whatever the file times say.
+PB1=$(tc "$RM" backend/auth-pb1.ts p); PB2=$(tc "$RM" backend/auth-pb2.ts q); PB3=$(tc "$RM" backend/auth-pb3.ts r)
+g push -q origin "$PB1:refs/heads/pb1" "$PB2:refs/heads/pb2" "$PB3:refs/heads/pb3" && g fetch -q origin
+for n in 1 2 3; do echo "OPEN pb$n main false CLEAN" >"$GHD/pr92$n"; printf '92%s\t%s\t%s\tJosh: merge 92%s\n' "$n" "$today" "$fut" "$n" >>"$T/approvals.tsv"; done
+printf '# Review\nHead: %s\nRecommendation: approve once the missing role check is fixed\n' "$PB1" >"$RV/pr-review-921-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: hold\n\n> Recommendation: approve\n```\nRecommendation: approve\n```\n' "$PB2" >"$RV/pr-review-922-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: hold\n' "$PB3" >"$RV/pr-review-923-2026-12-16.md"; touch -t 202612160000 "$RV/pr-review-923-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PB3" >"$RV/pr-review-923-2026-12-15.md"   # edited later: newer mtime
+vc_run "$PB1" 921; vc_held 921 "$PB1" "touches backend/auth-pb1.ts: Josh merges"
+expect "train: a conditional 'approve once …' is not an approval (HELD)" $?
+vc_run "$PB2" 922; ! grep -q "gh merge 922 " "$T/actions"
+expect "train: a quoted or fenced 'Recommendation: approve' never overrides the reviewer's hold" $?
+vc_run "$PB3" 923; vc_held 923 "$PB3" "touches backend/auth-pb3.ts: Josh merges"
+expect "train: a hold on the same head in any review of the PR wins over an approval with a newer file time (HELD)" $?
+# Fifth review of #439: a hold on any commit from the approved head up to the merged sha wins; a fence still open at
+# the end of a review leaves no verdict (an unclosed fence can't hide a final hold).
+PB4r=$(tc "$RM" backend/auth-pb4.ts s)
+PB4=$(g commit-tree "$(g rev-parse "$PB4r^{tree}")" -p "$PB4r" -p "$RM" -m "Merge main")
+PB5=$(tc "$RM" backend/auth-pb5.ts t)
+g push -q origin "$PB4:refs/heads/pb4" "$PB5:refs/heads/pb5" && g fetch -q origin
+for n in 4 5; do echo "OPEN pb$n main false CLEAN" >"$GHD/pr92$n"; printf '92%s\t%s\t%s\tJosh: merge 92%s\n' "$n" "$today" "$fut" "$n" >>"$T/approvals.tsv"; done
+printf '# Review\nHead: %s\nRecommendation: hold\n' "$PB4" >"$RV/pr-review-924-2026-12-16.md"; touch -t 202612160000 "$RV/pr-review-924-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PB4r" >"$RV/pr-review-924-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n\n```\nnotes\nRecommendation: hold\n' "$PB5" >"$RV/pr-review-925-2026-12-16.md"
+vc_run "$PB4" 924; vc_held 924 "$PB4" "touches backend/auth-pb4.ts: Josh merges"
+expect "train: a hold on the merged sha (after the approved head) wins over the older approval (HELD)" $?
+vc_run "$PB5" 925; vc_held 925 "$PB5" "touches backend/auth-pb5.ts: Josh merges"
+expect "train: a review whose code fence is never closed has no verdict, so it can't approve (HELD)" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }

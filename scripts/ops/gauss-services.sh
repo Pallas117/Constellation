@@ -1509,6 +1509,14 @@ gates_enqueue() { # gates_enqueue <checkout-dir>|<commit> [--pr N [--final]]: qu
     esac
   done
   [ -z "$final" ] || [ -n "$pr" ] || { echo "--final needs --pr N" >&2; return 2; }
+  if [ -n "$pr" ]; then # VC-003 (12 Dec 2026): a fork's or a stranger's PR is not gated (its code would run on the gate box)
+    local trc=0; train_trusted "$pr" || trc=$?
+    case $trc in
+      0) ;;
+      2) echo "Refused: GitHub didn't say who opened PR #$pr (gh auth or network); nothing queued." >&2; return 1 ;;
+      *) echo "Refused: PR #$pr is from a fork or an author outside the train list ($TRAIN_AUTHORS); nothing queued. Josh gates and merges it by hand." >&2; return 1 ;;
+    esac
+  fi
   if [ -n "$pr" ] && [ -z "$prhead" ] && [ "${GAUSS_GATES_OFFLINE:-0}" != 1 ]; then # a typed sha that isn't the PR's head gates the wrong code
     prhead=$(gh pr view "$pr" --repo "$TRAIN_REPO" --json headRefOid -q .headRefOid 2>/dev/null) || prhead=""
     [ -z "$prhead" ] || [ "$prhead" = "$sha" ] \
@@ -2383,6 +2391,10 @@ TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's me
 # script (the train itself), so an agent can never auto-merge a change to what decides merges. 11 Dec 2026
 # sweep: also the VPS kit (bootstrap, auth-DB migration), the website routes (public exposure) and funding data.
 TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/vps/|website/wrangler\.jsonc|backend/funding/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
+# 15 Dec 2026 (Josh, "Yes"): a PR on a TRAIN_HOLD path may still merge on the train with Josh's live approval row
+# AND a newest review recommending approve that is newer than the PR's own last commit, except for the train's own
+# code below (what decides merges): that always waits for Josh's own merge (VC-002).
+TRAIN_SELF="${GAUSS_TRAIN_SELF:-gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
 # VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
 TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
 # Approvals and reviews (11 Dec 2026, Josh: "Yes do both"): an automatic merge also needs Josh's approval row and no
@@ -2400,8 +2412,8 @@ train_approved() { # train_approved <pr>: 0 with a live approval row; else print
     $1 == n && $2 ~ d && $3 ~ d && $2 <= t && $3 >= t && $4 ~ /[^[:space:]]/ { f = 1 } END { exit !f }' "$TRAIN_APPROVALS" 2>/dev/null \
     || { echo "no approval for PR #$1 (gauss-approve add $1 -- \"<Josh's words>\")"; return 1; }
 }
-train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
-  local f name best="" rec
+train_review_newest() { # train_review_newest <pr>: prints the PR's newest review file; 1 when there is none
+  local f name best=""
   for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
     [ -f "$f" ] || continue
     name=${f##*/}
@@ -2409,13 +2421,82 @@ train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR'
     if [ -z "$best" ] || ! [ "$best" -nt "$f" ]; then best=$f; fi # the glob is sorted: on equal mtimes the later name wins
   done
   [ -n "$best" ] || return 1
-  [ -r "$best" ] || { echo "${best##*/}, unreadable"; return 0; } # fail closed
+  echo "$best"
+}
+train_review_rec() { # train_review_rec <file>: prints its recommendation, lower case; 1 when unreadable
+  [ -r "$1" ] || return 1
   # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
-  rec=$(awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
+  awk 'match($0, /^[ \t]*(```+|~~~+)/) { m = substr($0, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
+      if (fence == "") { fence = m; next } # a fence closes only with the same character, at least as long
+      if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence)) { fence = ""; next } }
+    fence != "" || /^[ \t]*>/ { next } # quoted or fenced text never decides
+    { l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
     match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
-    END { sub(/^[^a-z]*/, "", rec); print rec }' "$best" 2>/dev/null) || { echo "${best##*/}, unreadable"; return 0; }
+    END { if (fence != "") rec = ""; sub(/^[^a-z]*/, "", rec); print rec }' "$1" 2>/dev/null # a fence left open: no verdict
+}
+train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
+  local best rec
+  best=$(train_review_newest "$1") || return 1
+  rec=$(train_review_rec "$best") || { echo "${best##*/}, unreadable"; return 0; } # fail closed
   [[ "$rec" == hold* ]] || return 1
   echo "${best##*/}"
+}
+train_review_head() { # train_review_head <file>: prints the 40-hex head a review names ("Head: <sha>"); 1 when none
+  [ -r "$1" ] || return 1
+  local h; h=$(awk '{ l = tolower($0) } l ~ /^[ \t]*>/ { next } # a quoted line is not the reviewer'"'"'s own
+    match(l, /^[^a-z0-9]*(reviewed )?head( sha| commit)?[*]*[ \t]*:[ \t`*]*[0-9a-f]+/) && !s {
+      t = substr(l, RSTART, RLENGTH); sub(/.*[^0-9a-f]/, "", t); s = t }
+    END { print s }' "$1" 2>/dev/null)
+  [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
+  echo "$h"
+}
+train_reviewed_lineage() { # train_reviewed_lineage <repo> <reviewed> <sha>: 0 when sha IS the reviewed commit, or the
+  # reviewed commit plus only clean merges of main: every commit after it that main doesn't hold is a two-parent merge
+  # whose first parent is the reviewed commit (or an earlier such merge), whose second parent is on main, and whose
+  # tree is exactly what `git merge-tree` makes of the two. Commits and trees, never diff text (reviews of #439).
+  local g=(git --git-dir="$1") c p1 p2 extra t ok
+  [ "$2" = "$3" ] && return 0
+  "${g[@]}" merge-base --is-ancestor "$2" "$3" 2>/dev/null || return 1
+  ok=" $2 "
+  while read -r c; do
+    [ -n "$c" ] || continue
+    read -r p1 p2 extra < <("${g[@]}" rev-list --parents -n 1 "$c" | cut -d' ' -f2-) || return 1
+    [ -n "$p2" ] && [ -z "$extra" ] || return 1
+    [[ "$ok" == *" $p1 "* ]] || return 1
+    "${g[@]}" merge-base --is-ancestor "$p2" refs/remotes/origin/main 2>/dev/null || return 1
+    # No attribute sources (a merge=union attribute would make a conflict "clean"): empty cwd, no attributes file.
+    [ ! -s "$1/info/attributes" ] || return 1 # attributes in the mirror itself: never trust a merge they shape
+    local e; e=$(mktemp -d "${TMPDIR:-/tmp}/gauss-mt.XXXXXX") || return 1
+    t=$(cd "$e" && env -u GIT_ATTR_SOURCE GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
+    rmdir "$e"
+    [ "${t%%$'\n'*}" = "$("${g[@]}" rev-parse "$c^{tree}")" ] || return 1
+    ok="$ok$c "
+  done < <("${g[@]}" rev-list --reverse --topo-order "$3" "^$2" ^refs/remotes/origin/main)
+  [[ "$ok" == *" $3 "* ]]
+}
+train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review approves this exact change
+  # Review of #439 (15 Dec 2026): file times and commit dates prove nothing. The newest review must be a single-PR file
+  # (pr-review-<pr>-<date>…), recommend approve and name the head it read; the sha must be that commit, or it plus only
+  # clean merges of main (train_reviewed_lineage). Any other commit, re-indent or code added in a merge holds.
+  local best rec head
+  best=$(train_review_newest "$1") || return 1
+  [[ "${best##*/}" =~ ^pr-review-([0-9]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
+  rec=$(train_review_rec "$best") || return 1
+  [[ "$rec" =~ ^approve[^a-z0-9]*$ ]] || return 1 # "approve once X is fixed" is not an approval
+  head=$(train_review_head "$best") || return 1
+  local f n r h # a hold (or an unreadable verdict) on this head in any review of the PR wins, whatever the file times
+  for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
+    [ -f "$f" ] && [ "$f" != "$best" ] || continue
+    n=${f##*/}; [[ "$n" =~ ^pr-review-([0-9-]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [[ "-${BASH_REMATCH[1]}-" == *"-$1-"* ]] || continue
+    h=$(train_review_head "$f") || continue
+    # it counts when it names the approved head, the merged sha, or any commit between them
+    [ "$h" = "$head" ] || { git --git-dir="$3" merge-base --is-ancestor "$head" "$h" 2>/dev/null \
+      && git --git-dir="$3" merge-base --is-ancestor "$h" "$2" 2>/dev/null; } || continue
+    r=$(train_review_rec "$f") || return 1
+    [[ "$r" =~ ^approve[^a-z0-9]*$ ]] || return 1
+  done
+  git --git-dir="$3" cat-file -e "$head^{commit}" 2>/dev/null || return 1
+  train_reviewed_lineage "$3" "$head" "$2"
 }
 train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
   local why
@@ -2510,7 +2591,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   train_waits "$req" "$head" "$draft" "$repo" && return 1
   git --git-dir="$repo" merge-base --is-ancestor refs/remotes/origin/main "$sha" && return 0
   w=$(mktemp -d "${TMPDIR:-/tmp}/gauss-train.XXXXXX")/w
-  git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { echo "could not prepare a merge of main; gating as queued"; return 0; }
+  git --git-dir="$repo" worktree add -q --detach "$w" "$sha" 2>/dev/null || { rm -rf "${w%/w}"; echo "could not prepare a merge of main; gating as queued"; return 0; }
   if { git -C "$w" merge -q --no-edit -m "Merge origin/main into $branch (merge train)" refs/remotes/origin/main >/dev/null 2>&1 \
        || train_versions "$w"; } \
      && new=$(git -C "$w" rev-parse HEAD) && git -C "$w" push -q origin "$new:refs/heads/$branch" 2>/dev/null; then
@@ -2525,11 +2606,12 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
     rm -f "$req"
   fi
   git --git-dir="$repo" worktree remove --force "$w" 2>/dev/null || true
+  rmdir "${w%/w}" 2>/dev/null || true # the mktemp folder around the worktree (15 Dec: 980 left on Talos, 349 on judith)
   [ -f "$req" ]
 }
 
 train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold until server-side tree enforcement exists
-  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held why
+  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held self why
   git --git-dir="$repo" fetch -q origin 2>/dev/null || {
     gates_result "$sha" "$tree" HELD "passed, not merged: fetch failed; current main is unknown"
     return 1
@@ -2556,9 +2638,14 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     case $trc in 0) ;; 2) why="GitHub didn't say who opened PR #$pr" ;; *) why="author/fork not trusted: Josh merges" ;; esac
   fi
   if [ -z "$why" ]; then
-    files=$(git --git-dir="$repo" diff --name-only "refs/remotes/origin/main...$sha")
+    files=$(git --git-dir="$repo" diff --no-renames --name-only "refs/remotes/origin/main...$sha") || why="couldn't list the PR's files: Josh merges"
     held=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_HOLD" || true; } | sed -n 1,3p | tr '\n' ' ') # sed reads it all: no SIGPIPE
-    [ -z "$held" ] || why="touches ${held% }: Josh merges"
+    if [ -n "$held" ]; then
+      self=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_SELF" || true; } | sed -n 1,3p | tr '\n' ' ')
+      if [ -n "$self" ]; then why="touches ${self% }: Josh merges (the train's own code)"
+      elif ! train_approved "$pr" >/dev/null || ! train_review_approves "$pr" "$sha" "$repo"; then why="touches ${held% }: Josh merges"
+      fi
+    fi
   fi
   if [ -n "$why" ]; then
     gates_result "$sha" "$tree" HELD "passed, not merged: $why"

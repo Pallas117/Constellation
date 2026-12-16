@@ -8,6 +8,7 @@
 #   bash scripts/ops/talos/talos-kit.test.sh
 #   GAUSS_OPS_JUNIT=<file> also writes a JUnit report, one case per expect, named as the expect.
 # This proves the script's logic, not that it works on a real Linux laptop (UNVERIFIED).
+# shellcheck disable=SC2319 # "[ condition ]; expect <name> $?" is this file's pattern: $? is the condition's result, read at once.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 JUNIT="${GAUSS_OPS_JUNIT:-}"; [ -z "$JUNIT" ] || . "$D/../junit.sh"

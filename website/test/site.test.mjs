@@ -1,5 +1,6 @@
 // Static-site checks for lightbound.space:  npm run test:website
 // GAU-12 claim rules on /gauss/, brand and security rules everywhere, Turnstone stays secret, size budgets.
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
@@ -13,6 +14,7 @@ import { SHARE_PAGES, SOCIAL, followsOn, renderFollow, renderFollowCta, renderSh
 import { CONTACT, forRelease } from "../worker/release.js";
 import { consoleLink, staffCard } from "../worker/app.js";
 import { supportLink } from "../worker/render.js";
+import { ORBIT, fill, load } from "../tools/make_replay.mjs";
 import { CONTACT_PILL, SIGN_IN_PILL, configFor, configRelease, headerFor, headerPages, validate } from "../tools/release.mjs";
 
 const pub = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -21,7 +23,7 @@ const size = (f) => statSync(join(pub, f)).size;
 const text = (s) => s.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ").replace(/&#39;/g, "'").replace(/\s+/g, " ");
 const PAGES = { "/": "index.html", "/gauss/": "gauss/index.html", "/constellation/": "constellation/index.html", "/turnstone/": "turnstone/index.html", "/404": "404.html",
   "/gauss/apply/": "gauss/apply/index.html", "/constellation/apply/": "constellation/apply/index.html", "/privacy/": "privacy/index.html",
-  "/app/": "app/index.html", "/app/admin/": "app/admin/index.html", "/gauss/evidence/": "gauss/evidence/index.html", "/gauss/storms/": "gauss/storms/index.html",
+  "/app/": "app/index.html", "/app/admin/": "app/admin/index.html", "/gauss/evidence/": "gauss/evidence/index.html", "/gauss/storms/": "gauss/storms/index.html", "/gauss/replay/": "gauss/replay/index.html",
   "/constellation/time/": "constellation/time/index.html", "/argo/": "argo/index.html",
   "/education/": "education/index.html", "/education/apply/": "education/apply/index.html", "/constellation/workshops/": "constellation/workshops/index.html", "/terms/": "terms/index.html" };
 const html = Object.fromEntries(Object.entries(PAGES).map(([route, f]) => [route, read(f)]));
@@ -30,7 +32,7 @@ const WRANGLER_RAW = readFileSync(join(pub, "..", "wrangler.jsonc"), "utf8");
 const WRANGLER = JSON.parse(WRANGLER_RAW.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
 const WORKER_ROUTES = WRANGLER.assets.run_worker_first;
 const RELEASE = WRANGLER.vars.RELEASE; // "public" on lightbound.space today; tools/release.mjs switches config and headers together
-const API_ROUTES = new Set(["/api/launches", "/api/launches.ics", "/api/space-weather", "/api/health", "/cdn-cgi/access/logout"]);
+const API_ROUTES = new Set(["/api/storms.rss", "/api/launches", "/api/launches.ics", "/api/space-weather", "/api/health", "/cdn-cgi/access/logout"]);
 
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
@@ -111,6 +113,21 @@ test("landing film: never a play button or broken image; WebKit shows the still,
   // No flash: until the film's first frame paints, the image box shows the still (same file as the preload).
   assert.match(css, /\.hero \.poster\{background:#050505 url\(media\/blackhole-poster\.jpg\) 50% 50%\/cover no-repeat\}/);
   assert.match(home, /<link rel="preload" href="\/assets\/media\/blackhole-poster\.jpg" as="image" fetchpriority="high">/);
+});
+
+// Safari gets its motion back (Josh, 15 Dec 2026) as an animated AVIF painted as a CSS background over the still: no <video>, so no
+// play button; not an <img> source, so nothing can draw a broken-image "?". A browser that can't decode it paints the still below it.
+test("landing film in Safari: an animated AVIF background over the still, never for reduced motion or other engines", () => {
+  const css = read("assets/site.css");
+  const rule = css.match(/@supports \(hanging-punctuation:first\)\{@media \(prefers-reduced-motion:no-preference\)\{\n([\s\S]*?)\n\}\}/)?.[1];
+  assert.ok(rule, "scoped to WebKit and to people who haven't asked for reduced motion");
+  assert.match(rule, /background-image:url\(media\/blackhole-960\.avif\),url\(media\/blackhole-poster\.jpg\)/, "the still is the layer underneath");
+  assert.match(rule, /object-position:-9999px 0/, "the <img>'s own still is moved out of its box so the background shows");
+  assert.equal((css.match(/blackhole-960\.avif/g) || []).length, 1, "nowhere else: other engines never download it");
+  assert.doesNotMatch(html["/"], /\.avif/, "not in the HTML: a <picture> source would be fetched by every engine and can break");
+  const avif = readFileSync(join(pub, "assets/media/blackhole-960.avif"));
+  assert.equal(avif.toString("latin1", 4, 12), "ftypavis", "an AVIF image sequence, not a single frame");
+  assert.ok(avif.length < 120 * 1024, `AVIF is ${avif.length} bytes`);
 });
 
 test("landing film on phones: soft-edged hole, slogan on screen, no play button, hidden once covered", () => {
@@ -238,12 +255,12 @@ test("live-view gate: a labelled pre-rendered frame behind the Argo door, no scr
   assert.match(gate, /loading="lazy"/, "never competes with the hero for first paint");
   assert.match(gate, /a frame from the Gauss live view, not live data/, "a still is never passed off as live");
   // One door: the Argo sail on the button. This release ships the public landing alone (ported from #231, which adds
-  // the sign-in route): the button plays the replay and the line under it says so. No <!--full--> block to strip.
+  // the sign-in route): the button plays a recorded storm. No <!--full--> block to strip.
   const sail = '<img class="sail" src="/assets/marks/argo-mark-colour-dark.svg" alt="" width="24" height="24" decoding="async">';
-  assert.match(gate, new RegExp(`<a class="btn argo radiate" href="/gauss/#replay">${sail}Sign in with Argo</a>`));
-  assert.match(gate, /<p class="src">Accounts aren&rsquo;t open yet: until they are, this button plays a replay of the live view\. /);
+  assert.match(gate, new RegExp(`<a class="btn argo radiate" href="/gauss/storms/#pick">${sail}Watch a real storm</a>`), "the button says what it does (Josh, 16 Dec 2026)");
+  assert.match(gate, /<p class="src">Sign-in isn&rsquo;t open yet\. /);
   assert.doesNotMatch(gate, /href="\/live"|<!--full-->|<!--public-->/, "nothing points at a sign-in route that is not deployed");
-  assert.match(html["/gauss/"], /<section id="replay"/, "the replay the door opens on");
+  assert.match(html["/gauss/storms/"], /<section id="pick"/, "the storms the door opens on");
   const argoMark = read("assets/marks/argo-mark-colour-dark.svg");  // one sail like a sweeping wind, a wing (Josh, 6 Nov)
   assert.equal(argoMark.match(/<path d="M[^"]*C[^"]*Z" fill=/g).length, 1, "the Argo sail mark: one crescent sail");
   assert.equal(argoMark.match(/<polygon/g).length, 1, "the Argo sail mark: and the star");
@@ -281,7 +298,7 @@ test("landing: you scroll into Gauss: the open view named, the rest veiled, one 
   assert.doesNotMatch(held, /\d|<img|<a /, "veiled panels carry a name and nothing else");
   // One door, and one or two quiet lines by it: what is withheld is withheld on purpose. No claims about how sign-in works.
   assert.equal(gate.match(/<a /g).length, 1, "one call to action");
-  assert.match(card, /<p class="hush">The detail is withheld on purpose\. What lies past the sign-in is shown to members\.<\/p>/);
+  assert.match(card, /<p class="hush">What lies past the sign-in is shown to members\.<\/p>/);
   for (const rx of [/polymorphic/i, /encrypt/i, /crypto/i, /quantum/i, /\bPQC?\b/, /unbreakable/i, /military/i, /compliant/i, /certified/i, /space[- ]qualified/i,
     /passkey|ratchet|ML-DSA|zero[- ]knowledge/i, /secure(ly)?\b/i, /stripe|card details/i, /Turnstone/i, /\bLIVE\b ·/])
     assert.doesNotMatch(text(gate), rx, `found ${rx}`);
@@ -462,7 +479,20 @@ test("budgets: first view under 200 KB before the film; film under 300 KB; whole
   assert.ok(size("assets/media/blackhole-720p.mp4") < 300 * 1024, "film too big");
   // Share cards (assets/media/share/) are fetched by social sites, never by a visitor's browser: they have their own cap below.
   const shareDir = join(pub, "assets", "media", "share");
-  const total = walk(pub).filter((f) => !f.startsWith(shareDir)).reduce((n, f) => n + statSync(f).size, 0);
+  // A visitor gets the film or Safari's AVIF of it, never both: count the larger (the film), and keep the AVIF the smaller one.
+  const safariFilm = join(pub, "assets", "media", "blackhole-960.avif");
+  assert.ok(statSync(safariFilm).size < size("assets/media/blackhole-720p.mp4"), "Safari's film must stay the lighter one");
+  // The evidence pack is fetched only when someone clicks Download, so it has its own cap too.
+  const packDir = join(pub, "gauss", "replay", "pack");
+  assert.ok(walk(packDir).reduce((n, f) => n + statSync(f).size, 0) < 100 * 1024, "evidence pack downloads under 100 KB");
+  // Storm films load only when someone presses play; their posters are real page weight, so each is capped.
+  const films = join(pub, "assets", "media", "storms");
+  for (const f of walk(films)) assert.ok(statSync(f).size < (f.endsWith(".mp4") ? 2_500_000 : 70_000), `${f} is ${statSync(f).size} bytes`);
+  // The landing's still comes wide or tall, one per visitor (<picture>): count the larger.
+  const tallStill = join(pub, "assets", "media", "gauss-live-tall.webp");
+  assert.ok(statSync(tallStill).size < size("assets/media/gauss-live-wide.webp"));
+  const once = new Set([safariFilm, tallStill]);
+  const total = walk(pub).filter((f) => ![shareDir, packDir, films].some((d) => f.startsWith(d)) && !once.has(f)).reduce((n, f) => n + statSync(f).size, 0);
   assert.ok(total < 1024 * 1024, `site is ${total} bytes`);
 });
 
@@ -504,10 +534,10 @@ test("GAU-12: leads with Fleet Integration; the replay demo and evidence link ar
   assert.match(text(hero), /ground-first mission-data assurance and protection layer/, "product statement from the sales plan");
   assert.match(hero, /href="#replay"/);
   const replay = gauss.match(/<section id="replay"[\s\S]*?<\/section>/)[0];
-  assert.match(text(replay), /Synthetic · screening evidence/);
-  assert.match(text(replay), /Illustrative data, not a mission record/);
-  for (const state of ["nominal", "degraded", "abstain", "unknown", "blocked"]) assert.match(replay, new RegExp(`class="st ${state}"`), state);
-  assert.match(replay, /Deterministic fallback/);
+  assert.match(text(replay), /Made-up log · measured storm/, "what is made up and what is measured, at the top");
+  assert.match(text(replay), /not at the spacecraft/, "where the protons were measured");
+  assert.match(replay, /href="\/gauss\/replay\/"/, "the full run is one click away");
+  assert.doesNotMatch(replay, /class="replay-chart"/, "no invented storm beside the real one");
   assert.match(replay, /href="\/gauss\/evidence\/"/, "evidence link");
   const evidence = read("gauss/evidence/index.html");
   assert.match(text(evidence), /Synthetic · screening evidence/);
@@ -516,6 +546,22 @@ test("GAU-12: leads with Fleet Integration; the replay demo and evidence link ar
   // The landing's first screen is the slogan alone (Josh, 5 Nov 2026); the wedge is the descent's last caption and the Gauss page's hero.
   assert.equal(text(html["/"].match(/<section class="hero"[\s\S]*?<\/section>/)[0]).trim(), "Carry hope, go beyond.", "the first screen is the slogan alone");
   assert.match(text(html["/"]), /Satellites fly through all of it\. Gauss tells their teams which data to trust\./, "the wedge, once, where the descent ends");
+});
+
+test("show, not tell: /gauss/ draws the same real run as the replay page, has a live sky strip, and stays short", async () => {
+  const { load, blocks } = await import("../tools/make_replay.mjs");
+  assert.ok(gauss.includes(`<!--replay:chart-->${blocks(load()).chart}<!--/replay:chart-->`) || gauss.includes(blocks(load()).chart), "run website/tools/make_replay.mjs after changing the run");
+  assert.match(gauss, /<!--live:gauss-now--><!--\/live:gauss-now-->/, "empty until the Worker has real data");
+  const words = text(gauss.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>|<details[\s\S]*?<\/details>/g, " ")).split(/\s+/).filter(Boolean).length;
+  assert.ok(words < 700, `${words} words`);
+  const { renderGaussNow } = await import("../worker/render.js");
+  const now = Date.parse("2026-12-16T00:00:00Z"), at = new Date(now - 60_000).toISOString();
+  const data = { G: { level: 0 }, S: { level: 2 }, R: { level: null }, kp: { value: 1.3 }, wind: { speed: 431, bz: -2 }, at };
+  const live = renderGaussNow({ data, fetchedAt: at }, now);
+  assert.match(live, /G0<\/span> · <span class="lvl-1">S2<\/span> · <span>R\?<\/span>/, "an unknown level is R?, never R0");
+  assert.match(live, /chip live">Live/);
+  assert.match(renderGaussNow({ data, fetchedAt: new Date(now - 6 * 3_600_000).toISOString() }, now), /chip stale">Stale/, "old data says so");
+  assert.equal(renderGaussNow(null, now), "", "no data, no strip");
 });
 
 test("sales-plan entry points: /pilot and /sales redirect into the Gauss flow", () => {
@@ -656,6 +702,26 @@ test("public release: the config holds only what the public pages need, and keep
   ], "lightbound.space is the main site; www reaches the Worker, which redirects it to the apex");
 });
 
+// VC-016: the Worker answers only on its lightbound.space routes. On *.workers.dev or a preview URL it would sit outside
+// the custom domain's Access application and dashboard rules, so both are off in every release, and the smoke check
+// defaults to the custom domain instead of a workers.dev host.
+test("routes only: no workers.dev or preview URLs in either release, and the smoke check defaults to lightbound.space", () => {
+  const parse = (raw) => JSON.parse(raw.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
+  const o = { data: "0123456789abcdef0123456789abcdef", team: "example.cloudflareaccess.com", aud: "ab".repeat(32) };
+  const base = configFor(WRANGLER_RAW, "public");
+  for (const [release, config] of [["committed", WRANGLER], ["public", parse(base)], ["full", parse(configFor(base, "full", o))]]) {
+    assert.equal(config.workers_dev, false, `${release}: workers_dev must be false (no *.workers.dev host)`);
+    assert.equal(config.preview_urls, false, `${release}: preview_urls must be false (no per-version preview hosts)`);
+  }
+  const apex = WRANGLER.routes.find((r) => r.custom_domain)?.pattern;
+  assert.equal(apex, "lightbound.space");
+  const smoke = readFileSync(join(pub, "..", "tools", "smoke.mjs"), "utf8");
+  const target = smoke.match(/^const DEFAULT_BASE = "([^"]+)";$/m)?.[1];
+  assert.ok(target, "smoke.mjs names its default target in DEFAULT_BASE");
+  assert.equal(target, `https://${apex}`, "the smoke check defaults to the production custom domain");
+  assert.doesNotMatch(smoke, /workers\.dev/, "the smoke check no longer targets or mentions workers.dev");
+});
+
 test("public release: public pages link to sign-in only inside <!--full--> blocks, which the Worker removes", () => {
   for (const [route, page] of Object.entries(html)) {
     if (route.startsWith("/app/") || route === "/argo/") continue;
@@ -712,7 +778,7 @@ test("brand: shared status colours and no shadows outside marks and photos", () 
   const css = read("assets/site.css");
   assert.match(css, /--live:#4E972F;--sim:#318ADA;--danger:#D4673B;/);
   assert.match(css, /\.chip\.live\{color:var\(--live\)\}/, "LIVE is the status green, always with its word");
-  assert.match(gauss, /<span class="chip sim">Synthetic · screening evidence<\/span>/, "synthetic = SIMULATED blue");
+  assert.match(gauss, /<span class="chip sim">Made-up log · measured storm<\/span>/, "made-up = SIMULATED blue");
   // Brand Book amendment (Josh, 4 Nov 2026): "accretion light". Glows only in the black hole's own disk colours, only on
   // hover and focus (the live-view card is the one glow at rest); never text shadows or drop shadows.
   assert.doesNotMatch(css, /text-shadow|drop-shadow/, "no text or drop shadows");
@@ -728,16 +794,16 @@ test("brand: shared status colours and no shadows outside marks and photos", () 
 // ---- GAU-137 accuracy (review of addfbe1 against Constellation main and the 17 Oct radiation study) ----
 test("GAU-137: bit errors follow the proton (S) level, link gaps the geomagnetic (G) level; built vs planned is explicit", () => {
   const replay = gauss.match(/<section id="replay"[\s\S]*?<\/section>/)[0];
-  for (const li of replay.match(/<li>[\s\S]*?<\/li>/g)) {
-    if (/bit errors/i.test(li)) assert.match(li, /S[1-5]/, "a bit-error step names the S level");
-    if (/link gap/i.test(li)) assert.match(li, /Geomagnetic/i);
-  }
+  assert.doesNotMatch(text(replay), /bit[- ]error|link gap/i, "the chart shows measured protons and row states, and infers no cause");
   const evidence = read("gauss/evidence/index.html");
   assert.doesNotMatch(text(evidence), /bit-error[^.]*\bG[1-5]\b/i, "bit errors never pinned on a G level");
   assert.match(text(evidence), /public NOAA space-weather data/);
   assert.doesNotMatch(text(evidence), /space-weather scales/);
   assert.match(text(gauss), /elevated space-weather conditions \(proton and geomagnetic levels\)/); // no electron level in the trust record on main
-  assert.match(text(gauss), /Being built for the first pilots: ingest of your own logs, output flagging and the evidence export/);
+  // Customer-log replay, per-row states and the evidence pack are on main; self-service upload, a live Yamcs link and the pilot sign-in are not.
+  const how = text(gauss.match(/<section id="how"[\s\S]*?<\/section>/)[0]);
+  assert.match(how, /Working today[\s\S]*Replay of your own logs, run with you[\s\S]*Next, not built yet[\s\S]*Uploading logs yourself[\s\S]*A live Yamcs link[\s\S]*One sign-in for pilot teams/);
+  assert.match(how, /worse during storms/, "the forecast's weak spot stays said");
   assert.match(text(gauss), /Yamcs \(pilot integration\)/);
   assert.match(text(gauss), /ONNX \(pilot integration\)/);
 });
@@ -811,6 +877,53 @@ test("wiring: /gauss/ says what a log needs, links a made-up sample that has the
 
 test("client links: /gauss/, /gauss/evidence/ and /argo/ each link to the pilot brief with a plan", () => {
   for (const path of ["/gauss/", "/gauss/evidence/", "/argo/"]) assert.match(html[path], /href="\/gauss\/apply\/\?plan=pilot"/, path);
+});
+
+test("replay run (GAU-315): the page is exactly what the published evidence pack says, about the published log", () => {
+  const page = html["/gauss/replay/"], data = load(), { pack, runs } = data;
+  assert.equal(fill(page, data), page, "run node website/tools/make_replay.mjs");
+  const sha = createHash("sha256").update(readFileSync(join(pub, "gauss", "sample-inference-log.csv"))).digest("hex");
+  assert.equal(pack.inputs.log.fileSha256, sha, "the pack is about the log people can download");
+  const archive = createHash("sha256").update(readFileSync(join(pub, "..", "..", "backend", "replay", "events", "jan-2026.json.gz"))).digest("hex");
+  assert.equal(pack.inputs.environment.archiveSha256, archive, "and the storm archive in this repository");
+  // The headline and prose, which are written by hand.
+  assert.deepEqual([pack.inputs.log.rows, pack.summary.records, pack.inputs.log.rejected.length], [7, 5, 2]);
+  assert.deepEqual(pack.summary.verdicts, { consistent: 2, "degraded-context": 3, unknown: 0 });
+  assert.match(page, /<h1 id="hero-h">Seven rows in\. Five judged, two sent back\.<\/h1>/);
+  assert.match(page, /cross NOAA's S2 level at 04:40\. Rows 1, 2 ran before it, rows 4, 6, 7 after\. Rows 3 and 5 were sent back\./, "the chart says in words what it draws");
+  assert.ok(pack.records.every((r) => r.verdict.reasons.some((s) => ORBIT.test(s))), "the one orbit note under the rows is true of every row");
+  assert.match(text(page), /South Atlantic Anomaly: not checked in this run/);
+  // Same input, same evidence; one digit changed, every link changes.
+  assert.equal(runs.run2.packHash, pack.packHash);
+  assert.deepEqual(runs.run2.links, pack.chain.links.map((l) => l.link));
+  runs.changed.links.forEach((l, i) => assert.notEqual(l, pack.chain.links[i].link));
+});
+
+test("replay run: labelled made-up, says it is unsigned, claims nothing about a customer, hardware or correctness", () => {
+  const page = html["/gauss/replay/"], body = text(page.match(/<main[\s\S]*<\/main>/)[0]);
+  assert.match(page, /<span class="chip sim">Made-up log · measured storm<\/span>/);
+  assert.match(body, /This sample is not signed/);
+  assert.match(body, /Degraded means look again, not wrong/);
+  assert.match(body, /every state is screening evidence/);
+  assert.match(body, /not at the spacecraft/);
+  assert.match(body, /doesn&rsquo;t say whether an answer was right/);
+  assert.match(body, /Source: NOAA Space Weather Prediction Center/);
+  assert.equal(load().pack.signature, null, "if the sample is ever signed, change the copy");
+  assert.doesNotMatch(body, /xOrbita|JAOPS|\bcustomer|\bdose\b|\bdamage|\bcompliant|\bcertified|space-qualified|real[- ]time/i);
+  assert.doesNotMatch(body, /[£$€]|\bprice/i);
+  assert.match(gauss, /href="\/gauss\/replay\/"/, "reachable from the Gauss page");
+});
+
+// Josh, 16 Dec 2026: "it is very wordy, we need to show not tell". The storm plays and the chain breaks, with CSS alone.
+test("replay run: shows, not tells: few words, a chart that plays, a chain that breaks, nothing lost without motion", () => {
+  const page = html["/gauss/replay/"], css = read("assets/site.css");
+  const words = text(page.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>|<details[\s\S]*?<\/details>/g, " ")).trim().split(" ").length;
+  assert.ok(words < 400, `${words} words: cut some`);
+  assert.equal((page.match(/class="sweep"/g) || []).length, 2, "wide and narrow drawings");
+  assert.match(css, /\.sweep\{visibility:hidden\}/, "the finished chart is the default; only the animation ever covers it");
+  assert.match(css, /prefers-reduced-motion:no-preference\)\{\.sweep\{animation:sweep/);
+  assert.match(page, /<input type="checkbox" id="flip" class="sr"><label for="flip"/, "a real control: works by keyboard, needs no script");
+  for (const changed of load().runs.changed.links) assert.ok(page.includes(changed.slice(0, 12)), "the broken chain is the real rerun");
 });
 
 // ---- Storm story, follow strip and share links (24 Nov 2026) ----
@@ -1003,4 +1116,110 @@ test("release switch: if accounts aren't really open (RELEASE full without DATA)
   assert.equal(forRelease(page, { RELEASE: "full" }), page.replace(SIGN_IN_PILL, CONTACT_PILL), "no DATA: Contact");
   assert.equal(forRelease(page, { RELEASE: "public", DATA: {} }), page.replace(SIGN_IN_PILL, CONTACT_PILL));
   assert.equal(forRelease(page, { RELEASE: "full", DATA: {} }), page, "really open: Sign in stays");
+});
+
+// ---- The sky, shown (16 Dec 2026) ----
+test("weather: three days of Kp and NOAA's outlook, from files already fetched; unknown stays unknown", async () => {
+  const { normaliseWeather } = await import("../worker/feeds.js");
+  const { gOf, renderKpHistory, renderOutlook, renderWeather } = await import("../worker/render.js");
+  const now = Date.parse("2026-12-16T01:40:00Z");
+  const day = (date, g, s, r) => ({ DateStamp: date, TimeStamp: "00:00:00", R: { Scale: null, MinorProb: r }, S: { Scale: null, Prob: s }, G: { Scale: g } });
+  const zero = { Scale: "0", Text: "none" };
+  const scales = { 0: { DateStamp: "2026-12-16", TimeStamp: "01:34:00", G: zero, S: zero, R: zero }, 1: day("2026-12-16", "0", "1", "5"), 2: day("2026-12-17", "2", null, "101"), 3: day("2026-12-18", null, "1", "5") };
+  const kp = [["2026-12-10T00:00:00", 8], ["2026-12-14T21:00:00", 4.33], ["2026-12-15T00:00:00", 4.67], ["2026-12-15T03:00:00", 7], ["2026-12-15T06:00:00", 12], ["2026-12-15T21:00:00", 3]].map(([time_tag, Kp]) => ({ time_tag, Kp }));
+  const w = normaliseWeather({ scales, kp, wind: null, mag: null }, now);
+  assert.deepEqual(w.kpHistory.map((r) => r.value), [4.33, 4.67, 7, 3], "older than three days and impossible values are left out");
+  assert.deepEqual(w.outlook, [{ date: "2026-12-16", G: 0, S: 1, R: 5 }, { date: "2026-12-17", G: 2, S: null, R: null }, { date: "2026-12-18", G: null, S: 1, R: 5 }]);
+  const chart = renderKpHistory(w, now);
+  assert.deepEqual(["b0", "b1", "b3"].map((c) => chart.split(`class="${c}"`).length - 1), [2, 1, 1]);
+  assert.match(chart, /Highest: 7\.0/);
+  const out = renderOutlook(w, now);
+  assert.match(out, /lvl-1">G2<\/b><span class="m">Radiation storm \?<br>Radio blackout \?/, "missing or impossible chances show ?");
+  assert.match(out, />G\?<\/b>/);
+  assert.doesNotMatch(renderOutlook(w, now + 2 * 86_400_000), /16 Dec|17 Dec/, "a day that has passed is not an outlook");
+  assert.deepEqual([4.33, 4.67, 5.67, 7.67, 8.67, 9].map(gOf), [0, 1, 2, 4, 4, 5]);
+  const old = { ...w }; delete old.kpHistory; delete old.outlook; // a record stored before this change
+  assert.doesNotMatch(renderWeather({ data: old, fetchedAt: new Date(now).toISOString() }, now), /kp72|outlook/);
+  assert.doesNotMatch(chart + out, /style=|on[a-z]+=/, "nothing the security policy would block");
+});
+
+test("storm picker: films, charts and captions come from the replay archives; nothing plays or loads by itself", async () => {
+  const { STORMS, loadStorm, picker } = await import("../tools/make_storm.mjs");
+  const page = html["/gauss/storms/"], pick = picker();
+  assert.ok(page.includes(pick), "run website/tools/make_storm.mjs");
+  assert.match(pick, /At 01:23 UT an X-ray flare peaks at X5\.8\./, "NOAA cuts the class, it doesn't round");
+  assert.match(pick, /At 19:15 UT protons peak at 36,976 pfu\./);
+  const events = readFileSync(join(pub, "..", "..", "backend", "replay", "events.ts"), "utf8");
+  const expect = (id) => events.match(new RegExp(`id: "${id}",[\\s\\S]*?\\n  \\}`))[0];
+  for (const [id, facts] of [["may-2024", [/G5 from 21/, /X5\.8/]], ["oct-2024", [/S3 from 13:20 UT/, /G4 from 18/]], ["jan-2026", [/S4 18:10/, /Kp 8\.33, G4/]]])
+    for (const rx of facts) assert.match(expect(id), rx, `${id}: the record changed, re-check its caption`);
+  assert.equal(pick.match(/<input type="radio"/g).length, STORMS.length);
+  assert.equal(pick.match(/ checked>/g).length, 1);
+  for (const { id } of STORMS) {
+    assert.ok(loadStorm(id).kp.length > 4);
+    for (const ext of ["mp4", "jpg"]) assert.ok(existsSync(join(pub, "assets", "media", "storms", `${id}.${ext}`)), `${id}.${ext}`);
+  }
+  for (const tag of pick.match(/<video[^>]*>/g)) { assert.match(tag, / controls .*playsinline preload="none"/); assert.doesNotMatch(tag, /autoplay/); assert.match(tag, /aria-label="/); }
+  assert.match(page, /It is a model driven by the measured solar wind, not a photograph\./);
+  assert.match(gauss, /href="\/gauss\/storms\/"/);
+});
+
+test("storm alerts: a calendar and RSS feed, quiet when the sky is, never a warning service, no address asked for", async () => {
+  const { renderStormsIcs, renderStormsRss, stormDays } = await import("../worker/render.js");
+  const now = Date.parse("2026-12-16T05:00:00Z"), fetchedAt = new Date(now - 60_000).toISOString();
+  const zero = { level: 0 }, base = { at: fetchedAt, G: zero, S: zero, R: zero, kpHistory: [], outlook: [] };
+  const quiet = { data: base, fetchedAt };
+  for (const rec of [quiet, null]) { assert.doesNotMatch(renderStormsIcs(rec, now), /BEGIN:VEVENT/); assert.doesNotMatch(renderStormsRss(rec, now), /<item>/); }
+  const rec = { fetchedAt, data: { ...base, S: { level: 2 }, kpHistory: [{ value: 4.33, at: "2026-12-14T00:00:00Z" }, { value: 5, at: "2026-12-15T18:00:00Z" }, { value: 7, at: "2026-12-15T21:00:00Z" }, { value: 6, at: "2026-12-16T00:00:00Z" }],
+    outlook: [{ date: "2026-12-16", G: 3, S: 1, R: 5 }, { date: "2026-12-17", G: 1, S: 1, R: 5 }, { date: "2026-12-18", G: null, S: null, R: null }] } };
+  assert.deepEqual(stormDays(rec.data, now).map((d) => [d.date, d.G, d.kind]), [["2026-12-15", 3, "observed"], ["2026-12-16", 2, "observed"], ["2026-12-17", 1, "forecast"]]);
+  const ics = renderStormsIcs(rec, now);
+  assert.equal(ics.match(/BEGIN:VEVENT/g).length, 3);
+  assert.match(ics, /DTSTART;VALUE=DATE:20261217\r\nDTEND;VALUE=DATE:20261218\r\nTRANSP:TRANSPARENT\r\nSUMMARY:G1 geomagnetic storm \(minor\)\\, NOAA forecast/);
+  assert.ok(ics.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75), "RFC 5545 line length");
+  const rss = renderStormsRss(rec, now);
+  assert.match(rss, /lightbound-storm-observed-G3-2026-12-15/);
+  assert.match(rss, /lightbound-storm-now-S2-2026-12-16/);
+  assert.doesNotMatch(renderStormsRss({ ...rec, fetchedAt: new Date(now - 6 * 3_600_000).toISOString() }, now), /in progress/, "old data never says a storm is in progress");
+  for (const out of [ics.replace(/\r\n /g, ""), rss]) assert.match(out, /not an operational warning service/);
+  for (const route of ["/constellation/", "/gauss/storms/"]) { assert.match(html[route], /href="webcal:\/\/lightbound\.space\/api\/storms\.ics"/); assert.match(html[route], /rel="alternate" type="application\/rss\+xml"/); }
+});
+
+test("storm films answer byte ranges: iPhone Safari plays nothing without a 206", async () => {
+  const { film, default: worker } = await import("../worker/index.js");
+  const whole = new Uint8Array(1000).map((_, i) => i % 251);
+  const env = { RELEASE: "public", ASSETS: { fetch: async () => new Response(whole, { headers: { "content-type": "video/mp4", etag: '"x"' } }) } };
+  const url = "https://lightbound.space/assets/media/storms/may-2024.mp4";
+  const get = (headers = {}, method = "GET") => film(new Request(url, { method, headers }), env);
+  for (const [range, status, says, length] of [["bytes=0-1", 206, "bytes 0-1/1000", 2], ["bytes=990-", 206, "bytes 990-999/1000", 10], ["bytes=-5", 206, "bytes 995-999/1000", 5], ["bytes=900-5000", 206, "bytes 900-999/1000", 100],
+    ["bytes=1000-", 416, "bytes */1000", 0], ["bytes=-0", 416, "bytes */1000", 0], ["bytes=9-2", 200, null, 1000], ["bytes=0-1,5-6", 200, null, 1000], ["lines=1-2", 200, null, 1000]]) {
+    const res = await get({ range }), body = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual([res.status, res.headers.get("content-range"), body.length], [status, says, length], range);
+    if (status === 206) assert.equal(body[0], whole[Number(says.match(/\d+/)[0])], range);
+    assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+  }
+  assert.equal((await get({ range: "bytes=0-1", "if-range": '"old"' })).status, 200, "a changed film is sent whole");
+  const head = await get({}, "HEAD");
+  assert.deepEqual([head.status, head.headers.get("accept-ranges"), (await head.arrayBuffer()).byteLength], [200, "bytes", 0]);
+  assert.equal((await get({}, "POST")).status, 405);
+  const routed = await worker.fetch(new Request(url, { headers: { range: "bytes=0-1" } }), env, { waitUntil() {} });
+  assert.equal(routed.status, 206, "the Worker routes films here");
+  assert.match(readFileSync(join(pub, "..", "wrangler.jsonc"), "utf8"), /"run_worker_first": \[[^\]]*"\/assets\/media\/storms\/\*"/);
+});
+
+test("show, not tell: the Argo page and the landing stay short", () => {
+  const words = (p) => text(p.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>/g, " ")).split(/\s+/).filter(Boolean).length;
+  assert.ok(words(html["/argo/"]) < 620, `argo ${words(html["/argo/"])}`);
+  assert.ok(words(html["/"]) < 320, `home ${words(html["/"])}`);
+});
+
+test("sample report: the bar shows the table's own counts, and state names never break mid-word", () => {
+  const page = read("gauss/evidence/index.html");
+  const counts = [...page.matchAll(/<\/span><\/td><td>([\d,]+)<\/td>/g)].map((m) => Number(m[1].replace(",", "")));
+  const total = counts.reduce((a, b) => a + b, 0);
+  assert.match(text(page), new RegExp(`${total.toLocaleString("en-GB")} records\\. ${total - counts[0]} to look at\\.`));
+  const widths = [...page.match(/<div class="mix">[\s\S]*?<\/div>/)[0].matchAll(/<rect x="([\d.]+)"/g)].map((m) => Number(m[1]));
+  let sum = 0;
+  counts.forEach((c, i) => { assert.ok(Math.abs(widths[i] - (sum / total) * 1000) < 0.2, `segment ${i}`); sum += c; });
+  assert.match(read("assets/site.css"), /\.table \.st\{white-space:nowrap\}/);
 });

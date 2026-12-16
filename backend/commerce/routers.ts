@@ -4,6 +4,7 @@ import { roleSatisfies, type AuthenticatedRequest } from "../auth.js";
 import { sendJsonCompressed } from "../lib/json-response.js";
 import type { EnvironmentHistory } from "../trust/environment.js";
 import { buildTrustRecord, parseTrustRequest, type TrustRecord } from "../trust/record.js";
+import { parseKeyOptions, scopeFor } from "./key-scopes.js";
 import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import type { CommerceStore, Org, PilotInterest } from "./store.js";
 
@@ -35,8 +36,9 @@ function parseLookback(value: unknown, fallbackMs: number): number {
 /**
  * Paid machine API at /api/v1, authenticated only by an organisation API key
  * (`Authorization: Bearer gk_…`). Mounted before session auth. Enforces the
- * organisation's plan, a per-key per-minute limit and a per-org daily quota,
- * and meters every successful call for invoicing.
+ * key's expiry and scopes (key-scopes.ts, deny by default), the organisation's
+ * plan, a per-key per-minute limit and a per-org daily quota, and meters every
+ * successful call for invoicing.
  */
 export function createDataApiRouter(
   store: CommerceStore,
@@ -45,12 +47,11 @@ export function createDataApiRouter(
   plans: Readonly<Record<Plan, PlanLimits>> = PLANS,
 ) {
   const router = express.Router();
-  const minuteWindows = new Map<string, { start: number; count: number }>();
 
   router.use((req: KeyedRequest, res, next) => {
     const header = req.header("authorization") ?? "";
     const raw = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-    const resolved = raw ? store.resolveKey(raw) : undefined;
+    const resolved = raw ? store.resolveKey(raw, now()) : undefined;
     if (!resolved) {
       res.status(401).json({ error: "Valid API key required (Authorization: Bearer gk_…)" });
       return;
@@ -62,12 +63,26 @@ export function createDataApiRouter(
     }
 
     const t = now();
-    const window = minuteWindows.get(resolved.keyId);
-    if (!window || t.getTime() - window.start >= 60_000) {
-      minuteWindows.set(resolved.keyId, { start: t.getTime(), count: 1 });
-    } else if (++window.count > limits.requestsPerMinute) {
-      res.setHeader("Retry-After", String(Math.ceil((window.start + 60_000 - t.getTime()) / 1000)));
+    let minute: { count: number; resetsInMs: number };
+    try {
+      minute = store.countMinute(resolved.keyId, t);
+    } catch (err) {
+      // Fail closed: a request that can't be counted is not served.
+      console.error("[data-api] rate limit store failed; request refused:", err instanceof Error ? err.message : err);
+      res.setHeader("Retry-After", "5");
+      res.status(503).json({ error: "Temporarily unavailable. Please retry." });
+      return;
+    }
+    if (minute.count > limits.requestsPerMinute) {
+      res.setHeader("Retry-After", String(Math.ceil(minute.resetsInMs / 1000)));
       res.status(429).json({ error: `Rate limit: ${limits.requestsPerMinute} requests per minute per key` });
+      return;
+    }
+
+    // After the minute limit, so guessing at scopes is limited too.
+    const scope = scopeFor(req.method, req.path);
+    if (!scope || !resolved.scopes.includes(scope)) {
+      res.status(403).json({ error: scope ? `This API key does not have the ${scope} scope` : "API keys may not call this route" });
       return;
     }
 
@@ -285,7 +300,12 @@ export function createOrgRouter(store: CommerceStore) {
       return;
     }
     const name = typeof req.body?.name === "string" ? req.body.name : "";
-    const { key, info } = store.createKey(org.id, name, req.auth!.userId);
+    const options = parseKeyOptions(req.body);
+    if ("error" in options) {
+      res.status(400).json({ error: options.error });
+      return;
+    }
+    const { key, info } = store.createKey(org.id, name, req.auth!.userId, options);
     res.status(201).json({ key, info, note: "Shown once. Store it in your secret manager; Gauss keeps only a hash." });
   });
 

@@ -2,18 +2,22 @@
 // route this release uses, /api/health is green, names the release and the commit you meant to deploy.
 //   public (default): the closed routes answer 404, the apply pages offer the email route, no page links to sign-in.
 //   --full (accounts open): every page header says Sign in, the apply pages have their form, /app/ asks for a sign-in
-//          (Access's redirect on lightbound.space, the Worker's own 401 on workers.dev), /argo/ opens, and unsigned
+//          (Access's redirect, or the Worker's own 401 where Access isn't in front), /argo/ opens, and unsigned
 //          posts are refused (403 without our origin, 400 without Stripe's signature), never 404 or 5xx.
-// usage: npm run smoke:website -- [--full] https://lightbound-site.<account>.workers.dev [expected-commit-sha]
+// usage: npm run smoke:website -- [--full] [https://<host> | http://127.0.0.1:<port>] [expected-commit-sha]
+//        The target defaults to the production custom domain; the Worker answers only on its routes (VC-016).
 // Read-only apart from two empty POSTs that must be refused. Exits 1 on any failure.
 import { SECURITY_HEADERS } from "../worker/headers.js";
 
+const DEFAULT_BASE = "https://lightbound.space";
 const args = process.argv.slice(2);
 const full = args.includes("--full");
-const [baseArg = "", expectSha = ""] = args.filter((a) => a !== "--full");
+const rest = args.filter((a) => a !== "--full");
+if (rest[0] && !/^https?:/.test(rest[0])) rest.unshift(DEFAULT_BASE); // only a commit sha given
+const [baseArg = DEFAULT_BASE, expectSha = ""] = rest;
 const base = baseArg.replace(/\/+$/, "");
 if (!/^https:\/\/[^/]+$|^http:\/\/127\.0\.0\.1:\d+$/.test(base)) { // or a local preview: RELEASE=public npm run site:dev
-  console.error("usage: npm run smoke:website -- [--full] https://<host> [expected-commit-sha]");
+  console.error("usage: npm run smoke:website -- [--full] [https://<host>] [expected-commit-sha]   (default https://lightbound.space)");
   process.exit(2);
 }
 const release = full ? "full" : "public";
@@ -24,7 +28,7 @@ const check = (ok, what, detail = "") => {
 };
 const get = (path, init = {}) => fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(15_000), ...init });
 
-const PAGES = ["/", "/gauss/", "/gauss/evidence/", "/gauss/storms/", "/constellation/", "/constellation/time/", "/turnstone/", "/education/", "/privacy/", "/terms/"];
+const PAGES = ["/", "/gauss/", "/gauss/evidence/", "/gauss/replay/", "/gauss/storms/", "/constellation/", "/constellation/time/", "/turnstone/", "/education/", "/privacy/", "/terms/"];
 const EMAIL_ROUTES = ["/gauss/apply/", "/constellation/apply/", "/education/apply/", "/constellation/workshops/"];
 
 const SIGN_IN = '<a href="/app/" class="signin">Sign in</a>';
@@ -72,8 +76,8 @@ check(health.release === release, `release is ${release}`, String(health.release
 if (expectSha) check(health.source === expectSha, `deployed commit is ${expectSha.slice(0, 7)}`, `health says ${health.source}`);
 else console.log(`info deployed commit: ${health.source ?? "not set (deploy with --var SOURCE_SHA:<sha>)"}`);
 
-// Custom domains: plain HTTP must go to HTTPS (Cloudflare's "Always Use HTTPS"). workers.dev is HTTPS-only already.
-if (base.startsWith("https://") && !new URL(base).hostname.endsWith(".workers.dev")) {
+// The custom domain: plain HTTP must go to HTTPS (the Worker's canonicalRedirect). A local preview is HTTP only.
+if (base.startsWith("https://")) {
   const res = await fetch(base.replace(/^https:/, "http:") + "/", { redirect: "manual", signal: AbortSignal.timeout(15_000) }).catch((e) => ({ status: 0, headers: new Headers(), e }));
   check([301, 302, 307, 308].includes(res.status) && (res.headers.get("location") ?? "").startsWith("https://"), "http:// redirects to https://", `status ${res.status}`);
 }
