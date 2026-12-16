@@ -1793,6 +1793,21 @@ vc_run "$PA10" 910; vc_held 910 "$PA10" "touches backend/auth-pa10.yml: Josh mer
 expect "train: a review covers only its own commit and clean merges of main after it, never another commit with an equal-looking diff (HELD)" $?
 grep -q 'diff --no-renames --name-only "refs/remotes/origin/main...$sha"' "$SCRIPT"
 expect "train: the protected-path check lists both sides of a rename (--no-renames)" $?
+# Fourth review of #439 (16 Dec): only a plain "approve" counts; quoted or fenced lines never decide; a hold on the same
+# head in any review file of the PR wins, whatever the file times say.
+PB1=$(tc "$RM" backend/auth-pb1.ts p); PB2=$(tc "$RM" backend/auth-pb2.ts q); PB3=$(tc "$RM" backend/auth-pb3.ts r)
+g push -q origin "$PB1:refs/heads/pb1" "$PB2:refs/heads/pb2" "$PB3:refs/heads/pb3" && g fetch -q origin
+for n in 1 2 3; do echo "OPEN pb$n main false CLEAN" >"$GHD/pr92$n"; printf '92%s\t%s\t%s\tJosh: merge 92%s\n' "$n" "$today" "$fut" "$n" >>"$T/approvals.tsv"; done
+printf '# Review\nHead: %s\nRecommendation: approve once the missing role check is fixed\n' "$PB1" >"$RV/pr-review-921-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: hold\n\n> Recommendation: approve\n```\nRecommendation: approve\n```\n' "$PB2" >"$RV/pr-review-922-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: hold\n' "$PB3" >"$RV/pr-review-923-2026-12-16.md"; touch -t 202612160000 "$RV/pr-review-923-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PB3" >"$RV/pr-review-923-2026-12-15.md"   # edited later: newer mtime
+vc_run "$PB1" 921; vc_held 921 "$PB1" "touches backend/auth-pb1.ts: Josh merges"
+expect "train: a conditional 'approve once …' is not an approval (HELD)" $?
+vc_run "$PB2" 922; ! grep -q "gh merge 922 " "$T/actions"
+expect "train: a quoted or fenced 'Recommendation: approve' never overrides the reviewer's hold" $?
+vc_run "$PB3" 923; vc_held 923 "$PB3" "touches backend/auth-pb3.ts: Josh merges"
+expect "train: a hold on the same head in any review of the PR wins over an approval with a newer file time (HELD)" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }

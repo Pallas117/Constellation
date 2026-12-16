@@ -2426,7 +2426,8 @@ train_review_newest() { # train_review_newest <pr>: prints the PR's newest revie
 train_review_rec() { # train_review_rec <file>: prints its recommendation, lower case; 1 when unreadable
   [ -r "$1" ] || return 1
   # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
-  awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
+  awk '/^[ \t]*(```|~~~)/ { fence = !fence; next } fence || /^[ \t]*>/ { next } # quoted or fenced text never decides
+    { l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
     match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
     END { sub(/^[^a-z]*/, "", rec); print rec }' "$1" 2>/dev/null
 }
@@ -2460,7 +2461,10 @@ train_reviewed_lineage() { # train_reviewed_lineage <repo> <reviewed> <sha>: 0 w
     [ -n "$p2" ] && [ -z "$extra" ] || return 1
     [[ "$ok" == *" $p1 "* ]] || return 1
     "${g[@]}" merge-base --is-ancestor "$p2" refs/remotes/origin/main 2>/dev/null || return 1
-    t=$("${g[@]}" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    # No attribute sources (a merge=union attribute would make a conflict "clean"): empty cwd, no attributes file.
+    local e; e=$(mktemp -d "${TMPDIR:-/tmp}/gauss-mt.XXXXXX") || return 1
+    t=$(cd "$e" && git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
+    rmdir "$e"
     [ "${t%%$'\n'*}" = "$("${g[@]}" rev-parse "$c^{tree}")" ] || return 1
     ok="$ok$c "
   done < <("${g[@]}" rev-list --reverse --topo-order "$3" "^$2" ^refs/remotes/origin/main)
@@ -2474,8 +2478,16 @@ train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the 
   best=$(train_review_newest "$1") || return 1
   [[ "${best##*/}" =~ ^pr-review-([0-9]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
   rec=$(train_review_rec "$best") || return 1
-  [[ "$rec" == approve* ]] || return 1
+  [[ "$rec" =~ ^approve[^a-z0-9]*$ ]] || return 1 # "approve once X is fixed" is not an approval
   head=$(train_review_head "$best") || return 1
+  local f n r h # a hold (or an unreadable verdict) on this head in any review of the PR wins, whatever the file times
+  for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
+    [ -f "$f" ] && [ "$f" != "$best" ] || continue
+    n=${f##*/}; [[ "$n" =~ ^pr-review-([0-9-]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [[ "-${BASH_REMATCH[1]}-" == *"-$1-"* ]] || continue
+    h=$(train_review_head "$f") || continue; [ "$h" = "$head" ] || continue
+    r=$(train_review_rec "$f") || return 1
+    [[ "$r" =~ ^approve[^a-z0-9]*$ ]] || return 1
+  done
   git --git-dir="$3" cat-file -e "$head^{commit}" 2>/dev/null || return 1
   train_reviewed_lineage "$3" "$head" "$2"
 }
@@ -2619,7 +2631,7 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     case $trc in 0) ;; 2) why="GitHub didn't say who opened PR #$pr" ;; *) why="author/fork not trusted: Josh merges" ;; esac
   fi
   if [ -z "$why" ]; then
-    files=$(git --git-dir="$repo" diff --no-renames --name-only "refs/remotes/origin/main...$sha")
+    files=$(git --git-dir="$repo" diff --no-renames --name-only "refs/remotes/origin/main...$sha") || why="couldn't list the PR's files: Josh merges"
     held=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_HOLD" || true; } | sed -n 1,3p | tr '\n' ' ') # sed reads it all: no SIGPIPE
     if [ -n "$held" ]; then
       self=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_SELF" || true; } | sed -n 1,3p | tr '\n' ' ')
