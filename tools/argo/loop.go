@@ -167,6 +167,8 @@ type Loop struct {
 	// ShieldWARP lets the Wi-Fi shield run warp-cli itself on untrusted Wi-Fi (config
 	// "wifi_shield": "warp"). Off: advice only (shield.go).
 	ShieldWARP bool
+	// Nearby scans for networks to move to when the joined Wi-Fi is dead (autoswitch.go). nil: advice only.
+	Nearby func(ctx context.Context) Nearby
 }
 
 // probe runs one probe. A preemption cancels it and probes again, once: the network changed
@@ -327,7 +329,12 @@ func (l Loop) Tick(ctx context.Context) State {
 		l.finish(st)
 		return st
 	}
-	if wait := retryWait(class, st.Attempts); !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) < wait {
+	// Dead Wi-Fi is paced like OFFLINE: with nothing getting through, a Wi-Fi step can't make it worse.
+	pace, dead := class, l.Nearby != nil && deadWiFi(class, snap)
+	if dead {
+		pace = Offline
+	}
+	if wait := retryWait(pace, st.Attempts); !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) < wait {
 		l.say("backing off; next attempt in %s", (wait - now.Sub(st.LastFixAt)).Round(time.Second))
 		l.finish(st)
 		return st
@@ -341,6 +348,13 @@ func (l Loop) Tick(ctx context.Context) State {
 		plan = append([]Action{{ID: "usual-blip", Say: fmt.Sprintf("This network usually recovers from %s by itself (median %s, 9 in 10 within %s, over the last %d times). Nothing to do yet.",
 			class, p50.Round(time.Second), p90.Round(time.Second), k)}}, plan...)
 	}
+	if dead && now.Sub(st.IncidentAt) >= offlineRejoinAfter {
+		near := l.Nearby(ctx)
+		snap.InCall = near.InCall
+		if a, ok := leaveDeadWiFi(near, st.WiFiSteps); ok {
+			plan = append([]Action{a}, plan...)
+		}
+	}
 	var ran []string
 	wifiTurn := st.WiFiSteps // fixed for this tick: one Wi-Fi step per attempt
 	for _, a := range plan {
@@ -352,13 +366,13 @@ func (l Loop) Tick(ctx context.Context) State {
 		if a.Auto && class == Offline && now.Sub(st.IncidentAt) < offlineRejoinAfter {
 			continue // a network switch: give it time before resetting Wi-Fi
 		}
-		if a.Auto && class == Offline && snap.InCall && now.Sub(st.IncidentAt) < callRejoinAfter {
+		if a.Auto && pace == Offline && snap.InCall && now.Sub(st.IncidentAt) < callRejoinAfter {
 			l.say("  (a call is live: Wi-Fi is left alone until the outage reaches %s)", callRejoinAfter)
 			continue // the call may still be riding it out; a reset would surely drop it
 		}
 		// GAU-234: with a saved network in range, attempts alternate between joining it and a Wi-Fi
 		// restart, so one step per attempt (a restart right after a join would undo it).
-		if hasAction(plan, "wifi-join") && ((a.ID == "wifi-join" && wifiTurn%2 == 1) || (a.ID == "wifi-rejoin" && wifiTurn%2 == 0)) {
+		if hasAction(plan, "wifi-join") && hasAction(plan, "wifi-rejoin") && ((a.ID == "wifi-join" && wifiTurn%2 == 1) || (a.ID == "wifi-rejoin" && wifiTurn%2 == 0)) {
 			continue
 		}
 		if a.Auto {
@@ -397,7 +411,7 @@ func (l Loop) Tick(ctx context.Context) State {
 		}
 	}
 	if st.Attempts >= maxAttempts && now.Sub(st.IncidentAt) >= st.Networks[st.IncidentFP].quietFor(class) {
-		st.BreakerUntil = now.Add(breakerFor(class))
+		st.BreakerUntil = now.Add(breakerFor(pace))
 		msg := fmt.Sprintf("%s persists after %d attempts. %s", class, st.Attempts, firstSay(plan))
 		// One text when the breaker first opens, then at most every escalateEvery: the breaker
 		// reopens every 30 min, which sent 71 texts in one week. None for OFFLINE (see above).

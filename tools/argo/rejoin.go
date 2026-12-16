@@ -19,7 +19,7 @@ import (
 // verified by a re-probe, and what worked is remembered per network like every other fix.
 
 const (
-	offlineRejoinAfter = 90 * time.Second // a network switch looks offline for a few seconds; don't reset during one
+	offlineRejoinAfter = 45 * time.Second // acts on the second one-minute tick; a network switch looks offline for a few seconds; don't reset during one
 	wifiCycleGap       = 3 * time.Second
 	wifiRejoinSettle   = 20 * time.Second
 	offlineTellAfter   = 5 * time.Minute // GAU-233: long enough not to text for a network switch
@@ -120,6 +120,9 @@ func breakerFor(c Class) time.Duration {
 
 // retryWait is the back-off before the next attempt, capped for OFFLINE like its breaker.
 func retryWait(c Class, attempts int) time.Duration {
+	if c == Offline && attempts == 1 {
+		return offlineRejoinAfter // the first tick only opened the incident; don't miss the second by a second
+	}
 	w := backoff(attempts)
 	if c == Offline && w > offlineRetryEvery {
 		return offlineRetryEvery
