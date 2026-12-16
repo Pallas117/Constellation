@@ -67,6 +67,21 @@ visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──�
 | Cron triggers: 5 per account | 1 |
 | KV: 100,000 reads and 1,000 writes a day ([KV limits](https://developers.cloudflare.com/kv/platform/limits/)) | 2 reads per live page view; about 776 writes a day (weather every 2 min 720, launches 48, events 8); a failing feed retries at its own cadence, so outages add none |
 
+
+## Storm films: from the app's 3D view to the website
+
+The films, charts and captions on `/gauss/storms/` all come from `backend/replay/events/<id>.json.gz`, the archive the app's
+storm walkthrough uses. To add or refresh a storm (the app running, e.g. on `:8080`; no account or app change needed):
+
+```sh
+REPO=<checkout with dependencies> APP=http://127.0.0.1:8080 node website/tools/make_storm_film.mjs <id> <frames dir>
+<venv with pillow and av>/bin/python website/tools/encode_film.py <frames dir> <id>
+node website/tools/make_storm.mjs        # after adding a line to STORMS in that file
+```
+
+The recorder stops if the replay's fingerprint differs from `backend/replay/golden/<id>.json`. Films are cached for a week, so give
+a changed film a new name. They load only when someone presses play, and go through the Worker for byte ranges (iPhone Safari).
+
 ## Plans, payment and sign-in
 
 ```

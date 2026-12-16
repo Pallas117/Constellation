@@ -1185,6 +1185,28 @@ test("storm alerts: a calendar and RSS feed, quiet when the sky is, never a warn
   for (const route of ["/constellation/", "/gauss/storms/"]) { assert.match(html[route], /href="webcal:\/\/lightbound\.space\/api\/storms\.ics"/); assert.match(html[route], /rel="alternate" type="application\/rss\+xml"/); }
 });
 
+test("storm films answer byte ranges: iPhone Safari plays nothing without a 206", async () => {
+  const { film, default: worker } = await import("../worker/index.js");
+  const whole = new Uint8Array(1000).map((_, i) => i % 251);
+  const env = { RELEASE: "public", ASSETS: { fetch: async () => new Response(whole, { headers: { "content-type": "video/mp4", etag: '"x"' } }) } };
+  const url = "https://lightbound.space/assets/media/storms/may-2024.mp4";
+  const get = (headers = {}, method = "GET") => film(new Request(url, { method, headers }), env);
+  for (const [range, status, says, length] of [["bytes=0-1", 206, "bytes 0-1/1000", 2], ["bytes=990-", 206, "bytes 990-999/1000", 10], ["bytes=-5", 206, "bytes 995-999/1000", 5], ["bytes=900-5000", 206, "bytes 900-999/1000", 100],
+    ["bytes=1000-", 416, "bytes */1000", 0], ["bytes=-0", 416, "bytes */1000", 0], ["bytes=9-2", 200, null, 1000], ["bytes=0-1,5-6", 200, null, 1000], ["lines=1-2", 200, null, 1000]]) {
+    const res = await get({ range }), body = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual([res.status, res.headers.get("content-range"), body.length], [status, says, length], range);
+    if (status === 206) assert.equal(body[0], whole[Number(says.match(/\d+/)[0])], range);
+    assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+  }
+  assert.equal((await get({ range: "bytes=0-1", "if-range": '"old"' })).status, 200, "a changed film is sent whole");
+  const head = await get({}, "HEAD");
+  assert.deepEqual([head.status, head.headers.get("accept-ranges"), (await head.arrayBuffer()).byteLength], [200, "bytes", 0]);
+  assert.equal((await get({}, "POST")).status, 405);
+  const routed = await worker.fetch(new Request(url, { headers: { range: "bytes=0-1" } }), env, { waitUntil() {} });
+  assert.equal(routed.status, 206, "the Worker routes films here");
+  assert.match(readFileSync(join(pub, "..", "wrangler.jsonc"), "utf8"), /"run_worker_first": \[[^\]]*"\/assets\/media\/storms\/\*"/);
+});
+
 test("show, not tell: the Argo page and the landing stay short", () => {
   const words = (p) => text(p.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>/g, " ")).split(/\s+/).filter(Boolean).length;
   assert.ok(words(html["/argo/"]) < 620, `argo ${words(html["/argo/"])}`);

@@ -130,6 +130,23 @@ function pageFiller(request, env) {
   };
 }
 
+/** A storm film, with byte ranges (RFC 9110 §14). Anything but one well-formed range gets the whole file, as the RFC allows. */
+export async function film(request, env) {
+  const head = request.method === "HEAD";
+  if (!head && request.method !== "GET") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
+  const asset = await env.ASSETS.fetch(new Request(request.url, { method: "GET" }));
+  if (asset.status !== 200 || !(asset.headers.get("content-type") ?? "").startsWith("video/")) return asset;
+  const etag = asset.headers.get("etag"), bytes = await asset.arrayBuffer(), size = bytes.byteLength;
+  const extra = { "accept-ranges": "bytes", "cache-control": asset.headers.get("cache-control") ?? "public, max-age=604800", ...(etag && { etag }) };
+  const ifRange = request.headers.get("if-range");
+  const [, a, b] = (!head && (!ifRange || ifRange === etag) && request.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/)) || [];
+  if (!a && !b) return respond(head ? null : bytes, 200, "video/mp4", { ...extra, "content-length": String(size) });
+  const from = a ? Number(a) : Math.max(0, size - Number(b)), to = a && b ? Math.min(Number(b), size - 1) : size - 1;
+  if (a && b && Number(b) < Number(a)) return respond(bytes, 200, "video/mp4", { ...extra, "content-length": String(size) });
+  if (from >= size || (!a && Number(b) === 0)) return respond(null, 416, "video/mp4", { "content-range": `bytes */${size}`, "cache-control": "no-store" });
+  return respond(bytes.slice(from, to + 1), 206, "video/mp4", { ...extra, "content-range": `bytes ${from}-${to}/${size}`, "content-length": String(to - from + 1) });
+}
+
 /** Shut in a public release: the site's ordinary 404 page, as for any path that doesn't exist. */
 async function closed(request, env) {
   const page = await env.ASSETS.fetch(new Request(new URL("/404-closed/", request.url)));
@@ -229,6 +246,7 @@ export default {
       const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store" } : undefined;
       return pageFiller(request, env)(pathname, renders, 200, extra);
     }
+    if (/^\/assets\/media\/storms\/[\w-]+\.mp4$/.test(pathname)) return film(request, env);
     return env.ASSETS.fetch(request);
   },
 

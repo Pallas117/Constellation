@@ -36,6 +36,9 @@ const data = walkthroughData(archive, { records, points, summary });
 // The film must show the storm the tests vouch for, not a changed or half-built replay.
 const golden = JSON.parse(readFileSync(join(root, "backend", "replay", "golden", `${ID}.json`), "utf8"));
 if (data.recordsSha256 !== golden.recordsSha256) throw new Error(`${ID}: this replay does not match backend/replay/golden`);
+// The app orders its camera stops by the ring-current minimum, which the scene itself never draws (sceneDrivers). In a storm
+// that starts inside an older one that minimum is the first reading, and the camera goes to the wrong stop: put it last.
+data.samples.forEach((s, i) => { s.dst = -i; });
 const { kp } = JSON.parse(gunzipSync(readFileSync(file)));
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // The stamp: the moment, and the Kp NOAA gave for the three hours it falls in (as in the chart on the page).
@@ -65,7 +68,7 @@ try {
   const slider = page.locator('section[aria-label="Storm walkthrough"] input[type=range], [aria-label="Storm walkthrough"] input[type=range]').first();
   const { min, max } = await slider.evaluate((e) => ({ min: Number(e.min), max: Number(e.max) }));
   if (process.env.DEBUG) { await page.screenshot({ path: join(OUT, "ui.png") }); console.log(await page.evaluate(() => ({ canvas: [...document.querySelectorAll("canvas")].map((c) => [c.width, c.height]), gl: (() => { const g = document.createElement("canvas").getContext("webgl2"); return g && g.getParameter(g.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? 7937); })() }))); }
-  await page.addStyleTag({ content: "body *{visibility:hidden!important}canvas,#stamp{visibility:visible!important}#stamp{position:fixed;left:32px;bottom:28px;z-index:99;font:700 22px 'JetBrains Mono',monospace;color:#F3F0E8;white-space:pre}" });
+  await page.addStyleTag({ content: "body *{visibility:hidden!important}canvas,#stamp{visibility:visible!important}#stamp{position:fixed;left:32px;top:28px;z-index:99;font:700 22px 'JetBrains Mono',monospace;color:#F3F0E8;background:#050505b3;padding:6px 10px;border-radius:4px;white-space:pre}" });
   await page.evaluate(() => document.body.append(Object.assign(document.createElement("div"), { id: "stamp" })));
   const times = [];
   const limit = Number(process.env.LIMIT ?? Infinity);

@@ -23,11 +23,11 @@ export const loadStorm = (id = "may-2024") => JSON.parse(gunzipSync(readFileSync
 // Log scales: X-rays C1 to X10 (1e-6 to 1e-3 W/m2), or protons above 10 MeV, 1 to 1e5 pfu, with NOAA's S levels marked.
 const LINES = {
   xrays: { lo: -6, span: 3, marks: [["C", 1e-6], ["M", 1e-5], ["X", 1e-4]], name: (v) => `X${(Math.floor(v * 1e5) / 10).toFixed(1)}`, what: "an X-ray flare peaks at" }, // NOAA cuts, it doesn't round: 5.89e-4 is X5.8
-  protons: { lo: 0, span: 5, marks: [["S1", 10], ["S2", 100], ["S3", 1e3], ["S4", 1e4]], name: (v) => `${Math.floor(v).toLocaleString("en-GB")} pfu`, what: "protons peak at" },
+  protons: { lo: 0, span: 5, marks: [["S1", 10], ["S2", 100], ["S3", 1e3], ["S4", 1e4]], name: (v) => `${Math.round(v).toLocaleString("en-GB")} pfu`, what: "protons peak at" },
 };
 function drawing(archive, line, { cls, W, H, L, step }) {
   const { start, end, kp } = archive, scale = LINES[line];
-  const t0 = Date.parse(start), t1 = Date.parse(end), R = 12, mid = Math.round(H * 0.46), bottom = H - 34, top = 26;
+  const t0 = Date.parse(start), t1 = Date.parse(end), R = 12, mid = Math.round(H * 0.46), bottom = H - 34, top = 34;
   const x = (iso) => L + ((Date.parse(iso) - t0) / (t1 - t0)) * (W - L - R);
   const yx = (v) => mid - ((Math.log10(v) - scale.lo) / scale.span) * (mid - top);
   const yk = (v) => bottom - (v / 9) * (bottom - mid - 44);
@@ -47,7 +47,7 @@ function drawing(archive, line, { cls, W, H, L, step }) {
   const px = x(peak[0]), py = yx(peak[1]), name = scale.name(peak[1]);
   const kps = kp.filter(([a, b]) => Date.parse(a) >= t0 && Date.parse(b) <= t1).map((k) => k[2]);
   return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kp for each three hours: ${kps.join(", ")}. At ${peak[0].slice(11, 16)} UT ${scale.what} ${name}.">
-        ${classes}<path d="${path}" fill="none" stroke="${WARM}" stroke-width="2" stroke-linejoin="round"/><circle cx="${n(px)}" cy="${n(py)}" r="6" fill="${RED}"/><text x="${n(px - 12)}" y="${n(py + 4)}" text-anchor="end" class="num" fill="${RED}">${name}</text>
+        ${classes}<path d="${path}" fill="none" stroke="${WARM}" stroke-width="2" stroke-linejoin="round"/><circle cx="${n(px)}" cy="${n(py)}" r="6" fill="${RED}"/><text x="${n(px)}" y="${n(py - 14)}" text-anchor="${px < W / 3 ? "start" : px > (W * 2) / 3 ? "end" : "middle"}" class="num" fill="${RED}">${name}</text>
         ${bars}<text x="${L - 8}" y="${bottom}" text-anchor="end" fill="${MUTED}">Kp</text>${hours}
         <svg x="${L}" y="0" width="${W - L}" height="${H}"><g class="sweep"><rect width="${W}" height="${H - 28}" fill="#050505"/><line y2="${bottom}" stroke="${AMBER}" stroke-width="2"/></g></svg>
       </svg>`;

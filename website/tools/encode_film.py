@@ -20,7 +20,7 @@ assert len(files) == len(times), "half-recorded: run make_storm_film.mjs again"
 with av.open(str(OUT / f"{name}.mp4"), "w", options={"movflags": "faststart"}) as film:
     stream = film.add_stream("libx264", rate=24)
     stream.width, stream.height, stream.pix_fmt = 1280, 720, "yuv420p"
-    stream.options = {"crf": sys.argv[3] if len(sys.argv) > 3 else "30", "preset": "veryslow", "profile": "high"}
+    stream.options = {"crf": sys.argv[3] if len(sys.argv) > 3 else "31.5", "preset": "veryslow", "profile": "high"}
     for f in files:
         for packet in stream.encode(av.VideoFrame.from_image(Image.open(f).convert("RGB"))):
             film.mux(packet)
