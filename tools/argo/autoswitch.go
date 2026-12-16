@@ -7,9 +7,9 @@ import (
 
 // Automatic switch off dead Wi-Fi (GAU-350, 16 Dec 2026, Josh: "less manual more automatic",
 // "more responsive"). Before this, Wi-Fi that stayed joined while nothing got through only
-// produced advice; Argo changed networks by itself only with no default route at all. Now it tries
-// each saved network in range, one per attempt, then a Wi-Fi restart (which lets macOS pick the
-// iPhone hotspot even when it is hidden from scans).
+// produced advice; Argo changed networks by itself only with no default route at all. Now dead Wi-Fi
+// takes the OFFLINE ladder: the same network rotation (joinnext.go) and the same Wi-Fi restart,
+// which lets macOS pick the iPhone hotspot even when it is hidden from scans.
 //
 // Only a link that carries nothing is left, so a working connection is never traded away and Argo
 // cannot bounce between two good networks. The joined network may be one of the candidates (macOS
@@ -39,19 +39,6 @@ func systemNearby(ctx context.Context) Nearby {
 // deadWiFi: on Wi-Fi, and neither Apple's check, Claude nor any independent anchor gets through.
 func deadWiFi(c Class, s Snapshot) bool {
 	return c == PortBlock && s.Online && s.WiFiSec != "" && uplinkStalled(s) && s.Anchors.Up == 0
-}
-
-// leaveDeadWiFi is the one Wi-Fi step for this attempt; ok is false when there is no Wi-Fi device.
-func leaveDeadWiFi(n Nearby, step int) (a Action, ok bool) {
-	if n.Device == "" {
-		return Action{}, false
-	}
-	if i := step % (len(n.Candidates) + 1); i < len(n.Candidates) {
-		return Action{ID: "wifi-join", Say: "This Wi-Fi is connected but nothing gets through: trying a saved network in range.",
-			Command: "networksetup -setairportnetwork " + n.Device, Arg: n.Candidates[i].SSID, Auto: true}, true
-	}
-	return Action{ID: "wifi-rejoin", Say: "This Wi-Fi is connected but nothing gets through: restarting Wi-Fi so macOS picks a known network or the hotspot.",
-		Command: "networksetup -setairportpower " + n.Device + " off+on", Auto: true}, true
 }
 
 // skipUnlessDead keeps a tick that power-save or a healthy history would skip, unless no anchor

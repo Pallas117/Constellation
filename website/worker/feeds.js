@@ -6,8 +6,8 @@
 // the fallback. Cache entries are not KV writes, so the free plan's 1,000 writes a day still hold.
 // A failed refresh keeps the last good data and records the error; /api/health reports both.
 //
-// For Constellation members (signed in): space news (Spaceflight News API, also run by The Space Devs), UKRI's
-// funding opportunities (RSS) and the UK Space Agency's GOV.UK feed (Atom), plus the programmes in the Gauss
+// For Constellation members (signed in): space news (Spaceflight News API, also run by The Space Devs).
+// For the public funding list on /constellation/, ranked for members in /app/: UKRI's funding opportunities (RSS) and the UK Space Agency's GOV.UK feed (Atom), plus the programmes in the Gauss
 // Funding Tracker, read from the one tab published as CSV (PROGRAMMES_CSV_URL, a secret). Only titles, dates,
 // short summaries and official links are kept, never article text.
 import { readCapped } from "./body.js";
@@ -42,12 +42,13 @@ export const FEEDS = Object.freeze({
   weather: { key: "feed:weather", refreshMin: 2, staleMin: 20 },
   // Optional: Luma being down never makes /api/health fail.
   events: { key: "feed:events", refreshMin: 180, staleMin: 1440, optional: true },
-  // members: for signed-in members' opportunities only, so a public release (release.js) doesn't fetch them.
+  // members: for signed-in members only, so a public release (release.js) doesn't fetch it.
   news: { key: "feed:news", refreshMin: 60, staleMin: 720, optional: true, members: true },
-  ukri: { key: "feed:ukri", refreshMin: 360, staleMin: 2880, optional: true, members: true },
-  uksa: { key: "feed:uksa", refreshMin: 360, staleMin: 2880, optional: true, members: true },
+  // Funding calls: public on /constellation/ and ranked for members in /app/ (opportunities.js).
+  ukri: { key: "feed:ukri", refreshMin: 360, staleMin: 2880, optional: true },
+  uksa: { key: "feed:uksa", refreshMin: 360, staleMin: 2880, optional: true },
   // Only once PROGRAMMES_CSV_URL is set; until then it is "not configured", not failing.
-  programmes: { key: "feed:programmes", refreshMin: 180, staleMin: 2880, optional: true, members: true, needs: "PROGRAMMES_CSV_URL" },
+  programmes: { key: "feed:programmes", refreshMin: 180, staleMin: 2880, optional: true, needs: "PROGRAMMES_CSV_URL" },
 });
 
 const UA = "lightbound.space-site/1 (+https://lightbound.space)";

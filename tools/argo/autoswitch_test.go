@@ -29,7 +29,7 @@ func nearby(inCall bool, names ...string) func(context.Context) Nearby {
 	}
 }
 
-// GAU-350: joined but dead Wi-Fi is left by itself, one network per attempt, then a Wi-Fi restart.
+// GAU-350: joined but dead Wi-Fi is left by itself: each saved network once, then a Wi-Fi restart.
 func TestDeadWiFiSwitchesByItself(t *testing.T) {
 	s := deadWiFiSnap(t)
 	l, fx := newLoop(t, s, s, s, s, s, s, s, s, s, s)
@@ -38,7 +38,7 @@ func TestDeadWiFiSwitchesByItself(t *testing.T) {
 	if len(fx.ran) != 0 {
 		t.Fatalf("acted on the first bad check: %q", fx.ran)
 	}
-	for _, step := range []time.Duration{time.Minute, 3 * time.Minute, 5 * time.Minute} {
+	for _, step := range []time.Duration{time.Minute, time.Minute, 8 * time.Minute} {
 		fx.now = fx.now.Add(step)
 		l.Tick(context.Background())
 	}

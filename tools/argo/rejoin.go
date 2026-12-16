@@ -67,11 +67,11 @@ func offlinePlan(s Snapshot) []Action {
 	case s.WiFiDevice != "" && len(s.JoinCandidates) > 0: // GAU-234: join the best saved network in range, or restart Wi-Fi
 		c := s.JoinCandidates[0]
 		return []Action{
-			{ID: "wifi-join", Say: fmt.Sprintf("No network: joining the strongest saved network in range (%d dBm).", c.RSSI), Command: "networksetup -setairportnetwork " + s.WiFiDevice, Arg: c.SSID, Auto: true},
-			{ID: "wifi-rejoin", Say: "No network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true},
+			{ID: "wifi-join", Say: fmt.Sprintf("No working network: joining the strongest saved network in range (%d dBm).", c.RSSI), Command: "networksetup -setairportnetwork " + s.WiFiDevice, Arg: c.SSID, Auto: true},
+			{ID: "wifi-rejoin", Say: "No working network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true},
 		}
 	case s.WiFiDevice != "":
-		return []Action{{ID: "wifi-rejoin", Say: "No network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true}}
+		return []Action{{ID: "wifi-rejoin", Say: "No working network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true}}
 	}
 	return []Action{{ID: "wait", Say: "No network. Join Wi-Fi or enable the hotspot; mesh-heal will reconnect Tailscale."}}
 }
