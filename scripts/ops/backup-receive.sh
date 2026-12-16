@@ -43,6 +43,7 @@ held() {
   local d=$1 idx="$1/.received" n
   [ -f "$idx" ] || : >"$idx"
   {
+    # shellcheck disable=SC2010 # the names are filtered by the strict pattern on this line
     ls -1 "$d" | grep -E "$NAME_RE" | LC_ALL=C sort | while IFS= read -r n; do
       awk -v n="$n" '$2==n {f=1} END {exit !f}' "$idx" || echo "$n"
     done
