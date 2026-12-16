@@ -218,8 +218,34 @@ expect "migrate restore --drop-passkeys deletes every passkey row from the resto
 { kill "$HPID"; wait "$HPID"; } 2>/dev/null
 
 # --- static checks ---
-if command -v shellcheck >/dev/null; then shellcheck -S warning "$B" "$C" "$D/migrate-data.sh" "$0"; expect "vps scripts are shellcheck-clean" $?
-else bash -n "$B" && bash -n "$C" && bash -n "$D/migrate-data.sh" && bash -n "$0"; expect "vps scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
+# --- read-only hub access (gauss-ro, GAU-295) ---
+RA="$D/readonly-access.sh"; RC="$D/readonly/gauss-ro-cmd"; RL="$D/readonly/gauss-ro-logs"
+rt=$(mktemp -d); ssh-keygen -q -t ed25519 -N '' -C hub-ro-test -f "$rt/k" >/dev/null 2>&1; pub=$(cat "$rt/k.pub")
+out=$(bash "$RA" --dry-run install "$pub" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'restrict,from="100.64.0.0/10,fd7a:115c:a1e0::/48",command="/usr/local/sbin/gauss-ro-cmd" ssh-ed25519 ' <<<"$out"
+expect "hub read-only key is restricted: tailnet sources only, forced command, no shell or forwarding" $?
+grep -q 'gauss-ro ALL=(root) NOPASSWD: /usr/local/sbin/gauss-ro-logs$' <<<"$out" && ! grep -q -i -E 'sshd_config|ufw ' <<<"$out"
+expect "hub read-only sudo rule allows only the log helper and the kit never edits sshd_config or the firewall" $?
+bad=0
+for k in "$(sed 's/ssh-ed25519/ssh-rsa/' "$rt/k.pub")" "command=\"/bin/sh\" $pub" "$pub
+$pub" "$(head -1 "$rt/k")" "$pub; id"; do
+  bash "$RA" --dry-run install "$k" >/dev/null 2>&1 && bad=1
+done
+[ "$bad" = 0 ]; expect "hub read-only install refuses non-ed25519 keys, key options, several lines and private key text" $?
+rm -rf "$rt"
+bad=0
+for r in "status; id" "logs 5 && id" '$(id)' "logs 5 6" "health 3" "sh" "status
+id" "logs -1" "../bin/sh"; do
+  SSH_ORIGINAL_COMMAND="$r" bash "$RC" >/dev/null 2>&1; [ $? = 2 ] || bad=1
+done
+[ "$bad" = 0 ]; expect "hub read-only command refuses shell syntax, unknown verbs and extra arguments before running anything" $?
+out=$(SSH_ORIGINAL_COMMAND=help bash "$RC" 2>/dev/null); grep -q 'status | logs' <<<"$out"; expect "hub read-only command lists its fixed checks" $?
+bad=0
+for a in "" abc 0 2001 "5 6" "-5"; do bash "$RL" $a >/dev/null 2>&1; [ $? = 2 ] || bad=1; done
+[ "$bad" = 0 ]; expect "hub read-only log helper takes exactly one line count from 1 to 2000" $?
+
+if command -v shellcheck >/dev/null; then shellcheck -S warning "$B" "$C" "$D/migrate-data.sh" "$RA" "$RC" "$RL" "$0"; expect "vps scripts are shellcheck-clean" $?
+else bash -n "$B" && bash -n "$C" && bash -n "$D/migrate-data.sh" && bash -n "$RA" && bash -n "$RC" && bash -n "$RL" && bash -n "$0"; expect "vps scripts parse (shellcheck not installed here, UNVERIFIED lint)" $?; fi
 
 [ -z "$JUNIT" ] || junit_write vps-kit "$JUNIT"
 echo "vps-kit: $pass passed, $failed failed"
