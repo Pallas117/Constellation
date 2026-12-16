@@ -92,6 +92,29 @@ test("rollback: returns to the previous healthy release (GAU-123)", () => {
   assert.equal(readHistory(f.live).at(-1)!.action, "rollback");
 });
 
+test("rollback: a second rollback goes further back, never forward to the bad release (GAU-335)", () => {
+  const f = fixture();
+  for (const v of ["v1.1.0", "v1.2.0", "v1.3.0"]) f.release(v, true);
+  for (const v of ["v1.1.0", "v1.2.0", "v1.3.0"]) assert.equal(deploy(f.o, v).ok, true);
+  const live = () => git(f.live, "describe", "--tags", "--exact-match");
+  assert.equal(rollback(f.o).ok, true);
+  assert.equal(live(), "v1.2.0");
+  assert.equal(rollback(f.o).ok, true);
+  assert.equal(live(), "v1.1.0");
+  assert.match(rollback(f.o).problems.join(), /no earlier healthy deploy/);
+  assert.equal(live(), "v1.1.0", "nothing moved");
+});
+
+test("rollback: a release that was redeployed is a target again (GAU-335)", () => {
+  const f = fixture();
+  for (const v of ["v1.1.0", "v1.2.0", "v1.3.0"]) f.release(v, true);
+  for (const v of ["v1.1.0", "v1.2.0"]) assert.equal(deploy(f.o, v).ok, true);
+  assert.equal(rollback(f.o).ok, true);
+  for (const v of ["v1.2.0", "v1.3.0"]) assert.equal(deploy(f.o, v).ok, true);
+  assert.equal(rollback(f.o).ok, true);
+  assert.equal(git(f.live, "describe", "--tags", "--exact-match"), "v1.2.0");
+});
+
 test("deploy: deploy and rollback are events in events.jsonl with live_sha (GAU-164)", () => {
   const f = fixture();
   const eventsLog = path.join(mkdtempSync(path.join(os.tmpdir(), "events-")), "events.jsonl");
