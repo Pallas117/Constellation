@@ -134,7 +134,7 @@ func main() {
 	phone := newPhoneFor(cfg)
 	preempt := make(chan os.Signal, 1)
 	signal.Notify(preempt, syscall.SIGUSR1) // a newer tick saw the network change under this run (tick.go)
-	loop := Loop{Prober: SystemProber{ExitNodes: cfg.ExitNodes, SignalCache: store.path("signal.json")}, Store: store, Fx: realEffects{phone: phone}, AppWatch: true, Preempt: preempt, Link: systemLink}
+	loop := Loop{Prober: SystemProber{ExitNodes: cfg.ExitNodes, SignalCache: store.path("signal.json")}, Store: store, Fx: realEffects{phone: phone}, AppWatch: true, Preempt: preempt, Link: systemLink, Nearby: systemNearby}
 	loop.Tailnet = tailnetKicker(cfg)          // read-only `tailscale ping`/`netcheck` after a switch (tailnet.go)
 	loop.ShieldWARP = cfg.WiFiShield == "warp" // opt-in since 2026-11-05 (shield.go)
 	if phone != nil {
@@ -191,6 +191,7 @@ func main() {
 			gw, mac := localGateway(c)
 			now := time.Now()
 			skip = skipTickUplink(store.Load(), gw, mac, now, onBattery(store.loadGuard()), store.loadPowerSave().On, readUplinkDownSince(now))
+			skip = skipUnlessDead(c, skip, tcpDial) // GAU-350
 		})
 		if skip {
 			return nil
