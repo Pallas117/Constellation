@@ -32,6 +32,7 @@ import type {
 } from "./types.js";
 import { bodyErrorResponse } from "./lib/body-errors.js";
 import { asyncRoute } from "./lib/async-route.js";
+import { fallbackPoints, fallbackSince, newestOfType } from "./lib/bedrock-fallback.js";
 import { withFreshness } from "./lib/freshness.js";
 import { canSend, sweepDeadSockets, trackLiveness, WS_HEARTBEAT_MS } from "./lib/socket-keepalive.js";
 import { IngestionWorker, liveIngestSources } from "./worker/ingest-loop.js";
@@ -420,8 +421,7 @@ app.get("/api/feed/space-weather/5s", asyncRoute(async (req: AuthenticatedReques
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback if both DB and Memory are insufficient
   if (points.length === 0) {
-    const local = await bedrock.getRecent(limit);
-    const mapped = local.filter(l => l.type === "canonical").map(l => l.data);
+    const mapped = await fallbackPoints(bedrock, lookbackMs, limit);
     if (mapped.length > 0) {
       res.json({ source: "bedrock", count: mapped.length, points: mapped });
       return;
@@ -438,9 +438,7 @@ app.get("/api/feed/space-weather/latest", asyncRoute(async (req: AuthenticatedRe
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback for latest
   if (!point) {
-    const local = await bedrock.getRecent(1);
-    const mapped = local.filter(l => l.type === "canonical").map(l => l.data as CanonicalSpaceWeatherPoint);
-    if (mapped.length > 0) point = mapped[0];
+    point = await newestOfType<CanonicalSpaceWeatherPoint>(bedrock, "canonical");
   }
 
   if (!point) {
@@ -482,9 +480,7 @@ app.get("/api/feed/space-weather/latest/proto", asyncRoute(async (req: Authentic
   
   // Bedrock fallback for proto
   if (!point) {
-    const local = await bedrock.getRecent(1);
-    const mapped = local.filter(l => l.type === "canonical").map(l => l.data as CanonicalSpaceWeatherPoint);
-    if (mapped.length > 0) point = mapped[0];
+    point = await newestOfType<CanonicalSpaceWeatherPoint>(bedrock, "canonical");
   }
 
   if (!point) {
@@ -510,8 +506,7 @@ app.get("/api/feed/mms/reconnection", asyncRoute(async (req: AuthenticatedReques
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback for MMS
   if (vectors.length === 0) {
-    const local = await bedrock.getRecent(limit);
-    const mapped = local.filter(l => l.type === "mms").map(l => l.data);
+    const mapped = await fallbackSince<MMSReconVectorPoint>(bedrock, "mms", lookbackMs, limit);
     if (mapped.length > 0) {
       res.json({ source: "bedrock", count: mapped.length, vectors: mapped });
       return;
@@ -531,9 +526,7 @@ app.get("/api/feed/mms/reconnection/latest", asyncRoute(async (req: Authenticate
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback for latest MMS
   if (!vector) {
-    const local = await bedrock.getRecent(1);
-    const mapped = local.filter(l => l.type === "mms").map(l => l.data as MMSReconVectorPoint);
-    if (mapped.length > 0) vector = mapped[0];
+    vector = await newestOfType<MMSReconVectorPoint>(bedrock, "mms");
   }
 
   if (!vector) {

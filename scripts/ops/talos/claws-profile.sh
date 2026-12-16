@@ -79,7 +79,7 @@ main() {
   local img="${IMAGE:-<image@sha256:digest>}" uid; uid=$(id -u "$U" 2>/dev/null || echo '<uid>')
   local -a pod=(sudo -u "$U" -H env "XDG_RUNTIME_DIR=/run/user/$uid" podman)
   local -a args=(create --name "claw-$NAME" --network=none --read-only
-    --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=all --security-opt no-new-privileges
+    --tmpfs "/tmp:rw,noexec,nosuid,size=64m" --cap-drop=all --security-opt no-new-privileges
     --memory 1g --memory-swap 1g --cpus 1 --pids-limit 128 --restart=no
     --volume "claw-scratch-$NAME:/scratch:rw"
     --volume /run/gauss-claw-gw:/gw:ro

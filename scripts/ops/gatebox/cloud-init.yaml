@@ -186,6 +186,9 @@ write_files:
           elif [ ! -d "$PW_DIR" ] || [ -w "$PW_DIR" ]; then echo "full skipped: no read-only browser dir at $PW_DIR"
           else
             start=$SECONDS; frc=0
+            # The ops checkout sits beside the work tree (not inside it, since #437), so Node can't find the packages
+            # the gates installed by walking up: link them in (review of #437, 16 Dec 2026). No second npm ci.
+            [ -e "$d/ops/node_modules" ] || ln -s ../work/node_modules "$d/ops/node_modules"
             (cd "$d/ops" && export PLAYWRIGHT_BROWSERS_PATH=$PW_DIR PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 &&
               GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ui:gate 9>&- &&
               GAUSS_GATE_JOB=$id timeout -k 30 1800 npm run verify 9>&-) || frc=$?

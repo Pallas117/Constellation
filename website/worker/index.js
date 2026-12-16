@@ -10,14 +10,15 @@
 //   /constellation/workshops/  ask for an ethics, resilience or tech-leadership workshop for a team
 //   /app/*                  signed-in workspace and admin (Cloudflare Access in front; see app.js)
 //   /argo/                  Gauss Argo, for operators and staff
-//   /api/*                  launches.json, launches.ics, space-weather.json, health, POST apply,
+//   /api/*                  launches.json, launches.ics, storms.ics, storms.rss, space-weather.json, health, POST apply,
 //                           POST stripe/webhook (signed by Stripe; unlocks paid plans)
 // and on the cron trigger, which refreshes the feeds into KV. Nothing here needs a secret.
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
-import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
+import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
+import { renderFunding } from "./opportunities.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
 import { cleanPlan, cleanSrc, handleApply, renderApplyForm, renderContact, renderSent } from "./forms.js";
@@ -39,13 +40,14 @@ const applyPage = (kind) => () => ({
 const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
 const LIVE_PAGES = {
   "/": () => ({}), // the landing page carries no readouts (they live on /gauss/ and /constellation/); filled for the release blocks
-  "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
+  "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "gauss-now": (f, t) => renderGaussNow(f.weather, t), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
   "/gauss/evidence/": () => ({ feedback: feedbackCard("evidence") }),
   "/constellation/": () => ({
     launches: (f, t) => renderLaunches(f.launches, t),
     weather: (f, t) => renderWeather(f.weather, t),
     "gauss-door": (f, t) => renderGaussDoor(f.weather, t),
     events: (f, t, url) => renderEvents(f.events, t, pickedZone(url)),
+    funding: (f, t) => renderFunding(f, t),
     support: (f, t, url, env) => renderSupport(isFull(env) ? env.SUPPORT_URL : ""),
   }),
   "/constellation/time/": () => ({ planner: (f, t, url) => renderPlanner(plannerParams(url, t)) }),
@@ -75,7 +77,11 @@ async function readAll(env, ctx, request) {
     bootstrapping = true;
     ctx.waitUntil(refreshFeeds(env).catch(() => {}));
   }
-  return { launches, weather, events };
+  if (new URL(request.url).pathname !== "/constellation/") return { launches, weather, events };
+  // The funding list. A feed whose setting is missing is left out even if KV still holds an old copy, so unsetting
+  // PROGRAMMES_CSV_URL takes the programmes down at once.
+  const [programmes, ukri, uksa] = await Promise.all(["programmes", "ukri", "uksa"].map((n) => (configured(env, n) ? readFeed(env, n) : null)));
+  return { launches, weather, events, programmes, ukri, uksa };
 }
 
 // The canonical origin. Plain HTTP and www on the custom domain redirect here (301) in the Worker itself, so the
@@ -130,6 +136,23 @@ function pageFiller(request, env) {
   };
 }
 
+/** A storm film, with byte ranges (RFC 9110 §14). Anything but one well-formed range gets the whole file, as the RFC allows. */
+export async function film(request, env) {
+  const head = request.method === "HEAD";
+  if (!head && request.method !== "GET") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
+  const asset = await env.ASSETS.fetch(new Request(request.url, { method: "GET" }));
+  if (asset.status !== 200 || !(asset.headers.get("content-type") ?? "").startsWith("video/")) return asset;
+  const etag = asset.headers.get("etag"), bytes = await asset.arrayBuffer(), size = bytes.byteLength;
+  const extra = { "accept-ranges": "bytes", "cache-control": asset.headers.get("cache-control") ?? "public, max-age=604800", ...(etag && { etag }) };
+  const ifRange = request.headers.get("if-range");
+  const [, a, b] = (!head && (!ifRange || ifRange === etag) && request.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/)) || [];
+  if (!a && !b) return respond(head ? null : bytes, 200, "video/mp4", { ...extra, "content-length": String(size) });
+  const from = a ? Number(a) : Math.max(0, size - Number(b)), to = a && b ? Math.min(Number(b), size - 1) : size - 1;
+  if (a && b && Number(b) < Number(a)) return respond(bytes, 200, "video/mp4", { ...extra, "content-length": String(size) });
+  if (from >= size || (!a && Number(b) === 0)) return respond(null, 416, "video/mp4", { "content-range": `bytes */${size}`, "cache-control": "no-store" });
+  return respond(bytes.slice(from, to + 1), 206, "video/mp4", { ...extra, "content-range": `bytes ${from}-${to}/${size}`, "content-length": String(to - from + 1) });
+}
+
 /** Shut in a public release: the site's ordinary 404 page, as for any path that doesn't exist. */
 async function closed(request, env) {
   const page = await env.ASSETS.fetch(new Request(new URL("/404-closed/", request.url)));
@@ -171,6 +194,13 @@ async function api(request, url, env, ctx) {
         "cache-control": "public, max-age=900",
         "content-disposition": 'inline; filename="constellation-launches.ics"',
       });
+    case "/api/storms.ics":
+      return respond(renderStormsIcs(feeds.weather, now), 200, "text/calendar; charset=utf-8", {
+        "cache-control": "public, max-age=900",
+        "content-disposition": 'inline; filename="space-weather-storms.ics"',
+      });
+    case "/api/storms.rss":
+      return respond(renderStormsRss(feeds.weather, now), 200, "application/rss+xml; charset=utf-8", { "cache-control": "public, max-age=900" });
     case "/api/space-weather":
       // via: "live" (NOAA through the edge cache) or "kv" (the cron's copy, when NOAA failed just now). max-age 30 s
       // keeps the browser hop inside GAU-293's ~90 s budget.
@@ -222,6 +252,7 @@ export default {
       const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store" } : undefined;
       return pageFiller(request, env)(pathname, renders, 200, extra);
     }
+    if (/^\/assets\/media\/storms\/[\w-]+\.mp4$/.test(pathname)) return film(request, env);
     return env.ASSETS.fetch(request);
   },
 

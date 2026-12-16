@@ -12,7 +12,7 @@ import { gunzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pub = join(here, "..", "public");
-const PAGE = join(pub, "gauss", "replay", "index.html");
+const PAGES = { replay: join(pub, "gauss", "replay", "index.html"), gauss: join(pub, "gauss", "index.html") }; // /gauss/ shows the chart only
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const hhmm = (iso) => iso.slice(11, 16);
 const short = (h) => h.slice(0, 12);
@@ -122,8 +122,9 @@ function orin({ runs: { orin: o } }) {
 
 export const blocks = (d) => ({ chart: chart(d), rows: rowsList(d), hashes: hashes(d), facts: facts(d), orin: orin(d) });
 
-export function fill(page, d) {
+export function fill(page, d, only = null) {
   for (const [id, body] of Object.entries(blocks(d))) {
+    if (only && !only.includes(id)) continue;
     const rx = new RegExp(`<!--replay:${id}-->[\\s\\S]*?<!--/replay:${id}-->`);
     if (!rx.test(page)) throw new Error(`no ${id} block on the page`);
     page = page.replace(rx, () => `<!--replay:${id}-->${body}<!--/replay:${id}-->`);
@@ -132,6 +133,9 @@ export function fill(page, d) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  writeFileSync(PAGE, fill(readFileSync(PAGE, "utf8"), load()));
-  console.log("wrote", PAGE);
+  const d = load();
+  for (const [name, file] of Object.entries(PAGES)) {
+    writeFileSync(file, fill(readFileSync(file, "utf8"), d, name === "gauss" ? ["chart"] : null));
+    console.log("wrote", file);
+  }
 }

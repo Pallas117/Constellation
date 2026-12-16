@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PilotRequestDialog } from "@/components/PilotRequestDialog";
-import { BACKEND_URL, commerceApi, type KeyScope, type Org, type Usage } from "@/lib/api/commerce";
+import { commerceApi, type KeyScope, type Org, type Usage } from "@/lib/api/commerce";
+import { apiOrigin } from "@/lib/api/base-url";
 import { useNow } from "@/hooks/useNow";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ConfirmButton } from "@/components/ui/confirm-button";
@@ -172,7 +173,7 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
                   </Button>
                 </div>
                 <pre className="overflow-x-auto rounded bg-muted p-2 text-xs">{`curl -H "Authorization: Bearer $GAUSS_API_KEY" \\
-  ${BACKEND_URL}/api/v1/data/space-weather/latest`}</pre>
+  ${apiOrigin()}/api/v1/data/space-weather/latest`}</pre>
               </div>
             )}
           </div>

@@ -6,8 +6,8 @@
 // the fallback. Cache entries are not KV writes, so the free plan's 1,000 writes a day still hold.
 // A failed refresh keeps the last good data and records the error; /api/health reports both.
 //
-// For Constellation members (signed in): space news (Spaceflight News API, also run by The Space Devs), UKRI's
-// funding opportunities (RSS) and the UK Space Agency's GOV.UK feed (Atom), plus the programmes in the Gauss
+// For Constellation members (signed in): space news (Spaceflight News API, also run by The Space Devs).
+// For the public funding list on /constellation/, ranked for members in /app/: UKRI's funding opportunities (RSS) and the UK Space Agency's GOV.UK feed (Atom), plus the programmes in the Gauss
 // Funding Tracker, read from the one tab published as CSV (PROGRAMMES_CSV_URL, a secret). Only titles, dates,
 // short summaries and official links are kept, never article text.
 import { readCapped } from "./body.js";
@@ -42,12 +42,13 @@ export const FEEDS = Object.freeze({
   weather: { key: "feed:weather", refreshMin: 2, staleMin: 20 },
   // Optional: Luma being down never makes /api/health fail.
   events: { key: "feed:events", refreshMin: 180, staleMin: 1440, optional: true },
-  // members: for signed-in members' opportunities only, so a public release (release.js) doesn't fetch them.
+  // members: for signed-in members only, so a public release (release.js) doesn't fetch it.
   news: { key: "feed:news", refreshMin: 60, staleMin: 720, optional: true, members: true },
-  ukri: { key: "feed:ukri", refreshMin: 360, staleMin: 2880, optional: true, members: true },
-  uksa: { key: "feed:uksa", refreshMin: 360, staleMin: 2880, optional: true, members: true },
+  // Funding calls: public on /constellation/ and ranked for members in /app/ (opportunities.js).
+  ukri: { key: "feed:ukri", refreshMin: 360, staleMin: 2880, optional: true },
+  uksa: { key: "feed:uksa", refreshMin: 360, staleMin: 2880, optional: true },
   // Only once PROGRAMMES_CSV_URL is set; until then it is "not configured", not failing.
-  programmes: { key: "feed:programmes", refreshMin: 180, staleMin: 2880, optional: true, members: true, needs: "PROGRAMMES_CSV_URL" },
+  programmes: { key: "feed:programmes", refreshMin: 180, staleMin: 2880, optional: true, needs: "PROGRAMMES_CSV_URL" },
 });
 
 const UA = "lightbound.space-site/1 (+https://lightbound.space)";
@@ -155,6 +156,33 @@ export function pickKp(completed, estimate, now) {
   return estimate.value > recent.value ? { ...estimate, kind: "estimated-1m", asOf } : { ...recent, kind: "planetary-3h", asOf };
 }
 
+const KP_HISTORY_MS = 72 * 3_600_000;
+
+/** Completed 3-hour Kp intervals from the last 72 h, oldest first: [{ value, at }]. A bad row is left out, never filled in. */
+function kpHistory(rows, now) {
+  if (!Array.isArray(rows)) return [];
+  const byStart = new Map();
+  for (const r of rows) {
+    const value = num(Array.isArray(r) ? r[1] : r?.Kp);
+    const at = utc(Array.isArray(r) ? r[0] : r?.time_tag);
+    if (value === null || value < 0 || value > 9 || !at) continue;
+    const age = now - Date.parse(at);
+    if (age >= 0 && age <= KP_HISTORY_MS) byStart.set(at, { value, at });
+  }
+  return [...byStart.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** NOAA's three-day outlook, from the scales file: the highest G level forecast, and the chance (%) of S1+ and R1-R2. */
+function outlook(scales) {
+  const pct = (v) => { const n = num(v); return n !== null && n >= 0 && n <= 100 ? n : null; };
+  return ["1", "2", "3"].flatMap((k) => {
+    const d = scales?.[k];
+    if (!/^\d{4}-\d\d-\d\d$/.test(d?.DateStamp ?? "")) return [];
+    const g = Number.parseInt(d.G?.Scale, 10);
+    return [{ date: d.DateStamp, G: g >= 0 && g <= 5 ? g : null, S: pct(d.S?.Prob), R: pct(d.R?.MinorProb) }];
+  });
+}
+
 export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = Date.now()) {
   const current = scales?.["0"];
   if (!current?.G || !current?.S || !current?.R) throw new Error("NOAA scales: no current entry");
@@ -174,6 +202,8 @@ export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = D
   const speed = num(w?.proton_speed);
   const bz = num(m?.bz_gsm);
   if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag ?? m?.time_tag) };
+  out.kpHistory = kpHistory(kp, now);
+  out.outlook = outlook(scales);
   return out;
 }
 
