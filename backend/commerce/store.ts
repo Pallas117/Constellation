@@ -111,6 +111,9 @@ export class CommerceStore {
       CREATE TABLE IF NOT EXISTS usage_points (
         day TEXT NOT NULL, key_id TEXT NOT NULL REFERENCES api_keys(id),
         points INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, key_id));
+      -- Logs scored against a stored window per organisation per UTC day (plans.ts replaysPerDay).
+      CREATE TABLE IF NOT EXISTS replay_uses (
+        day TEXT NOT NULL, org_id TEXT NOT NULL REFERENCES orgs(id), count INTEGER NOT NULL, PRIMARY KEY (day, org_id));
       -- One row per trust record returned to a customer (GAU-70): what pilots are invoiced on
       -- (per 1,000 records, per spacecraft-month). Append-only: the database refuses changes.
       CREATE TABLE IF NOT EXISTS trust_issued (
@@ -346,6 +349,21 @@ export class CommerceStore {
       .prepare("SELECT COALESCE(SUM(p.points), 0) AS n FROM usage_points p JOIN api_keys k ON k.id = p.key_id WHERE k.org_id = ? AND p.day = ?")
       .get(orgId, day) as { n: number };
     return row.n;
+  }
+
+  /** Takes one of today's (UTC) replays for an organisation; false, taking nothing, when none is left. One atomic statement. */
+  takeReplay(orgId: string, limit: number, at: Date): boolean {
+    if (limit < 1) return false;
+    return (
+      this.db
+        .prepare("INSERT INTO replay_uses (day, org_id, count) VALUES (?, ?, 1) ON CONFLICT(day, org_id) DO UPDATE SET count = count + 1 WHERE count < ?")
+        .run(at.toISOString().slice(0, 10), orgId, limit).changes === 1
+    );
+  }
+
+  /** Gives back a replay taken at `at` that didn't run. */
+  returnReplay(orgId: string, at: Date): void {
+    this.db.prepare("UPDATE replay_uses SET count = count - 1 WHERE day = ? AND org_id = ? AND count > 0").run(at.toISOString().slice(0, 10), orgId);
   }
 
   /** Per-day, per-key, per-endpoint counts for invoicing and pilot evidence. Days are inclusive YYYY-MM-DD. */

@@ -22,7 +22,7 @@ const data: DataProvider = {
 
 const tinyPlans: Record<Plan, PlanLimits> = {
   ...PLANS,
-  pilot: { api: true, requestsPerMinute: 3, requestsPerDay: 5, maxLookbackMs: 60 * 60 * 1000, pointsPerDay: 1_000 },
+  pilot: { api: true, requestsPerMinute: 3, requestsPerDay: 5, maxLookbackMs: 60 * 60 * 1000, pointsPerDay: 1_000, replaysPerDay: 1 },
 };
 
 async function withApp(

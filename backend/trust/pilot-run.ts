@@ -18,9 +18,10 @@ import { eventById } from "../replay/events.js";
 import type { EvidencePack } from "./evidence.js";
 import { mappingProblems, type LogMapping } from "./ingest.js";
 import type { TrustRecord } from "./record.js";
+import { queueReplay, ReplayBusy } from "./replay-queue.js";
 
 export const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const EVENTS_DIR = join(REPO_ROOT, "backend/replay/events");
+export const EVENTS_DIR = join(REPO_ROOT, "backend/replay/events");
 const MAPPINGS_DIR = join(REPO_ROOT, "backend/trust/mappings");
 const FIXTURES_DIR = join(REPO_ROOT, "backend/trust/fixtures");
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -91,7 +92,7 @@ export function sampleLog(): { name: string; mappingId: string; eventId: string;
 }
 
 /** Only what the command needs: no server secrets reach the child process. */
-const childEnv = () => Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG"].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])));
+export const childEnv = () => Object.fromEntries(["PATH", "HOME", "TMPDIR", "LANG"].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])));
 
 export const runPilot: PilotRunner = async ({ log, mapping, eventId }) => {
   if (!pilotEvents().some((e) => e.id === eventId)) throw new PilotError(`unknown replay event "${eventId}"`);
@@ -105,7 +106,7 @@ export const runPilot: PilotRunner = async ({ log, mapping, eventId }) => {
     writeFileSync(at("mapping.json"), JSON.stringify(mapping), { mode: 0o600 });
     const args = ["--import", "tsx", "scripts/trust/ingest-log.ts", at("log"), at("mapping.json"), "--replay", eventId];
     args.push("--out", at("records.jsonl"), "--report", at("report.json"), "--pack", at("pack.json"));
-    const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+    const { code, stderr } = await queueReplay(() => new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, args, { cwd: REPO_ROOT, env: childEnv(), stdio: ["ignore", "ignore", "pipe"], timeout: PILOT_TIMEOUT_MS });
       let err = "";
       child.stderr.on("data", (d: Buffer) => {
@@ -113,6 +114,8 @@ export const runPilot: PilotRunner = async ({ log, mapping, eventId }) => {
       });
       child.on("error", reject);
       child.on("close", (c) => resolve({ code: c, stderr: err }));
+    })).catch((e: unknown) => {
+      throw e instanceof ReplayBusy ? new PilotError("other replays are waiting; try again in a minute") : e;
     });
     if (code !== 0) {
       // The command's own last line says why (e.g. "Evidence pack not built: ..."); never the temp paths.

@@ -5,10 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import express from "express";
+import type { ArchiveProvider, ArchiveWindow } from "../trust/archive-history.js";
 import { EnvironmentHistory } from "../trust/environment.js";
+import { ReplayBusy } from "../trust/replay-queue.js";
 import type { CanonicalSpaceWeatherPoint } from "../types.js";
 import type { KeyScope } from "./key-scopes.js";
-import { MAX_INGEST_ROWS, MAX_MAPPING_BYTES } from "./log-ingest.js";
+import { MAX_INGEST_ROWS, MAX_MAPPING_BYTES, type IngestResult } from "./log-ingest.js";
 import { ORG_CAPS, OrgStorage, type OrgCaps } from "./org-storage.js";
 import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import { createDataApiRouter, type DataProvider } from "./routers.js";
@@ -258,4 +260,110 @@ test("log ingest: a server without customer storage or an environment history sa
       assert.equal((await b.post(b.org("A").key, { log: LOG, mapping: MAPPING })).status, 503);
     }, { data: missing });
   }
+});
+
+// ---- rows older than the live lookback (GAU-299) ----
+
+const STORM: ArchiveWindow = { id: "storm-a", start: "2024-05-10T12:00:00.000Z", end: "2024-05-11T06:00:00.000Z" };
+const OTHER: ArchiveWindow = { id: "storm-b", start: "2024-10-10T12:00:00.000Z", end: "2024-10-11T03:00:00.000Z" };
+/** A stored window with one reading at 18:00 on its first day; `gate` holds the replay back. */
+function archives(gate: () => Promise<void> = async () => {}): ArchiveProvider & { runs: string[] } {
+  const runs: string[] = [];
+  return {
+    runs,
+    windows: () => [STORM, OTHER],
+    history: async (id) => {
+      runs.push(id);
+      await gate();
+      return new EnvironmentHistory([{ ...quiet, timestamp: "2024-05-10T18:00:00.000Z" }], `replay ${id}`);
+    },
+  };
+}
+const past = (time: string) => `${time},sat-1,atlas,x`;
+
+test("past logs: old rows are scored against the stored window that covers them, recent rows from the live feed, the rest say why not", async () => {
+  const a = archives();
+  await bench(async (b) => {
+    const { org, key } = b.org("A");
+    const log = csv(past("2023-01-01T00:00:00Z"), past("2024-05-10T18:01:00Z"), past("2024-05-10T18:02:00Z"), past("2024-10-10T13:00:00Z"), row(0));
+    const res = await b.post(key, { log, mapping: MAPPING });
+    assert.equal(res.status, 200, await res.clone().text());
+    const { data } = (await res.json()) as { data: IngestResult };
+    assert.deepEqual(data.pastWindow, STORM, "the window covering most old rows");
+    assert.deepEqual(data.records.map((r) => [r.inference.ingest?.row, r.environmentSource]), [[2, "replay storm-a"], [3, "replay storm-a"], [5, "live feed"]]);
+    assert.equal(data.records[0].generatedAt, STORM.end, "dated at the window's end, as the pilot command does");
+    assert.deepEqual(data.rejected.map((r) => r.row), [1, 4]);
+    assert.match(data.rejected[0].errors[0], /no stored space-weather window/);
+    assert.match(data.rejected[1].errors[0], /storm-b.*own log/);
+    assert.deepEqual(a.runs, ["storm-a"]);
+    assert.equal(b.store.trustUsage(org.id, "2026-12", "2026-12").reduce((n, r) => n + r.records, 0), 3, "invoiced in the month it was sent");
+    assert.deepEqual(((await (await b.get(key, data.id)).json()) as { data: IngestResult }).data, data);
+  }, { data: { archives: a } });
+});
+
+test("past logs: a daily limit per organisation, taken only when a replay is used and given back when it fails", async () => {
+  let fail: Error | undefined;
+  const a = archives(async () => {
+    if (fail) throw fail;
+  });
+  const original = console.error;
+  console.error = () => {};
+  try {
+    await bench(async (b) => {
+      const [x, y] = [b.org("A"), b.org("B")];
+      const send = (key: string, log = csv(past("2024-05-10T18:01:00Z"))) => b.post(key, { log, mapping: MAPPING });
+      fail = new ReplayBusy("full");
+      const busy = await send(x.key);
+      assert.equal(busy.status, 503);
+      assert.ok(Number(busy.headers.get("retry-after")) > 0);
+      fail = new Error("/srv/secret/path");
+      const broken = await send(x.key);
+      assert.equal(broken.status, 500);
+      assert.ok(!(await broken.text()).includes("secret"));
+      assert.equal(uploads(b, x.org), 0);
+      fail = undefined;
+      assert.equal((await send(x.key, LOG)).status, 200, "a recent log takes none");
+      assert.equal((await send(x.key)).status, 200, "the failed ones were given back");
+      const over = await send(x.key);
+      assert.equal(over.status, 429);
+      assert.match(await over.text(), /limit of logs scored against past space weather/);
+      assert.equal(uploads(b, x.org), 2, "the refused log was not stored");
+      assert.equal((await send(y.key)).status, 200, "another organisation has its own limit");
+    }, { data: { archives: a }, plan: { replaysPerDay: 1 } });
+  } finally {
+    console.error = original;
+  }
+});
+
+test("past logs: no replay is spent on a log that can't be stored or is over the data budget", async () => {
+  const a = archives();
+  const log = csv(past("2024-05-10T18:01:00Z"), past("2024-05-10T18:02:00Z"));
+  await bench(async (b) => assert.equal((await b.post(b.org("A").key, { log, mapping: MAPPING })).status, 409), { data: { archives: a }, caps: { uploads: 0 } });
+  await bench(async (b) => assert.equal((await b.post(b.org("A").key, { log, mapping: MAPPING })).status, 429), { data: { archives: a }, plan: { pointsPerDay: 1 } });
+  assert.deepEqual(a.runs, []);
+});
+
+test("past logs: one log at a time per organisation, and what changed during the replay counts", async () => {
+  let release = () => {};
+  let entered = () => {};
+  const running = new Promise<void>((r) => (entered = r));
+  const a = archives(() => {
+    entered();
+    return new Promise<void>((r) => (release = r));
+  });
+  await bench(async (b) => {
+    const [x, y] = [b.org("A"), b.org("B")];
+    const first = b.post(x.key, { log: csv(past("2024-05-10T18:01:00Z")), mapping: MAPPING });
+    await running;
+    const second = await b.post(x.key, { log: LOG, mapping: MAPPING });
+    assert.equal(second.status, 429);
+    assert.match(await second.text(), /Another log/);
+    assert.equal((await b.post(y.key, { log: LOG, mapping: MAPPING })).status, 200, "another organisation is not held up");
+    b.store.setEndDate(x.org.id, "2026-12-01");
+    release();
+    assert.equal((await first).status, 409, "the pilot ended while the replay ran");
+    assert.equal(uploads(b, x.org), 0);
+    b.store.setEndDate(x.org.id, "2027-01-31");
+    assert.equal((await b.post(x.key, { log: LOG, mapping: MAPPING })).status, 200, "the lock is released after a refusal");
+  }, { data: { archives: a } });
 });

@@ -70,6 +70,7 @@ import { enforceApiPolicy, isPublic } from "./rbac.js";
 import { OrgStorage, orgDataRoot, startOrgRetention } from "./commerce/org-storage.js";
 import { CommerceStore } from "./commerce/store.js";
 import { createDataApiRouter, createOrgRouter, createPilotRequestHandler } from "./commerce/routers.js";
+import { createArchiveProvider } from "./trust/archive-history.js";
 import { EnvironmentHistory } from "./trust/environment.js";
 import { createEvidenceRouter } from "./trust/evidence-router.js";
 import { createFundingRouter } from "./funding/router.js";
@@ -345,6 +346,7 @@ app.use(
     // Trust records read the in-memory feed (~28 h at 5 s), longer than any plan's lookback.
     environment: () => new EnvironmentHistory(getCanonicalFeed(), "live feed"),
     orgStorage,
+    archives: createArchiveProvider(),
   }),
 );
 

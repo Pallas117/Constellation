@@ -151,11 +151,16 @@ export class OrgFiles {
     if (sizeOf(this.dir).bytes + bytes > this.caps.totalBytes) throw new OrgStorageError("storage-full", "This organisation's storage is full");
   }
 
+  /** Throws when an upload of this size would be refused, storing nothing. */
+  checkUpload(bytes: number, at: Date): void {
+    if (bytes > this.caps.uploadBytes) throw new OrgStorageError("file-too-large", `The file is over ${this.caps.uploadBytes} bytes`);
+    this.checkWrite(bytes, at);
+    if (this.ingestIds().length >= this.caps.uploads) throw new OrgStorageError("storage-full", `This organisation already has ${this.caps.uploads} uploads`);
+  }
+
   saveUpload(content: Buffer, type: UploadType, at: Date): UploadInfo {
     if (!UPLOAD_TYPES.includes(type)) throw new OrgStorageError("bad-name", "Unknown file type");
-    if (content.length > this.caps.uploadBytes) throw new OrgStorageError("file-too-large", `The file is over ${this.caps.uploadBytes} bytes`);
-    this.checkWrite(content.length, at);
-    if (this.ingestIds().length >= this.caps.uploads) throw new OrgStorageError("storage-full", `This organisation already has ${this.caps.uploads} uploads`);
+    this.checkUpload(content.length, at);
     const info: UploadInfo = { id: randomUUID(), type, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex"), storedAt: at.toISOString() };
     // Written in tmp, then moved in one step, so a listed upload is always complete.
     const staged = path.join(this.dir, "tmp", info.id);

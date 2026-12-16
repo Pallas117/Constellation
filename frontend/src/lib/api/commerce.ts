@@ -14,6 +14,8 @@ export interface PlanLimits {
   maxLookbackMs: number;
   /** Data points the organisation may receive per UTC day (history points, latest points, trust records). */
   pointsPerDay: number;
+  /** Logs per UTC day that may be scored against past space weather. */
+  replaysPerDay: number;
 }
 
 export type KeyScope = "data:read" | "records:read" | "ingest:write";

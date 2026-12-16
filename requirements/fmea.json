@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "rows": [
     {
       "id": "FM-01",
@@ -220,13 +220,14 @@
       "failureMode": "Unbounded growth",
       "effect": "OOM, swap storm, crash",
       "detection": "Bounded buffers by construction",
-      "mitigation": "Ring buffers and capped windows",
+      "mitigation": "Ring buffers and capped windows; storm replays (up to 470 MB each) run one at a time across the server, at most 3 wait, and two results are kept",
       "severity": 4,
       "likelihood": 2,
       "residualLikelihood": 2,
       "verifiedBy": [
         "caps coupling window length to prevent unbounded memory growth",
-        "canonical feed keeps a fixed-size ring buffer"
+        "canonical feed keeps a fixed-size ring buffer",
+        "replay queue: one at a time across the server, and refused when too many wait (GAU-299)"
       ],
       "gap": "CyberTiger's per-address rate and auth-failure maps (backend/cybertiger/daemon.ts) are added to but never swept, so they grow with every distinct client address; only expired blocks are removed. Fix: PR #172 (GAU-209: expired-window sweep and a 50k cap). Found by the requirements audit 2026-11-17."
     },

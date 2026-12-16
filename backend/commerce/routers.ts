@@ -2,11 +2,12 @@ import express from "express";
 import { asyncRoute } from "../lib/async-route.js";
 import { roleSatisfies, type AuthenticatedRequest } from "../auth.js";
 import { sendJsonCompressed } from "../lib/json-response.js";
+import type { ArchiveProvider } from "../trust/archive-history.js";
 import type { EnvironmentHistory } from "../trust/environment.js";
 import { buildTrustRecord, parseTrustRequest, type TrustRecord } from "../trust/record.js";
 import { parseKeyOptions, scopeFor } from "./key-scopes.js";
 import { ingestUpload, IngestRefused, readIngest } from "./log-ingest.js";
-import type { OrgStorage } from "./org-storage.js";
+import { OrgStorageError, type OrgStorage } from "./org-storage.js";
 import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import type { CommerceStore, Org, PilotInterest } from "./store.js";
 
@@ -19,6 +20,8 @@ export interface DataProvider {
   environment?(): EnvironmentHistory | null;
   /** Where customers' own logs are kept (GAU-297); absent when uploads are not offered. */
   orgStorage?: OrgStorage;
+  /** Stored space-weather windows for logs older than the live lookback (GAU-299); absent when not offered. */
+  archives?: ArchiveProvider;
 }
 
 /** Inferences per trust-record request. */
@@ -205,8 +208,9 @@ export function createDataApiRouter(
 
   /**
    * A customer's log file, read through a column mapping, stored for the key's organisation and
-   * scored (GAU-298; log-ingest.ts). The organisation comes only from the key.
+   * scored (GAU-298, GAU-299; log-ingest.ts). The organisation comes only from the key.
    */
+  const uploading = new Set<string>();
   router.post("/data/trust/ingest", asyncRoute(async (req: KeyedRequest, res) => {
     const history = data.environment?.() ?? null;
     if (!history || !data.orgStorage) {
@@ -214,26 +218,45 @@ export function createDataApiRouter(
       return;
     }
     const { keyId, org } = req.apiKey!;
+    const limits = plans[org.plan];
+    const orgStorage = data.orgStorage;
+    if (uploading.has(org.id)) {
+      res.setHeader("Retry-After", "30");
+      res.status(429).json({ error: "Another log from this organisation is being scored. Please retry when it is done." });
+      return;
+    }
+    uploading.add(org.id);
+    const started = now();
     try {
-      const result = ingestUpload(req.body, {
-        files: data.orgStorage.forOrg(org),
+      const result = await ingestUpload(req.body, {
+        files: () => orgStorage.forOrg(store.getOrg(org.id) ?? org),
         history,
-        maxLookbackMs: plans[org.plan].maxLookbackMs,
-        pointsLeft: res.locals.pointsLeft as number,
-        now: now(),
+        archives: data.archives,
+        takeReplay: () => store.takeReplay(org.id, limits.replaysPerDay, started),
+        returnReplay: () => store.returnReplay(org.id, started),
+        maxLookbackMs: limits.maxLookbackMs,
+        pointsLeft: () => limits.pointsPerDay - store.orgPointsOn(org.id, now().toISOString().slice(0, 10)),
+        now,
         issue: (records) => store.recordTrustIssued(keyId, records.map((r) => ({ recordId: r.recordId, spacecraftId: r.inference.spacecraftId })), now()),
       });
       res.locals.points = result.records.length;
       await sendJsonCompressed(req, res, { data: result, meta: meta(req) });
     } catch (err) {
+      if (res.headersSent) throw err;
       if (err instanceof IngestRefused) {
+        if (err.status === 503) res.setHeader("Retry-After", "60");
         res.status(err.status).json({ error: err.message });
         return;
       }
-      if (res.headersSent) throw err;
+      if (err instanceof OrgStorageError) {
+        res.status(err.code === "file-too-large" ? 413 : 409).json({ error: err.message });
+        return;
+      }
       // The error's name only: its message can hold a path.
       console.error(`[ingest] upload for organisation ${org.id} failed; nothing was issued: ${err instanceof Error ? err.name : typeof err}`);
       res.status(500).json({ error: "The log could not be processed; nothing was stored or issued. Please retry." });
+    } finally {
+      uploading.delete(org.id);
     }
   }));
 

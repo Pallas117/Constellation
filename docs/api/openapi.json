@@ -145,7 +145,7 @@
         "x-gauss-scope": "ingest:write",
         "operationId": "ingestLog",
         "summary": "Upload an inference log; it is stored for your organisation and scored",
-        "description": "Send the file's text in `log` with one column mapping: `mapping` (your own) or `mappingId` (a built-in one). At most 1,000,000 bytes and 1,000 rows. Every row is either scored or listed in `rejected` with its reasons; nothing is dropped silently. Rows older than the plan's lookback are not scored: older logs need a replay. The organisation comes only from the API key. The log and its results are kept until 30 days after the pilot ends. Each scored row is one data point and one invoiced record. It is all or nothing: if anything can't be written, no upload is kept and nothing is issued. Sending the same log again stores, scores and invoices it again.",
+        "description": "Send the file's text in `log` with one column mapping: `mapping` (your own) or `mappingId` (a built-in one). At most 1,000,000 bytes and 1,000 rows. Every row is either scored or listed in `rejected` with its reasons; nothing is dropped silently. Rows within the plan's lookback are scored from the live feed. Older rows are scored against the stored space-weather window that covers them, by what Gauss would have known at the time; `pastWindow` names it. One log uses one stored window: rows in another window, or in none, come back in `rejected` saying so. The first log for a window can take up to a minute to answer, and an organisation can send one log at a time. The organisation comes only from the API key. The log and its results are kept until 30 days after the pilot ends. Each scored row is one data point and one invoiced record. It is all or nothing: if anything can't be written, no upload is kept and nothing is issued. Sending the same log again stores, scores and invoices it again.",
         "requestBody": {
           "required": true,
           "content": {
@@ -218,7 +218,7 @@
             }
           },
           "429": {
-            "description": "A minute, daily or data-budget limit was reached, or this log has more rows to score than today's data budget has left",
+            "description": "A minute, daily or data-budget limit was reached, this log has more rows to score than today's data budget has left, today's limit of logs scored against past space weather is reached, or another log from your organisation is being scored",
             "content": {
               "application/json": {
                 "schema": {
@@ -238,7 +238,7 @@
             }
           },
           "503": {
-            "description": "This server does not offer log upload, or the request could not be counted against the key's minute limit (then with Retry-After)",
+            "description": "This server does not offer log upload, too many logs are waiting for past space weather (with Retry-After), or the request could not be counted against the key's minute limit (then with Retry-After)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1092,6 +1092,7 @@
           "id",
           "file",
           "mapping",
+          "pastWindow",
           "scored",
           "rejected",
           "records"
@@ -1137,6 +1138,7 @@
               }
             }
           },
+          "pastWindow": { "description": "The stored window older rows were scored against, or null", "oneOf": [{ "type": "null" }, { "type": "object", "required": ["id", "start", "end"], "properties": { "id": { "type": "string" }, "start": { "type": "string", "format": "date-time" }, "end": { "type": "string", "format": "date-time" } } }] },
           "scored": {
             "type": "integer",
             "description": "How many rows were scored and invoiced"
@@ -1189,14 +1191,15 @@
       "Plan": { "enum": ["free", "pilot", "enterprise"], "description": "What an organisation has bought (backend/commerce/plans.ts); set by an admin" },
       "PlanLimits": {
         "type": "object",
-        "examples": [{ "api": true, "requestsPerMinute": 60, "requestsPerDay": 50000, "maxLookbackMs": 86400000, "pointsPerDay": 2000000 }],
-        "required": ["api", "requestsPerMinute", "requestsPerDay", "maxLookbackMs", "pointsPerDay"],
+        "examples": [{ "api": true, "requestsPerMinute": 60, "requestsPerDay": 50000, "maxLookbackMs": 86400000, "pointsPerDay": 2000000, "replaysPerDay": 50 }],
+        "required": ["api", "requestsPerMinute", "requestsPerDay", "maxLookbackMs", "pointsPerDay", "replaysPerDay"],
         "properties": {
           "api": { "type": "boolean", "description": "Whether the organisation's keys may call /api/v1 at all" },
           "requestsPerMinute": { "type": "integer", "description": "Per key" },
           "requestsPerDay": { "type": "integer", "description": "Per organisation, all keys together, per UTC day" },
           "maxLookbackMs": { "type": "integer", "description": "Longest history window and oldest trust-record inference time, ms" },
-          "pointsPerDay": { "type": "integer", "description": "Daily data budget per organisation, per UTC day: each history point, latest point or trust record returned counts one" }
+          "pointsPerDay": { "type": "integer", "description": "Daily data budget per organisation, per UTC day: each history point, latest point or trust record returned counts one" },
+          "replaysPerDay": { "type": "integer", "description": "Uploaded logs per organisation, per UTC day, that may be scored against a stored space-weather window" }
         }
       },
       "Org": {

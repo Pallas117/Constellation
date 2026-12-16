@@ -76,7 +76,8 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
           <p className="text-sm text-muted-foreground">
             {org.limits.requestsPerMinute} requests/minute per key · {org.limits.requestsPerDay.toLocaleString()} requests/day for the
             organisation · {org.limits.pointsPerDay.toLocaleString()} data points/day · up to{" "}
-            {Math.round(org.limits.maxLookbackMs / 3_600_000)}h of history per request
+            {Math.round(org.limits.maxLookbackMs / 3_600_000)}h of history per request ·{" "}
+            {org.limits.replaysPerDay} logs/day scored against past space weather
           </p>
         ) : (
           <div className="space-y-2 text-sm text-muted-foreground">

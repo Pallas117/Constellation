@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2846,6 +2846,25 @@
         "log ingest: if the results or the usage log can't be written, nothing is issued and no upload is left",
         "log ingest: a server without customer storage or an environment history says so",
         "ingest: an epoch time outside the calendar rejects its own row, not the whole file (GAU-298)"
+      ]
+    },
+    {
+      "id": "REQ-TR-022",
+      "title": "Logs from past storms are scored by what Gauss would have known then",
+      "statement": "An uploaded row older than the plan's lookback shall be scored against the published stored space-weather window that covers it, replayed through the live pipeline, and otherwise rejected with the reason. Only published storms shall be offered, so no organisation can learn another's window. Each organisation shall have a daily limit of such logs, returned when a replay does not run. At most one replay process shall run at a time across the server.",
+      "rationale": "Pilot logs are from past missions (GAU-299). A replay takes about 20 s and up to 470 MB, so it is limited per organisation and never run side by side.",
+      "parent": "GAU-299",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "past logs: old rows are scored against the stored window that covers them, recent rows from the live feed, the rest say why not",
+        "past logs: a daily limit per organisation, taken only when a replay is used and given back when it fails",
+        "past logs: no replay is spent on a log that can't be stored or is over the data budget",
+        "past logs: one log at a time per organisation, and what changed during the replay counts",
+        "past windows: May 2024 gives the levels in the storm's reference output, at the minutes it gives them (GAU-299)",
+        "past windows: only published storms are offered, never another file in the folder (GAU-299)",
+        "past windows: requests for one window share a replay, two windows are kept, and a failure is retried (GAU-299)",
+        "replay queue: one at a time across the server, and refused when too many wait (GAU-299)"
       ]
     }
   ]
