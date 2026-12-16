@@ -150,12 +150,16 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
 1. Admin creates the organisation: `npm run org -- create "<organisation name>" pilot` (prints its
    id; `npm run org -- list` shows all).
    Then set its last day: `npm run org -- end-date <org-id> <YYYY-MM-DD>`. No customer log can be stored
-   until this is set, and stored logs and results are deleted 30 days after it.
+   until this is set, and stored logs and results are deleted 30 days after it. The command prints the
+   deletion day: check it. If that day has already come, the command needs the organisation's exact name too.
 2. Each person signs in once, then the admin adds them: `npm run org -- add-member <org-id> <email>`.
 3. A member creates a key in the web app at `/account/api`, or with `POST /api/orgs/{orgId}/keys`.
    Every key needs an expiry (`expiresInDays`, 1 to 365) and at least one scope: `data:read` (space
    weather) or `records:read` (trust records). Give each system its own key with only what it uses.
    `records:read` is not read-only: each call also writes the issued-record rows that are metered.
+   `ingest:write` uploads a log file (`POST /api/v1/data/trust/ingest`, at most 1 MB and 1,000 rows), which is
+   stored for the organisation and scored, and reads its results back. Rows older than the plan's 24 h come
+   back unscored with that reason; older logs need a replay.
    The key is shown once; Gauss keeps only its SHA-256. Put it in your secret manager.
    Keys made before expiry existed keep working with both scopes; replace and revoke them when you can.
 4. Calls send `Authorization: Bearer gk_…`. Revoke a key in the same page or with
@@ -312,7 +316,9 @@ The commerce database adds missing tables itself at start (`backend/commerce/sto
 migration step exists today. To roll back, check out the previous tag and repeat steps 3-6; if
 the new version already wrote to the databases, restore the pre-upgrade backup (anything written
 since is lost). While rolled back to a release from before key expiry (GAU-296), do not create API keys:
-that release makes keys with no expiry and both read scopes.
+that release makes keys with no expiry and both read scopes. A release from before customer storage
+(GAU-297) doesn't run the 30-day deletion either: while rolled back to one, delete due data by hand
+(the `orgs/` folder of each organisation past its deletion day), or go forward again before that day.
 
 ## 10. Troubleshooting
 

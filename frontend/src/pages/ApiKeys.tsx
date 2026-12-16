@@ -13,10 +13,10 @@ import { ConfirmButton } from "@/components/ui/confirm-button";
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "—");
 
-// ingest:write joins this list when log upload ships (GAU-298); no route uses it yet.
 const SCOPES: ReadonlyArray<{ id: KeyScope; label: string }> = [
   { id: "data:read", label: "Read space weather" },
   { id: "records:read", label: "Score inferences (trust records)" },
+  { id: "ingest:write", label: "Upload logs and read their results" },
 ];
 const LIFETIMES = [30, 90, 180, 365];
 

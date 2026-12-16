@@ -149,7 +149,7 @@ test("org storage: data is deleted 30 days after the pilot's last day, and only 
     assert.deepEqual(sweepEndedOrgs(store, storage, new Date("2027-01-14T00:00:00Z")), [ended.id]);
     assert.deepEqual(fs.readdirSync(root), [running.id]);
     assert.deepEqual(sweepEndedOrgs(store, storage, new Date("2027-01-15T00:00:00Z")), [], "nothing left to delete");
-    assert.deepEqual(store.dataEvents(ended.id).map((e) => [e.action, e.files, e.reason]), [["delete", 2, "30 days after the pilot ended"]]);
+    assert.deepEqual(store.dataEvents(ended.id).map((e) => [e.action, e.files, e.reason]), [["delete-started", 2, "30 days after the pilot ended"], ["delete", 2, "30 days after the pilot ended"]]);
   });
 });
 
@@ -171,7 +171,7 @@ test("org storage: one organisation that can't be deleted does not stop the swee
       console.error = original;
     }
     assert.ok(lines.some((l) => l.includes(a.id)), "the failure is logged with the organisation id");
-    assert.deepEqual(store.dataEvents(a.id), [], "and not recorded as deleted");
+    assert.deepEqual(store.dataEvents(a.id).map((e) => e.action), ["delete-started"], "and not recorded as deleted");
   });
 });
 
@@ -242,9 +242,102 @@ test("org storage: the admin command sets an end date, exports and deletes one o
     assert.equal(storage.forOrg(a).list().length, 1);
     run("delete-data", a.id, "Alpha");
     assert.deepEqual(fs.readdirSync(root), [b.id]);
-    assert.deepEqual(store.dataEvents(a.id).map((e) => e.action), ["export", "delete"]);
+    assert.deepEqual(store.dataEvents(a.id).map((e) => e.action), ["export", "delete-started", "delete"]);
     assert.deepEqual(store.dataEvents(b.id), []);
     assert.ok(store.getOrg(a.id), "the organisation and its billing records stay");
+  });
+});
+
+test("org storage: an end date that would delete data at once needs the organisation's exact name", async () => {
+  await bench(({ dir, store, storage, org }) => {
+    const a = org("Alpha");
+    storage.forOrg(a).saveUpload(LOG, "csv", NOW);
+    const run = (...args: string[]) =>
+      execFileSync(process.execPath, ["--import", "tsx", "backend/scripts/org.ts", "end-date", a.id, ...args], { cwd: repo, encoding: "utf8", stdio: "pipe", env: { ...process.env, COMMERCE_DB_PATH: path.join(dir, "commerce.db"), ORG_DATA_ROOT: "" } });
+    assert.throws(() => run("2020-01-31"), /Alpha.*deleted|deleted.*Alpha/s, "a mistyped year is refused and says what it would do");
+    assert.throws(() => run("2020-01-31", "Beta"));
+    assert.equal(store.getOrg(a.id)?.endsOn, "2027-01-31", "the old date stays");
+    assert.deepEqual(sweepEndedOrgs(store, storage, NOW), []);
+    assert.match(run("2099-03-31"), /2099-04-30/, "the day of deletion is shown, so a wrong date is noticed");
+    run("2020-01-31", "Alpha");
+    assert.equal(store.getOrg(a.id)?.endsOn, "2020-01-31", "a deliberate early end still works");
+  });
+});
+
+test("org storage: a damaged upload is skipped and reported, still counts to the cap, and can be removed", async () => {
+  for (const damage of ["", "{", "null", JSON.stringify({ id: "x", type: "../../csv" })]) {
+    await bench(({ root, storage, org }) => {
+      const a = org("A");
+      const h = storage.forOrg(a);
+      const [bad, good] = [h.saveUpload(LOG, "csv", NOW), h.saveUpload(LOG, "csv", NOW)];
+      fs.writeFileSync(path.join(root, a.id, "ingests", bad.id, "meta.json"), damage);
+      const lines: string[] = [];
+      const original = console.error;
+      console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+      try {
+        assert.deepEqual(h.list(), [good], damage);
+        assert.equal(h.readUpload(bad.id), undefined);
+        assert.deepEqual(h.readUpload(good.id), LOG);
+        assert.throws(() => h.saveUpload(LOG, "csv", NOW), code("storage-full"), "the damaged one still counts");
+        assert.equal(h.remove(bad.id), true);
+        h.saveUpload(LOG, "csv", NOW);
+      } finally {
+        console.error = original;
+      }
+      assert.ok(lines.some((l) => l.includes(bad.id)), "reported by id");
+      assert.ok(!lines.join("\n").includes(root), "without a path");
+    }, { uploads: 2 });
+  }
+});
+
+test("org storage: files and their folders are flushed to disk before an upload or result is listed", async (t) => {
+  await bench(({ storage, org }) => {
+    const h = storage.forOrg(org("A"));
+    const steps: string[] = [];
+    const { fsyncSync, renameSync } = fs;
+    t.mock.method(fs, "fsyncSync", (fd: number) => {
+      steps.push(fs.fstatSync(fd).isDirectory() ? "dir" : "file");
+      fsyncSync(fd);
+    });
+    t.mock.method(fs, "renameSync", (from: string, to: string) => {
+      steps.push("move");
+      renameSync(from, to);
+    });
+    const up = h.saveUpload(LOG, "csv", NOW);
+    assert.deepEqual(steps.splice(0), ["file", "file", "dir", "move", "dir"]);
+    h.saveResult(up.id, "report.json", LOG, NOW);
+    assert.deepEqual(steps, ["file", "move", "dir"]);
+    t.mock.restoreAll();
+  });
+});
+
+test("org storage: nothing is deleted unless it can be recorded, and an interrupted record is finished later", async () => {
+  await bench(({ store, storage, org }) => {
+    const a = org("A", "2026-12-15");
+    storage.forOrg(a).saveUpload(LOG, "csv", NOW);
+    const later = new Date("2027-02-01T00:00:00Z");
+    const record = store.recordDataEvent.bind(store);
+    let refuse = "delete-started";
+    store.recordDataEvent = (...args) => {
+      if (args[1] === refuse) throw new Error("SQLITE_BUSY");
+      record(...args);
+    };
+    const original = console.error;
+    console.error = () => {};
+    try {
+      assert.deepEqual(sweepEndedOrgs(store, storage, later), []);
+      assert.equal(storage.forOrg(a).list().length, 1, "no record, no deletion");
+      refuse = "delete";
+      assert.deepEqual(sweepEndedOrgs(store, storage, later), []);
+      assert.equal(storage.forOrg(a).list().length, 0);
+      assert.deepEqual(store.dataEvents(a.id).map((e) => e.action), ["delete-started"], "the deletion left a trace");
+      refuse = "";
+      assert.deepEqual(sweepEndedOrgs(store, storage, later), [a.id]);
+    } finally {
+      console.error = original;
+    }
+    assert.deepEqual(store.dataEvents(a.id).map((e) => [e.action, e.files]), [["delete-started", 2], ["delete", 2]]);
+    assert.deepEqual(sweepEndedOrgs(store, storage, later), [], "and is finished once");
   });
 });
 
@@ -253,7 +346,8 @@ test("org storage: every module that opens it is known here, so a new data route
     .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && /from "[^"]*\/org-storage\.js"/.test(fs.readFileSync(f, "utf8")))
     .map((f) => path.relative(repo, f))
     .sort();
-  // server.ts: the retention sweep. org.ts: the admin command. Before adding a route module, add tests that
+  // server.ts: the retention sweep. org.ts: the admin command. log-ingest.ts and routers.ts: the upload
+  // routes, whose cross-organisation tests are in log-ingest.test.ts. Before adding a route module, add tests that
   // organisation A's key or session can't ingest to, list, read, export or delete organisation B's data.
-  assert.deepEqual(users, ["backend/scripts/org.ts", "backend/server.ts"]);
+  assert.deepEqual(users, ["backend/commerce/log-ingest.ts", "backend/commerce/routers.ts", "backend/scripts/org.ts", "backend/server.ts"]);
 });

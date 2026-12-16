@@ -18,10 +18,13 @@ export const DATA_API_SCOPES: Readonly<Record<string, KeyScope>> = {
   "GET /data/space-weather/history": "data:read",
   "GET /data/sources/status": "data:read",
   "POST /data/trust/records": "records:read",
+  "POST /data/trust/ingest": "ingest:write",
+  // Reading a result back needs the same scope: keys with no expiry hold records:read and must not reach stored logs.
+  "GET /data/trust/ingest/:id": "ingest:write",
 };
 
 /**
- * Scopes a new key may be given: only those a route uses. A reserved scope (ingest:write until GAU-298)
+ * Scopes a new key may be given: only those a route uses. A scope no route uses
  * is refused, so no key made today gains access when its first route ships.
  */
 export const GRANTABLE_SCOPES: readonly KeyScope[] = KEY_SCOPES.filter((s) => Object.values(DATA_API_SCOPES).includes(s));

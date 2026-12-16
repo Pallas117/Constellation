@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2829,7 +2829,7 @@
     {
       "id": "REQ-SEC-034",
       "title": "Customer data is deleted on time and on request, and can be exported",
-      "statement": "No customer data shall be stored for an organisation without an end date or after it; stored data shall be deleted 30 days after the end date and at once by an admin command; an admin shall be able to export one organisation's data; each deletion and export shall be recorded with counts and no contents, while billing records are kept.",
+      "statement": "No customer data shall be stored for an organisation without an end date or after it; stored data shall be deleted 30 days after the end date and at once by an admin command; an admin shall be able to export one organisation's data; each deletion and export shall be recorded with counts and no contents, a deletion before any file is removed, while billing records are kept; an end date whose deletion day has already come shall need the organisation's exact name.",
       "rationale": "The privacy statement (GAU-226) promises deletion 30 days after a pilot and on request within one month (Josh, 15 Dec 2026).",
       "parent": "GAU-297",
       "method": "T",
@@ -2838,10 +2838,34 @@
         "org storage: nothing is stored for an organisation with no end date, or after its last day",
         "org storage: data is deleted 30 days after the pilot's last day, and only then",
         "org storage: one organisation that can't be deleted does not stop the sweep",
+        "org storage: an end date that would delete data at once needs the organisation's exact name",
+        "org storage: nothing is deleted unless it can be recorded, and an interrupted record is finished later",
         "org storage: delete removes every file of that organisation, temp files included, and no one else's",
         "org storage: export writes every upload and result of that organisation only, and never over existing files",
         "org storage: log lines and the event log hold ids and counts, never file contents",
         "org storage: the admin command sets an end date, exports and deletes one organisation's data, and records it"
+      ]
+    },
+    {
+      "id": "REQ-TR-021",
+      "title": "A pilot can upload its own log and get scored records back",
+      "statement": "POST /api/v1/data/trust/ingest shall accept a log of at most 1 MB and 1,000 rows with a column mapping, from a key with the ingest:write scope; shall store it only for the key's organisation; shall return every row either scored or rejected with its reasons; shall refuse a log that exceeds the data budget before storing it; and shall keep no upload and issue no record when the results or the usage log cannot be written. No organisation shall reach another's uploads.",
+      "rationale": "Self-serve upload removes the email-and-operator step for pilots (GAU-298). The row cap bounds memory and the time one upload holds up the server.",
+      "parent": "GAU-298",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "log ingest: a log with a mapping is stored, scored, metered once and can be read back",
+        "log ingest: the built-in Jetson and the Yamcs mappings work through the API",
+        "log ingest: only ingest:write reaches it; keys made before expiry existed, and read keys, do not",
+        "log ingest: one organisation can't read, list or write into another's uploads, whatever the request says",
+        "log ingest: a bad body, mapping or file is refused with a reason and nothing is stored or metered",
+        "log ingest: rows that can't be scored come back with their reasons beside the scored ones",
+        "log ingest: an organisation with no end date, or at its storage cap, is refused and another is not",
+        "log ingest: a log with more rows than today's data budget is refused before anything is stored",
+        "log ingest: if the results or the usage log can't be written, nothing is issued and no upload is left",
+        "log ingest: a server without customer storage or an environment history says so",
+        "ingest: an epoch time outside the calendar rejects its own row, not the whole file (GAU-298)"
       ]
     }
   ]

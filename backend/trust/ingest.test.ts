@@ -93,3 +93,13 @@ test("ingest: an ingested log becomes trust records that carry their provenance,
   ]);
   assert.equal(records[0].inference.ingest?.mappingVersion, "0.1.0");
 });
+
+test("ingest: an epoch time outside the calendar rejects its own row, not the whole file (GAU-298)", () => {
+  for (const timeFormat of ["unix-s", "unix-ms"] as const) {
+    const m: LogMapping = { schema: MAPPING_SCHEMA, id: "m", version: "1", format: "csv", timeFormat, columns: { time: "t", spacecraftId: "s", modelId: "m" } };
+    const r = ingestLog(Buffer.from("t,s,m\n1e20,sc,a\n1766000000,sc,a\n-1e300,sc,a\n"), m);
+    assert.deepEqual(r.accepted.map((a) => a.request.ingest.row), [2]);
+    assert.deepEqual(r.rejected.map((x) => x.row), [1, 3]);
+    assert.match(r.rejected[0].errors[0], /time "1e20"/);
+  }
+});
