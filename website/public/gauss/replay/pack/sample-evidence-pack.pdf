@@ -1,0 +1,253 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Catalog /Pages 5 0 R >>
+endobj
+5 0 obj
+<< /Type /Pages /Kids [8 0 R 10 0 R] /Count 2 >>
+endobj
+6 0 obj
+<< /Title (Gauss evidence pack ep_d04c8445bf6edd4d7030) /Producer (Gauss evidence-pdf renderer 2) /CreationDate (D:20260120020000Z) >>
+endobj
+7 0 obj
+<< /Length 7634 >>
+stream
+BT 0.1 g /F2 18 Tf 42 782 Td (Gauss evidence pack) Tj ET
+BT 0.35 g /F1 9 Tf 42 765 Td (Space-environment context for each inference in the window. Advisory. It describes the environment, not the spacecraft.) Tj ET
+BT 0.1 g /F2 11 Tf 42 737 Td (Pack) Tj ET
+0.75 G 0.5 w 42 733 m 553 733 l S
+BT 0.4 g /F1 8.5 Tf 42 718.5 Td (Pack ID) Tj ET
+BT 0.1 g /F3 7.5 Tf 160 718.5 Td (ep_d04c8445bf6edd4d7030) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 707 Td (Analysis window \(UTC\)) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 707 Td (2026-01-19 00:00:00 to 2026-01-20 02:00:00) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 695.5 Td (Generated \(UTC\)) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 695.5 Td (2026-01-20 02:00:00) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 684 Td (Spacecraft) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 684 Td (DEMO-SAT-1, DEMO-SAT-2) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 672.5 Td (Models) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 672.5 Td (cloudmask-v3.2, ship-detect-v1.4) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 661 Td (Processor profiles) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 661 Td (none given) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 649.5 Td (Schema) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 649.5 Td (gauss.evidence-pack/0.1 \(records gauss.trust-record/0.1\)) Tj ET
+BT 0.1 g /F2 11 Tf 42 625.5 Td (Integrity) Tj ET
+0.75 G 0.5 w 42 621.5 m 553 621.5 l S
+BT 0.4 g /F1 8.5 Tf 42 607 Td (Pack hash \(SHA-256\)) Tj ET
+BT 0.1 g /F3 7.5 Tf 160 607 Td (d3cc046c0d9ff6a3520431c256af5ce8e2701bb7c3649121521c6199cca5cf59) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 595.5 Td (Chain head) Tj ET
+BT 0.1 g /F3 7.5 Tf 160 595.5 Td (cba2390e25c35a0f6b79983d37d036ada3b953f7e9a448b1cf35b76bf773bc68) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 584 Td (Previous pack) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 584 Td (none \(first pack in this series\)) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 572.5 Td (Signature) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 572.5 Td (Not signed. Compare the pack hash with a copy you trust.) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 561 Td (Verify) Tj ET
+BT 0.1 g /F3 7.5 Tf 160 561 Td (npm run trust:verify -- <pack.json> --pdf <pack.pdf>) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 549.5 Td (PDF renderer) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 549.5 Td (version 2) Tj ET
+BT 0.1 g /F2 11 Tf 42 525.5 Td (Inputs) Tj ET
+0.75 G 0.5 w 42 521.5 m 553 521.5 l S
+BT 0.4 g /F1 8.5 Tf 42 507 Td (Inference log \(SHA-256\)) Tj ET
+BT 0.1 g /F3 7.5 Tf 160 507 Td (90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 495.5 Td (Log size) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 495.5 Td (542 bytes, 7 rows: 5 in this pack, 2 not used \(listed below\)) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 484 Td (Column mapping) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 484 Td (generic-csv version 0.1.0) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 472.5 Td (Environment) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 472.5 Td (replay jan-2026) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 461 Td (Archive \(SHA-256\)) Tj ET
+BT 0.1 g /F3 7.5 Tf 160 461 Td (e244daca86b037c821796910b109a2ee347428e99d430e8181cb551e8f5ec676) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 449.5 Td (Software) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 449.5 Td (Gauss e5c4e1323bfeef0d92cea563d43955265727bd3b, requirements 1.27.0) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 438 Td (Policy) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 438 Td (gauss-default-0.1: degraded context from S2 or G3; orbit context not required) Tj ET
+BT 0.1 g /F2 11 Tf 42 414 Td (Summary) Tj ET
+0.75 G 0.5 w 42 410 m 553 410 l S
+BT 0.4 g /F1 8.5 Tf 42 395.5 Td (Verdicts) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 395.5 Td (5 records: 2 consistent, 3 degraded context, 0 unknown) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 384 Td (DEMO-SAT-1) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 384 Td (2 consistent, 1 degraded context, 0 unknown) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 372.5 Td (DEMO-SAT-2) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 372.5 Td (0 consistent, 2 degraded context, 0 unknown) Tj ET
+BT 0.1 g /F2 8.5 Tf 42 357 Td (What to do next) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 345.5 Td (If degraded context) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 345.5 Td (Give the output a second look before acting on it: compare it with another source for the same time,) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 334 Td (such as a later pass, a ground re-run or a second model. The reasons name the condition: a storm level) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 322.5 Td (at or above your policy threshold, the South Atlantic Anomaly or a flagged input.) Tj ET
+BT 0.4 g /F1 8.5 Tf 42 311 Td (If consistent) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 311 Td (No storm level or flagged input in what Gauss checked: radiation and geomagnetic levels were below) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 299.5 Td (your policy thresholds and the required inputs were current and unflagged. Orbit context such as the) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 288 Td (South Atlantic Anomaly counts only where it was assessed, which your policy may not require; the) Tj ET
+BT 0.1 g /F1 8.5 Tf 160 276.5 Td (reasons say when it was not. This judges the conditions, not the output itself.) Tj ET
+0.94 g 42 256 511 13.5 re f
+BT 0.3 g /F2 7.5 Tf 44 260 Td (Reason) Tj ET
+BT 0.3 g /F2 7.5 Tf 495 260 Td (Records) Tj ET
+BT 0.1 g /F1 7.5 Tf 44 246.5 Td (South Atlantic Anomaly not assessed) Tj ET
+BT 0.1 g /F1 7.5 Tf 495 246.5 Td (5) Tj ET
+0.88 G 0.3 w 42 242.5 m 553 242.5 l S
+BT 0.1 g /F1 7.5 Tf 44 234 Td (Radiation storm S2 at geostationary orbit when the inference ran) Tj ET
+BT 0.1 g /F1 7.5 Tf 495 234 Td (3) Tj ET
+0.88 G 0.3 w 42 230 m 553 230 l S
+BT 0.1 g /F1 7.5 Tf 44 221.5 Td (Radiation S1 and geomagnetic G0, below the policy thresholds) Tj ET
+BT 0.1 g /F1 7.5 Tf 495 221.5 Td (2) Tj ET
+0.88 G 0.3 w 42 217.5 m 553 217.5 l S
+BT 0.1 g /F2 11 Tf 42 195.5 Td (Records) Tj ET
+0.75 G 0.5 w 42 191.5 m 553 191.5 l S
+0.94 g 42 172.5 511 13 re f
+BT 0.3 g /F2 7 Tf 44 176.5 Td (Inference time \(UTC\)) Tj ET
+BT 0.3 g /F2 7 Tf 118 176.5 Td (Spacecraft) Tj ET
+BT 0.3 g /F2 7 Tf 178 176.5 Td (Model) Tj ET
+BT 0.3 g /F2 7 Tf 238 176.5 Td (Verdict) Tj ET
+BT 0.3 g /F2 7 Tf 312 176.5 Td (S / G / R) Tj ET
+BT 0.3 g /F2 7 Tf 354 176.5 Td (SAA) Tj ET
+BT 0.3 g /F2 7 Tf 382 176.5 Td (Reasons) Tj ET
+BT 0.1 g /F1 7 Tf 44 163.5 Td (2026-01-19 02:10:00) Tj ET
+BT 0.1 g /F1 7 Tf 118 163.5 Td (DEMO-SAT-1) Tj ET
+BT 0.1 g /F1 7 Tf 178 163.5 Td (cloudmask-v3.2) Tj ET
+BT 0.1 g /F2 7 Tf 238 163.5 Td (consistent) Tj ET
+BT 0.1 g /F1 7 Tf 312 163.5 Td (S1 G0 R0) Tj ET
+BT 0.1 g /F1 7 Tf 354 163.5 Td (?) Tj ET
+BT 0.1 g /F1 7 Tf 382 163.5 Td (Radiation S1 and geomagnetic G0, below the policy) Tj ET
+BT 0.1 g /F1 7 Tf 382 154.5 Td (thresholds \(S2, G3\); required inputs current and) Tj ET
+BT 0.1 g /F1 7 Tf 382 145.5 Td (unflagged; South Atlantic Anomaly not assessed: The) Tj ET
+BT 0.1 g /F1 7 Tf 382 136.5 Td (B thresholds were set at about 320\226390 km; not) Tj ET
+BT 0.1 g /F1 7 Tf 382 127.5 Td (applied at 525 km \(range 300\226450 km\)) Tj ET
+0.88 G 0.3 w 42 123.5 m 553 123.5 l S
+BT 0.1 g /F1 7 Tf 44 115.5 Td (2026-01-19 03:00:00) Tj ET
+BT 0.1 g /F1 7 Tf 118 115.5 Td (DEMO-SAT-1) Tj ET
+BT 0.1 g /F1 7 Tf 178 115.5 Td (cloudmask-v3.2) Tj ET
+BT 0.1 g /F2 7 Tf 238 115.5 Td (consistent) Tj ET
+BT 0.1 g /F1 7 Tf 312 115.5 Td (S1 G0 R0) Tj ET
+BT 0.1 g /F1 7 Tf 354 115.5 Td (?) Tj ET
+BT 0.1 g /F1 7 Tf 382 115.5 Td (Radiation S1 and geomagnetic G0, below the policy) Tj ET
+BT 0.1 g /F1 7 Tf 382 106.5 Td (thresholds \(S2, G3\); required inputs current and) Tj ET
+BT 0.1 g /F1 7 Tf 382 97.5 Td (unflagged; South Atlantic Anomaly not assessed: The) Tj ET
+BT 0.1 g /F1 7 Tf 382 88.5 Td (B thresholds were set at about 320\226390 km; not) Tj ET
+BT 0.1 g /F1 7 Tf 382 79.5 Td (applied at 525 km \(range 300\226450 km\)) Tj ET
+0.88 G 0.3 w 42 75.5 m 553 75.5 l S
+0.75 G 0.5 w 42 38 m 553 38 l S
+BT 0.45 g /F1 7 Tf 42 26 Td (Gauss evidence pack ep_d04c8445bf6edd4d7030 \267 pack hash d3cc046c0d9ff6a3\205) Tj ET
+BT 0.45 g /F1 7 Tf 517.2 26 Td (Page 1 of 2) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 5715 >>
+stream
+0.94 g 42 787 511 13 re f
+BT 0.3 g /F2 7 Tf 44 791 Td (Inference time \(UTC\)) Tj ET
+BT 0.3 g /F2 7 Tf 118 791 Td (Spacecraft) Tj ET
+BT 0.3 g /F2 7 Tf 178 791 Td (Model) Tj ET
+BT 0.3 g /F2 7 Tf 238 791 Td (Verdict) Tj ET
+BT 0.3 g /F2 7 Tf 312 791 Td (S / G / R) Tj ET
+BT 0.3 g /F2 7 Tf 354 791 Td (SAA) Tj ET
+BT 0.3 g /F2 7 Tf 382 791 Td (Reasons) Tj ET
+BT 0.1 g /F1 7 Tf 44 778 Td (2026-01-19 04:50:30) Tj ET
+BT 0.1 g /F1 7 Tf 118 778 Td (DEMO-SAT-1) Tj ET
+BT 0.1 g /F1 7 Tf 178 778 Td (cloudmask-v3.2) Tj ET
+BT 0.1 g /F2 7 Tf 238 778 Td (degraded-context) Tj ET
+BT 0.1 g /F1 7 Tf 312 778 Td (S2 G0 R0) Tj ET
+BT 0.1 g /F1 7 Tf 354 778 Td (?) Tj ET
+BT 0.1 g /F1 7 Tf 382 778 Td (Radiation storm S2 at geostationary orbit when the) Tj ET
+BT 0.1 g /F1 7 Tf 382 769 Td (inference ran; South Atlantic Anomaly not assessed:) Tj ET
+BT 0.1 g /F1 7 Tf 382 760 Td (No ephemeris or TLE given.) Tj ET
+0.88 G 0.3 w 42 756 m 553 756 l S
+BT 0.1 g /F1 7 Tf 44 748 Td (2026-01-19 05:10:00) Tj ET
+BT 0.1 g /F1 7 Tf 118 748 Td (DEMO-SAT-2) Tj ET
+BT 0.1 g /F1 7 Tf 178 748 Td (ship-detect-v1.4) Tj ET
+BT 0.1 g /F2 7 Tf 238 748 Td (degraded-context) Tj ET
+BT 0.1 g /F1 7 Tf 312 748 Td (S2 G0 R0) Tj ET
+BT 0.1 g /F1 7 Tf 354 748 Td (?) Tj ET
+BT 0.1 g /F1 7 Tf 382 748 Td (Radiation storm S2 at geostationary orbit when the) Tj ET
+BT 0.1 g /F1 7 Tf 382 739 Td (inference ran; South Atlantic Anomaly not assessed:) Tj ET
+BT 0.1 g /F1 7 Tf 382 730 Td (The B thresholds were set at about 320\226390 km; not) Tj ET
+BT 0.1 g /F1 7 Tf 382 721 Td (applied at 540 km \(range 300\226450 km\)) Tj ET
+0.88 G 0.3 w 42 717 m 553 717 l S
+BT 0.1 g /F1 7 Tf 44 709 Td (2026-01-19 05:20:00) Tj ET
+BT 0.1 g /F1 7 Tf 118 709 Td (DEMO-SAT-2) Tj ET
+BT 0.1 g /F1 7 Tf 178 709 Td (ship-detect-v1.4) Tj ET
+BT 0.1 g /F2 7 Tf 238 709 Td (degraded-context) Tj ET
+BT 0.1 g /F1 7 Tf 312 709 Td (S2 G0 R0) Tj ET
+BT 0.1 g /F1 7 Tf 354 709 Td (?) Tj ET
+BT 0.1 g /F1 7 Tf 382 709 Td (Radiation storm S2 at geostationary orbit when the) Tj ET
+BT 0.1 g /F1 7 Tf 382 700 Td (inference ran; South Atlantic Anomaly not assessed:) Tj ET
+BT 0.1 g /F1 7 Tf 382 691 Td (The B thresholds were set at about 320\226390 km; not) Tj ET
+BT 0.1 g /F1 7 Tf 382 682 Td (applied at 540 km \(range 300\226450 km\)) Tj ET
+0.88 G 0.3 w 42 678 m 553 678 l S
+BT 0.1 g /F2 11 Tf 42 656 Td (Log rows not used) Tj ET
+0.75 G 0.5 w 42 652 m 553 652 l S
+0.94 g 42 632.5 511 13.5 re f
+BT 0.3 g /F2 7.5 Tf 44 636.5 Td (Row) Tj ET
+BT 0.3 g /F2 7.5 Tf 84 636.5 Td (Why) Tj ET
+BT 0.1 g /F1 7.5 Tf 44 623 Td (3) Tj ET
+BT 0.1 g /F1 7.5 Tf 84 623 Td (duplicate of row 2 \(same spacecraft, model and time\)) Tj ET
+0.88 G 0.3 w 42 619 m 553 619 l S
+BT 0.1 g /F1 7.5 Tf 44 610.5 Td (5) Tj ET
+BT 0.1 g /F1 7.5 Tf 84 610.5 Td (time "2026-01-19T05:00:00" has no time zone; set assumeUtc in the mapping only if the customer confirms UTC) Tj ET
+0.88 G 0.3 w 42 606.5 m 553 606.5 l S
+BT 0.1 g /F2 11 Tf 42 584.5 Td (Limitations) Tj ET
+0.75 G 0.5 w 42 580.5 m 553 580.5 l S
+BT 0.1 g /F1 8.5 Tf 44 566 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 566 Td (Environment, not spacecraft: this pack describes the space environment when each inference ran, from public monitors and models.) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 554.5 Td (Nothing in it was measured on the spacecraft, and it says nothing about the spacecraft's hardware or whether any output was right.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 541 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 541 Td (Advisory only: Gauss has no telecommand authority over any spacecraft.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 527.5 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 527.5 Td (No regulatory or compliance claim is made.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 514 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 514 Td (Integrity and authorship: the hashes show whether the pack changed after it was made. A valid signature from a key in the published) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 502.5 Td (Gauss keyring shows that Gauss made it; an unsigned pack shows integrity only, given a trusted copy of the pack hash.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 489 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 489 Td (Radiation and particle readings come from GOES at geostationary orbit, not from this spacecraft's orbit.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 475.5 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 475.5 Td (Measured by GOES at geostationary orbit, not at this spacecraft's position.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 462 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 462 Td (Last completed 3-hour Kp: can lag a rising storm by up to 3 h.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 448.5 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 448.5 Td (Affects dayside HF radio and GNSS links, not onboard electronics directly.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 435 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 435 Td (Integral flux above 10 MeV; not a spectrum at this spacecraft.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 421.5 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 421.5 Td (Modelled, not measured; it under-reads intense storms \(-276 vs -406 nT measured, May 2024 replay\).) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 408 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 408 Td (Read as geocentric latitude and longitude, altitude above a 6371.2 km sphere.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 394.5 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 394.5 Td (Earth's internal \(main\) field only: no external or storm-time field.) Tj ET
+BT 0.1 g /F1 8.5 Tf 44 381 Td (\225) Tj ET
+BT 0.1 g /F1 8.5 Tf 54 381 Td (Centred-dipole approximation: differs most from the full-field L where the field is least dipolar, including the South Atlantic Anomaly.) Tj ET
+0.75 G 0.5 w 42 38 m 553 38 l S
+BT 0.45 g /F1 7 Tf 42 26 Td (Gauss evidence pack ep_d04c8445bf6edd4d7030 \267 pack hash d3cc046c0d9ff6a3\205) Tj ET
+BT 0.45 g /F1 7 Tf 517.2 26 Td (Page 2 of 2) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 9 0 R >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000214 00000 n 
+0000000309 00000 n 
+0000000358 00000 n 
+0000000422 00000 n 
+0000000572 00000 n 
+0000008258 00000 n 
+0000008404 00000 n 
+0000014171 00000 n 
+trailer
+<< /Size 11 /Root 4 0 R /Info 6 0 R /ID [<d3cc046c0d9ff6a3520431c256af5ce8> <d3cc046c0d9ff6a3520431c256af5ce8>] >>
+startxref
+14318
+%%EOF

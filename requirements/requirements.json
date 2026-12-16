@@ -2707,6 +2707,22 @@
       ]
     },
     {
+      "id": "REQ-OPS-053",
+      "title": "Hub read-only diagnosis access",
+      "statement": "The VPS kit shall offer one read-only SSH account for diagnosing the hub whose key is accepted only from tailnet addresses, runs only a fixed list of read checks (service state, its own unit logs, health, connectivity, version, disk, memory, egress) with no shell, terminal or forwarding, refuses any other input before running a program, takes sudo for nothing but the bounded log reader, and never edits sshd_config or the firewall.",
+      "rationale": "Diagnosing the hub needed its administrator to run each check by hand (GAU-295, AIRGAP on 12 Dec 2026); a narrow key lets agents read state without a shell or root.",
+      "parent": "GAU-295",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "hub read-only key is restricted: tailnet sources only, forced command, no shell or forwarding",
+        "hub read-only sudo rule allows only the log helper and the kit never edits sshd_config or the firewall",
+        "hub read-only install refuses non-ed25519 keys, key options, several lines and private key text",
+        "hub read-only command refuses shell syntax, unknown verbs and extra arguments before running anything",
+        "hub read-only log helper takes exactly one line count from 1 to 2000"
+      ]
+    },
+    {
       "id": "REQ-SEC-029",
       "title": "No passkey lockout after a host name change",
       "statement": "The ground stack shall give a break-glass way to clear passkeys that can no longer be used: npm run auth:reset-passkeys -- <email> shall delete only that account's passkeys and sessions, print counts only (never credential IDs, public keys or tokens), refuse an unknown email or a missing database without changing or creating anything, and leave the account able to enrol a first passkey again; and migrate-data.sh restore --drop-passkeys shall delete every passkey row from the incoming sign-in database before the swap, while a restore without it shall keep them and report their count with the way to drop them.",

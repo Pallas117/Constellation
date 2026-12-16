@@ -1,0 +1,29 @@
+#!/bin/bash
+# Forced command for the gauss-ro SSH key (installed as /usr/local/sbin/gauss-ro-cmd by readonly-access.sh).
+# The key can run only these read-only checks; anything else is refused before any program runs.
+#   ssh gauss-ro@<hub> status|logs [N]|health|connectivity|version|disk|mem|egress|help
+# No shell, no arguments beyond one number, no writes. Each request is logged (tag gauss-ro).
+set -uo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+req="${SSH_ORIGINAL_COMMAND:-help}"
+safe=$(printf '%s' "$req" | tr -c 'a-z0-9 ' '?' | cut -c1-40)
+logger -t gauss-ro -- "request: $safe" 2>/dev/null || true
+refuse() { echo "gauss-ro: refused ('$safe'); try: help" >&2; exit 2; }
+[[ "$req" =~ ^[a-z]{1,16}( [0-9]{1,4})?$ ]] || refuse
+verb="${req%% *}"; n=""; [ "$verb" = "$req" ] || n="${req#* }"
+[ -z "$n" ] || [ "$verb" = logs ] || refuse
+H=http://127.0.0.1:3001
+case "$verb" in
+  help) echo "gauss-ro commands: status | logs [1-2000] | health | connectivity | version | disk | mem | egress" ;;
+  status) systemctl is-active gauss-hub argo-relay gauss-backup.timer; systemctl show gauss-hub -p ActiveEnterTimestamp -p NRestarts -p MainPID ;;
+  logs) exec sudo -n /usr/local/sbin/gauss-ro-logs "${n:-100}" ;;
+  health) curl -fsS -m 5 "$H/health"; echo ;;
+  connectivity) curl -fsS -m 5 "$H/api/system/connectivity"; echo ;;
+  version) git -c safe.directory=/opt/gauss/src -C /opt/gauss/src log -1 --format='%H %cI %s' ;;
+  disk) df -h / ;;
+  mem) free -m; uptime ;;
+  egress) # the droplet's own egress (not the unit's sandbox): ICMP, then HTTPS with normal TLS checks
+    if ping -c1 -W2 8.8.8.8 >/dev/null 2>&1; then echo "ping 8.8.8.8: ok"; else echo "ping 8.8.8.8: no answer"; fi
+    echo "https services.swpc.noaa.gov: $(curl -sS -o /dev/null -m 8 -w '%{http_code}' https://services.swpc.noaa.gov/ 2>&1)" ;;
+  *) refuse ;;
+esac
