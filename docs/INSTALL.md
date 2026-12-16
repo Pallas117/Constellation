@@ -166,7 +166,8 @@ Stored customer logs and results sit in one private folder per organisation (`OR
 `orgs/` beside the commerce database; at most 1 MB a file, 200 MB and 500 uploads an organisation).
 `npm run org -- export-data <org-id> <new folder>` copies them out for the customer, and
 `npm run org -- delete-data <org-id> "<name>"` deletes them at once. Both are recorded (counts only).
-Billing records are kept. The nightly backup does not include this folder yet.
+Billing records are kept. The nightly backup includes this folder (section 8): deleted files leave the
+backups within 35 days, and a restore with `backup-all.sh unpack` does not bring them back.
 
 Metering, as the code does it: every successful (`status < 400`) `/api/v1` call is counted per UTC
 day, key and route (`GET /api/orgs/{orgId}/usage`, or `npm run org -- usage <org-id> [YYYY-MM]`).
@@ -185,6 +186,7 @@ not metered.
 |---|---|---|
 | Sign-in database | `.auth.db` in the checkout root (fixed path, `backend/better-auth.ts`) | Accounts, emails, password hashes, sessions, roles |
 | Commerce database | `COMMERCE_DB_PATH`, with `-wal` and `-shm` files beside it | Organisations, members, API-key hashes, usage, trust-record log |
+| Customer files | `ORG_DATA_ROOT`, by default `orgs/` beside the commerce database | Uploaded logs and results, one private folder per organisation |
 | Telemetry | `GAUSS_BEDROCK_DIR`: `telemetry.jsonl` and `archive/` (gzip files and their manifest) | Refined telemetry; on start the backend reloads the last 24 h from here |
 | Mesh store | `MESH_STORE_PATH`, `MESH_BUNDLE_PATH` | Argo devices (hashed tokens) and bundles, if used |
 | Configuration | `.env` | Secrets: keep them in your secret manager, not in the data backup |
@@ -203,18 +205,24 @@ primary: while live is stopped on Judith, its agent takes one final archive of t
 and then only reports the hub's freshness.
 
 - `run`: consistent copies (sign-in via `auth-backup.sh`, commerce via `sqlite3 .backup`, the mesh
-  store and bundles, and the bedrock files changed since the last run; a full copy every 7 runs),
+  store and bundles, and the bedrock and customer files changed since the last run; a full copy every
+  7 runs),
   staged in a private temporary folder that is removed afterwards, then
   `tar | age -r <recipient>` into `gauss-<UTC>-full|incr.tar.age`. Its manifest beside it lists
   names, sizes, sha256 and row counts, never contents; a copy (`MANIFEST.txt`, naming the full
   archive an incremental builds on) is inside the archive. The newest 14 are kept, plus the archives
-  back to the full one they build on.
+  back to the full one they build on. `keep` + `full_every` may not exceed 35, so with nightly runs a
+  deleted customer file is gone from every archive within 35 days. If you set `ORG_DATA_ROOT`, set it for
+  the backup too (hub: `/etc/gauss/backup/paths.env`); otherwise it looks beside the commerce database.
 - `ship`: copies new archives (ciphertext only) over ssh with `StrictHostKeyChecking=yes` to Talos,
   whose key runs only `scripts/ops/backup-receive.sh`, then checks every archive it shipped is
   still there. The receiver refuses future-dated names and prunes by its own arrival order, never
   by the sender's names, so a stolen ship key cannot evict the last 14 days.
 - `verify [--remote] [--identity <key file>]`: checks sha256 against the manifest (and the copy on
   Talos). With the private key, it also runs a full restore drill in a temporary folder.
+- `unpack --identity <key file> --to <new folder>`: rebuilds every store as it was at the newest archive
+  (or `--name`), from its full archive and the incrementals after it. Files deleted in between stay
+  deleted, and it refuses a chain with an archive missing.
 - `age`: hours since the last run and ship, and for each `watch=` host the age of its newest
   archive on Talos. `gauss-services.sh check` fails, and the guard texts, when any is over 30 h
   old, shipping failed twice in a row, an archive was evicted from Talos, or no `ship_target` is set.
@@ -263,11 +271,16 @@ One-time setup:
 5. Test it: `backup-all.sh nightly`, then `backup-all.sh verify --remote`, then once with the key
    brought in: `backup-all.sh verify --identity <key file>` (remove the key again afterwards).
 
-Restore from an archive: decrypt with the offline key
-(`age -d -i <key> gauss-<UTC>-full.tar.age | tar -x`, then each later `incr` archive in order for
-bedrock; files deleted between archives come back), stop the services, put back
-`BETTER_AUTH_SECRET` and `DEVICE_AUTH_SECRET` from their offline copies, and use
-`auth-backup.sh restore auth/auth.db` and the steps below.
+Archives expire only while new ones arrive. When a host stops backing up for good (Judith after the
+cutover), delete its archives there and in its folder on Talos within 35 days if they hold customer files.
+
+Restore from an archive: with the offline key, run
+`backup-all.sh unpack --identity <key> --to <new folder>` (for archives fetched from Talos, set
+`GAUSS_BACKUP_DIR` to their folder). Don't extract the archives by hand: that brings back customer
+files that had been deleted. Stop the services, put back `BETTER_AUTH_SECRET` and
+`DEVICE_AUTH_SECRET` from their offline copies, use `auth-backup.sh restore auth/auth.db` and the
+steps below, then remove the unpacked folder. Customer data deleted after the archive was made is in
+it: delete it again with `npm run org -- delete-data`.
 
 ```sh
 sqlite3 .auth.db ".backup '<backup dir>/auth.db'"                # consistent copy while running

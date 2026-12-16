@@ -206,13 +206,28 @@ export function deploy(o: DeployOptions, tag: string): { ok: boolean; problems: 
   return { ok: false, problems: [`${tag} failed its health check; rolled back to ${from.ref}${back ? "" : " (rollback ALSO unhealthy)"}`] };
 }
 
+/**
+ * The release to go back to. The history is read as a stack: a healthy deploy pushes, a rollback drops
+ * everything above its target, so a release that was rolled away from is never a target again (GAU-335).
+ */
+function previousRelease(history: HistoryEntry[], nowCommit: string): HistoryEntry | undefined {
+  const stack: HistoryEntry[] = [];
+  for (const e of history) {
+    if (e.action === "deploy" && e.result === "ok") stack.push(e);
+    if (e.action === "rollback") {
+      const at = stack.findLastIndex((s) => s.commit === e.commit);
+      if (at >= 0) stack.length = at + 1;
+    }
+  }
+  return stack.findLast((e) => e.commit !== nowCommit);
+}
+
 /** Return to the release deployed before the current one. */
 export function rollback(o: DeployOptions): { ok: boolean; problems: string[] } {
   const log = o.log ?? console.log;
   if (hasCodeChanges(o.checkout)) return { ok: false, problems: ["live checkout has local changes"] };
   const now = currentRef(o.checkout);
-  const good = readHistory(o.checkout).filter((e) => e.action === "deploy" && e.result === "ok" && e.commit !== now.commit);
-  const target = good[good.length - 1];
+  const target = previousRelease(readHistory(o.checkout), now.commit);
   if (!target) return { ok: false, problems: ["no earlier healthy deploy in history"] };
   if (o.dryRun) {
     log(`dry run: would roll back ${now.ref} → ${target.ref}`);

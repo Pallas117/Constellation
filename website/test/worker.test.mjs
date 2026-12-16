@@ -160,7 +160,7 @@ test("live weather: NOAA failing serves the cron's KV record, labelled via kv wi
 });
 
 // ---- The cron refresh ----
-// The public pages' feeds; the members' opportunity feeds have their own tests below.
+// The core public feeds; the funding and members' feeds have their own tests below and in funding.test.mjs.
 const core = (r) => ({ launches: r.launches, weather: r.weather, events: r.events });
 
 test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an hour)", async () => {
@@ -169,7 +169,7 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const first = await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT });
   assert.deepEqual(core(first), { launches: "updated", weather: "updated", events: "updated" });
   assert.deepEqual([first.news, first.ukri, first.uksa, first.programmes], ["updated", "updated", "updated", "not configured"]);
-  assert.equal(f.calls.length, 10, "seven for the public pages (five NOAA), three for members (news, UKRI, UKSA)");
+  assert.equal(f.calls.length, 10, "seven for the core feeds (five NOAA), two funding feeds (UKRI, UKSA), one for members (news)");
   assert.equal((await readFeed(env, "launches")).data.length, 10);
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 1 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
   assert.equal(f.calls.length, 10, "no upstream calls while fresh");
@@ -182,8 +182,8 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   assert.deepEqual([later.news, later.ukri, later.uksa], ["updated", "fresh", "fresh"], "news hourly, calls every 6 hours");
   const pub = makeFetch();
   const open = await refreshFeeds({ LIVE: memoryKV() }, { fetchImpl: pub, now: RECORDED_AT });
-  assert.deepEqual([open.news, open.ukri, open.uksa, open.programmes], ["not configured", "not configured", "not configured", "not configured"], "a public release fetches no members' feeds");
-  assert.equal(pub.calls.length, 7, "launches, events and five NOAA (running Kp, GAU-293)");
+  assert.deepEqual([open.news, open.ukri, open.uksa, open.programmes], ["not configured", "updated", "updated", "not configured"], "a public release fetches the funding feeds but no members' headlines");
+  assert.equal(pub.calls.length, 9, "launches, events, UKRI, UKSA and five NOAA (running Kp, GAU-293)");
 });
 
 test("events: Luma's calendar becomes titles, times and public links only; cancelled events dropped", () => {
@@ -257,7 +257,7 @@ test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and n
   assert.equal(ll2.headers.authorization, `Token ${key}`, "trimmed, with LL2's required prefix");
   assert.equal(ll2.redirect, "manual");
   const others = f.requests.filter((r) => !isLl2(r));
-  assert.equal(others.length, 6, "NOAA x5 (running Kp, GAU-293) and Luma");
+  assert.equal(others.length, 8, "NOAA x5 (running Kp, GAU-293), Luma, UKRI and UKSA");
   assert.ok(others.every((r) => !("authorization" in r.headers) && r.redirect === "follow"), "no other upstream sees the key");
 
   // No key, or anything that isn't a plain token: LL2 is called anonymously, as before.
@@ -475,7 +475,7 @@ test("routes: a fresh deploy fetches once in the background, before the first cr
   const res = await worker.fetch(new Request("https://lightbound.space/gauss/"), fresh, ctx); // the landing page reads no feeds
   assert.equal(res.status, 200, "page still serves while data loads");
   await settle();
-  assert.equal(f.calls.length, 7, "a public release: launches, events and five for space weather (running Kp, GAU-293)");
+  assert.equal(f.calls.length, 9, "a public release: launches, events, UKRI, UKSA and five for space weather (running Kp, GAU-293)");
   assert.ok(await readFeed(fresh, "launches"));
 });
 
@@ -528,9 +528,9 @@ test("public release: pages offer pilots and an email route; later plans are in 
   }
   // The landing page's one door: "Sign in with Argo" pointing at the replay, and a line that says so.
   const home = await (await call("/")).text();
-  assert.match(home, /<a class="btn argo radiate" href="\/gauss\/#replay"><img class="sail" src="\/assets\/marks\/argo-mark-colour-dark\.svg"[^>]*>Sign in with Argo<\/a>/);
+  assert.match(home, /<a class="btn argo radiate" href="\/gauss\/storms\/#pick"><img class="sail" src="\/assets\/marks\/argo-mark-colour-dark\.svg"[^>]*>Watch a real storm<\/a>/);
   assert.doesNotMatch(home, /href="\/live"/, "nothing points at a sign-in redirect this release does not carry");
-  assert.match(home, /this button plays a replay of the live view/);
+  assert.match(home, /Sign-in isn&rsquo;t open yet/);
   const open = { ...env, EDU_SALES: "open", SUPPORT_URL: "https://buy.stripe.com/test_00abc123" };
   assert.doesNotMatch(await (await send(open, new Request("https://lightbound.space/education/"))).text(), /\/app\/\?edu=start/, "education stays opening soon");
   assert.doesNotMatch(await (await send(open, new Request("https://lightbound.space/constellation/"))).text(), /Support Constellation/, "no payment links");
@@ -538,7 +538,7 @@ test("public release: pages offer pilots and an email route; later plans are in 
 
 test("public release: health names the release and the deployed commit, and only the feeds it uses", async () => {
   const body = await (await call("/api/health")).json();
-  assert.deepEqual([body.release, body.source, Object.keys(body.feeds)], ["public", null, ["launches", "weather", "events"]]);
+  assert.deepEqual([body.release, body.source, Object.keys(body.feeds)], ["public", null, ["launches", "weather", "events", "ukri", "uksa", "programmes"]], "members' headlines (news) are not a public feed");
   const sha = "6643d5f76bf98468a3c09570401077eb221d6a69";
   assert.equal((await (await send({ ...env, SOURCE_SHA: sha }, new Request("https://lightbound.space/api/health"))).json()).source, sha);
   assert.equal((await (await send({ ...env, SOURCE_SHA: "<script>" }, new Request("https://lightbound.space/api/health"))).json()).source, null);
