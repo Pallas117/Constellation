@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2319,SC2010  # tests: hand a checked condition's exit code to expect; list fixture dirs the test made itself
 # Tests for the VPS kit (scripts/ops/vps). Nothing here installs, enrols or touches a network:
 # bootstrap.sh and confirm-peer.sh are run with --dry-run or with bad input, and the unit files
 # and scripts are checked as text.
@@ -199,7 +200,7 @@ expect "migrate restore moves what it replaces aside as .before-migrate-<UTC>, n
 node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(a.map(d=>d.name).join(",")==="judith,vps"?0:1)' "$L/mesh/devices.json" \
   && [[ "$out" == *'kept this VPS'* ]]
 expect "migrate restore keeps the VPS's own device vps (only that entry) when the incoming store lacks it" $?
-[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(ls -A "$L" | grep '^\.migrate\.')" ] \
+[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(find "$L" -maxdepth 1 -name '.migrate.*')" ] \
   && [ -z "$(find "$L" -mindepth 1 -type f -perm +077 2>/dev/null || find "$L" -mindepth 1 -type f -perm /077)" ] && [ -z "$(find "$L" -mindepth 1 -type d -perm +077 2>/dev/null || find "$L" -mindepth 1 -type d -perm /077)" ]
 expect "migrate restore stops and starts the hub (and the relay it stopped), wipes scratch, files 0600 and dirs 0700" $?
 [[ "$out" != *NOTPRINTEDSECRET* && "$out" != *a@example.invalid* ]]; expect "migrate restore never prints hub.env secrets or store contents" $?

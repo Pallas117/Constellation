@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2319,SC2010  # tests: hand a checked condition's exit code to expect; list fixture dirs the test made itself
 # Tests for the Talos kit (scripts/ops/talos). bootstrap.sh runs for real against a fake machine:
 # HOME is a temp dir, /proc, /sys and /etc come from a fake root, and tailscale, sudo, systemctl,
 # go, uname, nproc and id (and, for --profile ops, ss, sshd, apt-get, dpkg-query, powerprofilesctl,

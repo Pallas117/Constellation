@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2319,SC2010  # tests: hand a checked condition's exit code to expect; list fixture dirs the test made itself
 # Tests for scripts/ops/backup-all.sh and scripts/ops/backup-receive.sh (GAU-301 L4) on throwaway stores:
 # no real data, no network, nothing installed. ssh is a stub that runs the receiver locally the way a
 # forced-command authorized_keys entry would. With age installed the round trip uses real age keys;
@@ -18,7 +19,7 @@ expect() { # expect <name> <condition-exit-code>
 }
 if stat -c %a / >/dev/null 2>&1; then f_mode() { stat -c %a "$1"; }; else f_mode() { stat -f %Lp "$1"; }; fi
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-CANARY=CANARY-PLAINTEXT-7731
+CANARY='CANARY-PLAINTEXT-7731'
 
 mkdir -p "$T/bin" "$T/home" "$T/tmp" "$T/conf" "$T/remote" "$T/keys"
 # --- age: real if installed, else a stand-in ---
