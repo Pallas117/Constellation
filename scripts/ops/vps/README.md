@@ -55,7 +55,7 @@ sudo bash /opt/gauss/src/scripts/ops/vps/bootstrap.sh --dry-run     # read what 
 sudo bash /opt/gauss/src/scripts/ops/vps/bootstrap.sh               # Enter at the key prompt, send Josh the login URL
 ```
 
-It joins the tailnet as `gauss-hub`, installs Node 26.13.0 (pinned in [`node-version`](node-version), as on Judith) and Go (checked against nodejs.org's `SHASUMS256.txt` and go.dev's sha256), hands a root-owned clone to `gauss` and deepens a shallow one, builds the web app (same-origin) and Argo, writes `/etc/gauss/hub.env` (secrets generated there, data paths under `/var/lib/gauss`, passkeys for the tailnet name), starts the hub on 127.0.0.1, runs `tailscale serve`, enrols Argo as device `vps`, and **last** turns the firewall on (deny incoming except `tailscale0`). It prints the VPS's own key fingerprint; write it down. It is safe to re-run (for example after enabling HTTPS certificates); a re-run adds any setting an older `hub.env` lacks and never changes a line it has.
+It joins the tailnet as `gauss-hub`, installs Node 26.15.0 (pinned in [`node-version`](node-version); Judith should run the same version) and Go (checked against nodejs.org's `SHASUMS256.txt` and go.dev's sha256), hands a root-owned clone to `gauss` and deepens a shallow one, builds the web app (same-origin) and Argo, writes `/etc/gauss/hub.env` (secrets generated there, data paths under `/var/lib/gauss`, passkeys for the tailnet name), starts the hub on 127.0.0.1, runs `tailscale serve`, enrols Argo as device `vps`, and **last** turns the firewall on (deny incoming except `tailscale0`). It prints the VPS's own key fingerprint; write it down. It is safe to re-run (for example after enabling HTTPS certificates); a re-run adds any setting an older `hub.env` lacks and never changes a line it has.
 
 **D. Close the public door at Oracle too.** From now on SSH over the tailnet (`ssh <user>@gauss-hub`). Once that works, delete the public port 22 ingress rule from the VCN security list (defence in depth: `ufw` is not the only wall). Check from a machine **outside** your tailnet: `nc -vz -w 3 <public-ip> 22 443 3001` must time out on all three. (Oracle's Ubuntu images ship their own iptables rules; how they combine with `ufw` is UNVERIFIED, which is why this outside check matters.)
 
@@ -180,3 +180,13 @@ on Judith stops Judith's own tailnet share.
 **Rollback** (any time): on Judith `scripts/ops/gauss-services.sh start` (its data was never touched), and `argo enroll` back to
 Judith's URL if step 9 ran. Accounts created on the hub after cutover are not on Judith: say so before rolling back. On the hub,
 `restore` moved anything it replaced aside as `<name>.before-migrate-<time>` and never deleted it.
+
+## 10. Read-only access for diagnosis (gauss-ro, GAU-295)
+
+One SSH key that can only read the hub's state, so a check doesn't need its administrator at the keyboard.
+
+- **What it can run** (`readonly/gauss-ro-cmd`, a forced command): `status`, `logs [1-2000]` (the hub's and the relay's own units), `health`, `connectivity`, `version`, `disk`, `mem`, `egress` (ICMP and HTTPS from the droplet itself). Anything else is refused before a program runs. Each request is logged with the tag `gauss-ro`.
+- **Limits:** the key is accepted only from tailnet addresses (`from=`), with `restrict` (no terminal, forwarding or agent). The account is locked. Its `authorized_keys` belongs to root, so the account can't change it. Its only sudo rule is the bounded log reader `gauss-ro-logs`. The kit never edits `sshd_config` or the firewall.
+- **Install** (an administrator, on the hub, after `git pull`): `sudo bash /opt/gauss/src/scripts/ops/vps/readonly-access.sh install '<ssh-ed25519 public key line>'`. It prints the host key fingerprint: send it to Josh, so the client's pinned key can be checked against it. If sshd has an `AllowUsers` line, the script says so; add `gauss-ro` there by hand.
+- **Check / undo:** `sudo bash .../readonly-access.sh check`, or `... remove` (deletes the account, the helpers and the sudoers rule).
+- **Try it first:** `bash .../readonly-access.sh --dry-run install '<key>'` prints the plan without root.

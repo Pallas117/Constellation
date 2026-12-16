@@ -1,0 +1,69 @@
+{
+ "note": "Hashes recorded from real trust:ingest runs, read by make_replay.mjs. run2: the sample log again. changed: the same log with the first confidence 0.94 -> 0.95. orin: backend/trust/fixtures/jetson-orin-inferences.jsonl.",
+ "run2": {
+  "logSha256": "90dfc3c49e87bdd5d501c1e584ab0e431144c4fe9387d354ecf19f152bc68334",
+  "packHash": "d3cc046c0d9ff6a3520431c256af5ce8e2701bb7c3649121521c6199cca5cf59",
+  "links": [
+   "26423c6f231df00d645a37eb79692998908e81ccb23055583d1a536116450cdd",
+   "48488f1f1f535948a8ed32ed8cbf695b57c3fefbb851f70ffef6503a0a7e47bc",
+   "c489496b7cb5f2d4463737e0508075a0088f973f686c1ceefd8490ec8d7e4a3a",
+   "74c577c11dc9ae8136598ceee25b0a7de3462b1effe83b7fe50ee35432f231f4",
+   "cba2390e25c35a0f6b79983d37d036ada3b953f7e9a448b1cf35b76bf773bc68"
+  ]
+ },
+ "changed": {
+  "logSha256": "a0f788774b96ca898086cc82afa59fe1bb5b3e59f061121dd2db3c8acce7145f",
+  "packHash": "72a113d8840ea592a10ca4cb21bb08224c595f0bb7f88f50de4c3452113e86fb",
+  "links": [
+   "b1d07ee9ce798818618ad4100c35fd0e2c7caacb2a77d53578cde4c2639c293d",
+   "0c2971a91e8c70c60a319b44a5eea826cb9b51607b8d2f1a13b5eb787fb76e82",
+   "386803822634ae119e994ff3bd9ef7f7731afe141998f25f2172e95f36b4d805",
+   "e079ccecda810602bf5afd33255c683a2f04ad5036af511ed66a2e4cf77d124a",
+   "ef7ea3592150fd2c84d8597c2f0ea53cae4a654012f920bd2f294acb29739883"
+  ]
+ },
+ "orin": {
+  "logSha256": "a1bf222ab4d1c30e8daf67527d6c75defcccdae3454276017ea641f35302a2ac",
+  "packHash": "d0d9c53613cf671b2910d3ecc8120f87a346cd6990d30cdd34d036efb98f6d47",
+  "links": [
+   "ad611fe0f591a7fc158180c1491838796ee3d339453689e15aecd7f754f588e1",
+   "3c49132780a8c732057330ec60a18f21d317ce3b22c7b5c3f5f9ab524ed7ebb4",
+   "0495343d81c49c29b26d7992f165d7d1848b30610a8cd68ce567e7655c670716",
+   "1faa12c16cc4fb7b0a50a2666f1d77f645b1864f1aa09df226752f01bccca333"
+  ],
+  "commit": "e5c4e1323bfeef0d92cea563d43955265727bd3b",
+  "rows": 8,
+  "accepted": 4,
+  "verdicts": {
+   "consistent": 4,
+   "degraded-context": 0,
+   "unknown": 0
+  },
+  "rejected": [
+   {
+    "row": 4,
+    "errors": [
+     "duplicate of row 1 (same spacecraft, model, engine and time)"
+    ]
+   },
+   {
+    "row": 5,
+    "errors": [
+     "device \"Jetson Thor\" is not in the mapping's processorProfiles table"
+    ]
+   },
+   {
+    "row": 6,
+    "errors": [
+     "modelArtifact: sha256 must be 64 hex characters"
+    ]
+   },
+   {
+    "row": 7,
+    "errors": [
+     "modelArtifact: format must be one of onnx, tensorrt, other"
+    ]
+   }
+  ]
+ }
+}

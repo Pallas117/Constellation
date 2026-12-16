@@ -149,11 +149,24 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
 
 1. Admin creates the organisation: `npm run org -- create "<organisation name>" pilot` (prints its
    id; `npm run org -- list` shows all).
+   Then set its last day: `npm run org -- end-date <org-id> <YYYY-MM-DD>`. No customer log can be stored
+   until this is set, and stored logs and results are deleted 30 days after it.
 2. Each person signs in once, then the admin adds them: `npm run org -- add-member <org-id> <email>`.
 3. A member creates a key in the web app at `/account/api`, or with `POST /api/orgs/{orgId}/keys`.
+   Every key needs an expiry (`expiresInDays`, 1 to 365) and at least one scope: `data:read` (space
+   weather) or `records:read` (trust records). Give each system its own key with only what it uses.
+   `records:read` is not read-only: each call also writes the issued-record rows that are metered.
    The key is shown once; Gauss keeps only its SHA-256. Put it in your secret manager.
+   Keys made before expiry existed keep working with both scopes; replace and revoke them when you can.
 4. Calls send `Authorization: Bearer gk_…`. Revoke a key in the same page or with
    `DELETE /api/orgs/{orgId}/keys/{keyId}`; it stops working at once.
+   An expired or revoked key gets 401; a key without the route's scope gets 403.
+
+Stored customer logs and results sit in one private folder per organisation (`ORG_DATA_ROOT`, by default
+`orgs/` beside the commerce database; at most 1 MB a file, 200 MB and 500 uploads an organisation).
+`npm run org -- export-data <org-id> <new folder>` copies them out for the customer, and
+`npm run org -- delete-data <org-id> "<name>"` deletes them at once. Both are recorded (counts only).
+Billing records are kept. The nightly backup does not include this folder yet.
 
 Metering, as the code does it: every successful (`status < 400`) `/api/v1` call is counted per UTC
 day, key and route (`GET /api/orgs/{orgId}/usage`, or `npm run org -- usage <org-id> [YYYY-MM]`).
@@ -285,7 +298,8 @@ Never run `git clean -x` in the checkout: it deletes `.auth.db` and `.env`.
 The commerce database adds missing tables itself at start (`backend/commerce/store.ts`); no other
 migration step exists today. To roll back, check out the previous tag and repeat steps 3-6; if
 the new version already wrote to the databases, restore the pre-upgrade backup (anything written
-since is lost).
+since is lost). While rolled back to a release from before key expiry (GAU-296), do not create API keys:
+that release makes keys with no expiry and both read scopes.
 
 ## 10. Troubleshooting
 

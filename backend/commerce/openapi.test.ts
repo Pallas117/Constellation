@@ -10,9 +10,11 @@ import { EnvironmentHistory } from "../trust/environment.js";
 import { PROFILE_LIBRARY_VERSION, PROFILES } from "../trust/profiles.js";
 import { buildTrustRecord, MAX_OUTPUT_BYTES, TRUST_RECORD_SCHEMA } from "../trust/record.js";
 import { upsetRiskField } from "../trust/upset.js";
+import { GRANTABLE_SCOPES, KEY_SCOPES, MAX_KEY_DAYS, scopeFor } from "./key-scopes.js";
 import { PLANS } from "./plans.js";
 import { createDataApiRouter, createOrgRouter, MAX_TRUST_BATCH, type DataProvider } from "./routers.js";
 import { CommerceStore } from "./store.js";
+import { ALL_SCOPES } from "./test-keys.js";
 
 // GAU-194, GAU-68: docs/api/openapi.json must describe exactly the pilot routes: everything the
 // /api/v1 data router and the /api/orgs router serve, plus the app-level routes listed below.
@@ -97,9 +99,10 @@ test("openapi: each operation states the access the code enforces, and its error
     if (path.startsWith("/api/v1/")) {
       // Organisation keys, mounted before session auth, so outside the RBAC table.
       assert.equal(access, "api-key", name);
+      assert.equal(op["x-gauss-scope"], scopeFor(method.toUpperCase(), path.slice("/api/v1".length)), `${name} states the scope the code enforces`);
       assert.equal(op.security, undefined, `${name} must not override the API-key requirement`);
       assert.equal(accessFor(method, path.slice("/api".length)), undefined, `${name} is not a session route in backend/rbac.ts`);
-      for (const status of ["200", "400", "401", "403", "429"]) assert.ok(op.responses[status], `${name} documents ${status}`);
+      for (const status of ["200", "400", "401", "403", "429", "503"]) assert.ok(op.responses[status], `${name} documents ${status}`);
     } else if (access === "public") {
       assert.deepEqual(op.security, [], `${name} needs no credentials`);
       assert.ok(String(op["x-public-reason"] ?? "").length > 20, `${name} says why it is public`);
@@ -187,9 +190,12 @@ test("openapi: organisation, key and usage schemas match the store and plans", (
 
   const store = new CommerceStore(":memory:");
   const org = store.createOrg("Spec Org", "pilot");
-  const { key, info } = store.createKey(org.id, "ci", "user-1");
+  const { key, info } = store.createKey(org.id, "ci", "user-1", ALL_SCOPES);
   store.recordUse(info.id, "GET /api/v1/data/sources/status", new Date("2026-01-01T00:00:00.000Z"));
   const [row] = store.usage(org.id, "2026-01-01", "2026-01-01");
+  assert.deepEqual(schemas.KeyScope.enum, [...KEY_SCOPES]);
+  assert.deepEqual(schemas.GrantableKeyScope.enum, [...GRANTABLE_SCOPES]);
+  assert.equal(schemas.CreateKeyRequest.properties.expiresInDays.maximum, MAX_KEY_DAYS);
   assert.deepEqual([...schemas.Org.required].sort(), keys(org));
   assert.deepEqual([...schemas.ApiKeyInfo.required].sort(), keys(info));
   assert.deepEqual([...schemas.ApiKeyInfo.required].sort(), keys(store.listKeys(org.id)[0]));

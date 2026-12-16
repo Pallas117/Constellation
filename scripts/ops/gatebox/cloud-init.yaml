@@ -14,8 +14,8 @@ users:
   - name: gate
     shell: /bin/bash
     lock_passwd: true
-    ssh_authorized_keys:
-      - 'command="/usr/local/bin/gauss-gate-run",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDvjuRN/RphHGZOpc8w7dIKNPRK4Bg2zMVLXyRWBdA3C gauss-gatebox@judith'
+    # No ssh_authorized_keys here: they would land in ~gate/.ssh, which the gate user (it runs PR code) can edit.
+    # The key is in /etc/ssh/authorized_keys/gate below, root-owned, and sshd reads only that file for gate (VC-012).
 
 write_files:
   # Security updates install by themselves, but the box never reboots by itself (Josh, 1 Dec 2026): a
@@ -28,6 +28,20 @@ write_files:
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin no
+      PermitUserRC no
+  # VC-012 (12 Dec 2026): the gate key, restricted to the forced command, in a file only root can change. Other
+  # users (the image's admin user) keep ~/.ssh/authorized_keys; only gate is pointed here, in its own Match file
+  # (99-, read last, so no setting after it is caught by the Match).
+  - path: /etc/ssh/authorized_keys/gate
+    owner: root:root
+    permissions: '0644'
+    content: |
+      restrict,command="/usr/local/bin/gauss-gate-run" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDvjuRN/RphHGZOpc8w7dIKNPRK4Bg2zMVLXyRWBdA3C gauss-gatebox@judith
+  - path: /etc/ssh/sshd_config.d/99-gauss-gate.conf
+    content: |
+      Match User gate
+        AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+        PermitUserRC no
   # Same as scripts/ops/gatebox/gauss-gate-run (the ops tests check it); update both.
   - path: /usr/local/bin/gauss-gate-run
     permissions: '0755'
@@ -118,12 +132,15 @@ write_files:
         local id=$1 sha=$2 opt=$3 d=$JOBS/$1 mirror=$GH/mirror/${REPO//\//_}.git url try rc orc=- frc start miss tree
         url=${ORIGIN_URL:-https://github.com/$REPO.git}
         for try in 1 2 3; do
-          { [ -d "$mirror" ] || git clone -q --mirror "$url" "$mirror"; } &&
-            git -C "$mirror" fetch -q origin "+refs/heads/*:refs/heads/*" "+refs/pull/*/head:refs/pull/*/head" && break
+          { [ -d "$mirror" ] || git clone -q --bare "$url" "$mirror"; } &&
+            git -C "$mirror" fetch -q origin "+refs/heads/*:refs/heads/*" && break # VC-003: branches only, no refs/pull
           [ "$try" = 3 ] && { echo "fetch failed after 3 tries"; return 69; }
           echo "fetch failed (try $try of 3); again in $(( (try == 1 ? 10 : 30) * NAP )) s"; sleep $(( (try == 1 ? 10 : 30) * NAP ))
         done
-        git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "sha not on GitHub: $sha"; return 65; }
+        # VC-003 (12 Dec 2026): only a commit on a branch of the repo is gated, never one only a fork's refs/pull/N/head
+        # reaches. Reachability, not cat-file: a mirror made by v4 before this still holds refs/pull objects.
+        git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null && [ -n "$(git -C "$mirror" for-each-ref --contains "$sha" --count=1 --format=x refs/heads 2>/dev/null)" ] \
+          || { echo "sha not on GitHub: $sha"; return 65; }
         # Private job dirs: the caller's umask can be 002 (group-writable), which made swc 1.16 refuse to load from
         # TMPDIR and let any group member write into it. 0700 on tmp, and nothing else is created group/other-writable.
         rm -rf "$d/work" "$d/tmp"; (umask 077; mkdir -p "$d/work" "$d/tmp") && chmod 700 "$d/tmp" || return 70
@@ -131,24 +148,37 @@ write_files:
         git -C "$mirror" archive "$sha" | tar -x -C "$d/work" || return 70
         cd "$d/work" || return 70
         echo "gates on $REPO@$sha ($(nproc) cpu, $(free -g | awk '/Mem/{print $2}') GB, node $(node -v 2>/dev/null)) [$VERSION job $id]"
-        RAN=1; start=$SECONDS; rc=0
+        RAN=1; start=$SECONDS; rc=0; opid=""; oskip=""
+        if [ "$opt" = ops ] || [ "$opt" = full ]; then
+          # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
+          # It starts now and runs while the gates do (15 Dec 2026: 283 s of ops waited for 132 s of gates), in its own
+          # checkout beside the work tree, never inside it (the linter reads the whole work tree). Its output is kept
+          # apart and printed after the gates line, so the log and the result lines read as before.
+          miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
+          if [ -n "$miss" ]; then oskip="ops skipped: no$miss"; else
+            rm -rf "$d/ops" "$d/ops.log"
+            ( ostart=$SECONDS; o=0
+              if git clone -q --shared --no-checkout "$mirror" "$d/ops" && git -C "$d/ops" checkout -q --detach "$sha"; then
+                (cd "$d/ops" && GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ops) || o=$?
+              else o=70; fi
+              echo "ops rc=$o in $((SECONDS - ostart)) s on $sha" ) >"$d/ops.log" 2>&1 9>&- &
+            opid=$!
+          fi
+        fi
         # timeout signals its whole process group, so test runners started by npm stop too.
         # GAUSS_GATE_JOB tags every process the gate commands start, so reap_strays can find ones that escaped the
         # process group (setsid/daemonised); 9>&- keeps the heavy lock out of them (review of 017dcf8, 2 Dec 2026).
         GAUSS_GATE_JOB=$id timeout -k 30 "$JOB_S" bash -c 'npm ci --no-audit --no-fund && npm test && npm run quality:full && npm run build' 9>&- || rc=$?
         if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then rc=124; echo "gates rc=124 in $((SECONDS - start)) s on $sha (time limit ${JOB_S} s)"
         else echo "gates rc=$rc in $((SECONDS - start)) s on $sha"; fi
-        if [ "$rc" = 0 ] && { [ "$opt" = ops ] || [ "$opt" = full ]; }; then
-          # test:ops is bash with macOS tools (plutil, BSD stat/date) plus the Argo Go short suite, in a git checkout.
-          miss=""; for t in bash git go plutil timeout npm; do command -v "$t" >/dev/null 2>&1 || miss+=" $t"; done
-          if [ -n "$miss" ]; then echo "ops skipped: no$miss"; else
-            start=$SECONDS; orc=0
-            if git clone -q --shared --no-checkout "$mirror" "$d/work/.ops" && git -C "$d/work/.ops" checkout -q --detach "$sha"; then
-              (cd "$d/work/.ops" && GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ops 9>&-) || orc=$?
-            else orc=70; fi
-            echo "ops rc=$orc in $((SECONDS - start)) s on $sha"
+        if [ -n "$opid" ]; then
+          if [ "$rc" = 0 ]; then
+            wait "$opid"; cat "$d/ops.log"
+            orc=$(sed -n 's/^ops rc=\([0-9]*\) in .*/\1/p' "$d/ops.log" | tail -1); orc=${orc:-70}
+          else # the gates failed: their result stands, so stop the ops run (timeout passes the signal to its group)
+            pkill -TERM -P "$opid" 2>/dev/null; kill "$opid" 2>/dev/null; wait "$opid" 2>/dev/null
           fi
-        fi
+        elif [ -n "$oskip" ] && [ "$rc" = 0 ]; then echo "$oskip"; fi
         if [ "$rc" = 0 ] && [ "$opt" = full ]; then
           # v4 full: the rest of what a deploy record needs, in the ops checkout (the VCRM reads the UI JUnit there).
           tree=$(git -C "$mirror" rev-parse "$sha^{tree}" 2>/dev/null)
@@ -156,7 +186,10 @@ write_files:
           elif [ ! -d "$PW_DIR" ] || [ -w "$PW_DIR" ]; then echo "full skipped: no read-only browser dir at $PW_DIR"
           else
             start=$SECONDS; frc=0
-            (cd "$d/work/.ops" && export PLAYWRIGHT_BROWSERS_PATH=$PW_DIR PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 &&
+            # The ops checkout sits beside the work tree (not inside it, since #437), so Node can't find the packages
+            # the gates installed by walking up: link them in (review of #437, 16 Dec 2026). No second npm ci.
+            [ -e "$d/ops/node_modules" ] || ln -s ../work/node_modules "$d/ops/node_modules"
+            (cd "$d/ops" && export PLAYWRIGHT_BROWSERS_PATH=$PW_DIR PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 &&
               GAUSS_GATE_JOB=$id timeout -k 30 900 npm run test:ui:gate 9>&- &&
               GAUSS_GATE_JOB=$id timeout -k 30 1800 npm run verify 9>&-) || frc=$?
             echo "full rc=$frc in $((SECONDS - start)) s on $sha tree=$tree"
@@ -198,7 +231,7 @@ write_files:
           else
             echo "busy: another gate job held the lock for $LOCK_WAIT_S s"; RAN=0; rc=75
           fi
-          cd "$d" || true; rm -rf "$d/work" "$d/tmp"
+          cd "$d" || true; rm -rf "$d/work" "$d/tmp" "$d/ops" "$d/ops.log"
           echo "[gauss-gate-run $VERSION] job $id ended rc=$rc $(date -u +%FT%TZ)"
           put "$d/.exit" "$rc $RAN"
         } 2>&1 | cap_log >>"$d/log"
@@ -250,7 +283,7 @@ write_files:
             fi ;;
           lost)
             r=$(get "$d/restarts"); r=${r:-0}
-            rm -rf "$d/work" "$d/tmp"
+            rm -rf "$d/work" "$d/tmp" "$d/ops" "$d/ops.log"
             if [ "$r" -ge "$MAX_RESTARTS" ]; then
               echo "[gauss-gate-run] job $id lost again $(date -u +%FT%TZ) (no runner); work tree removed; giving up" >>"$d/log"
               put "$d/rc" 75; put "$d/state" gaveup

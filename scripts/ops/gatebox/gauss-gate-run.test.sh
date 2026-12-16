@@ -20,11 +20,11 @@ git init -q --bare "$T/origin.git"; git init -q "$T/src"
 A=$(git -C "$T/src" rev-parse HEAD)
 (cd "$T/src" && echo b >f && git commit -qam b && git push -q "$T/origin.git" HEAD:refs/heads/main)
 B=$(git -C "$T/src" rev-parse HEAD)
-export STUBLOG=$T/npm.log MODEFILE=$T/mode; : >"$STUBLOG"
+export STUBLOG=$T/npm.log MODEFILE=$T/mode OPSSLEEP=$T/opssleep; : >"$STUBLOG"
 cat >"$T/bin/npm" <<'EOF'
 #!/bin/bash
 id=$(basename "$(dirname "$PWD")")
-echo "$(date +%s%N) $id start $*" >>"$STUBLOG"
+echo "$(date +%s%N) $id start $* @$PWD" >>"$STUBLOG"
 echo "tmpmode $(stat -c %a "$TMPDIR" 2>/dev/null) $(stat -c %a "$PWD" 2>/dev/null)" >>"$STUBLOG"
 mode=$(cat "$MODEFILE" 2>/dev/null || echo pass); rc=0
 if [ "$1" = test ]; then
@@ -37,7 +37,15 @@ if [ "$1" = test ]; then
   esac
 fi
 [ "$1 $2" = "run test:ops" ] && [ "$mode" = opsfail ] && rc=1
+[ "$1 $2" = "run test:ops" ] && [ -s "$OPSSLEEP" ] && sleep "$(cat "$OPSSLEEP")"
 [ "$1 $2" = "run test:ui:gate" ] && [ "$mode" = uifail ] && rc=1
+# 16 Dec (review of #437): the UI gate and the VCRM need the packages npm ci installed; Node finds node_modules in the
+# folder or a parent, so a checkout with neither can't run them (playwright: not found, rc 127).
+[ "$1" = ci ] && mkdir -p node_modules
+if [ "$1 $2" = "run test:ui:gate" ] || [ "$1 $2" = "run verify" ]; then
+  p=$PWD; while [ ! -d "$p/node_modules" ] && [ "$p" != / ]; do p=$(dirname "$p"); done
+  [ -d "$p/node_modules" ] || { echo "sh: 1: playwright: not found"; echo "$(date +%s%N) $id end $* (127)" >>"$STUBLOG"; exit 127; }
+fi
 echo "$(date +%s%N) $id end $*" >>"$STUBLOG"
 exit $rc
 EOF
@@ -210,6 +218,44 @@ mode pass
 H2=$(newc h); : >"$STUBLOG"; (umask 002; gr $R "$H2" >/dev/null 2>&1)
 modes=$(grep -m1 '^tmpmode ' "$STUBLOG")
 [ "${modes%% *}" = tmpmode ] && [ "$(echo "$modes" | awk '{print $2}')" = 700 ]; expect "T17 the job's TMPDIR is mode 0700 under umask 002 ($modes)" $?
+
+# T18 (VC-003, 12 Dec 2026): only commits on a branch of the repo are gated. A commit reachable only from
+# refs/pull/N/head (a fork's PR) is "not on GitHub" (65), even when an older mirror already holds that ref;
+# a same-repo PR head (a branch) still runs.
+side() { # side <word> <ref>: a commit on top of the source's HEAD, pushed only to <ref>; the source goes back
+  local base c; base=$(git -C "$T/src" rev-parse HEAD)
+  c=$(cd "$T/src" && echo "$1" >f && git commit -qam "$1" && git rev-parse HEAD) && git -C "$T/src" push -q "$T/origin.git" "$c:$2"
+  git -C "$T/src" reset -q --hard "$base"; echo "$c"
+}
+P=$(side fork-only refs/pull/7/head)
+: >"$STUBLOG"; gr $R "$P" >"$T/o18" 2>&1; rc=$?
+[ "$rc" = 65 ] && grep -q "^sha not on GitHub: $P\$" "$T/o18" && ! grep -q " start ci" "$STUBLOG"; expect "T18 a commit only on refs/pull/7/head: rc 65, nothing run (rc=$rc)" $?
+M=$H/mirror/Pallas117_Constellation.git; git -C "$M" fetch -q origin "+refs/pull/7/head:refs/pull/7/head" 2>/dev/null
+: >"$STUBLOG"; gr $R "$P" run=18181818 >"$T/o18b" 2>&1; rc=$?
+[ "$rc" = 65 ] && ! grep -q " start ci" "$STUBLOG"; expect "T18 an old mirror that already holds refs/pull/7/head: still rc 65 (rc=$rc)" $?
+S=$(side samerepo refs/heads/samerepo)
+gr $R "$S" >"$T/o18c" 2>&1; rc=$?; [ "$rc" = 0 ] && grep -q "^gates rc=0 in .* s on $S\$" "$T/o18c"; expect "T18 a same-repo PR branch head still runs (rc=$rc)" $?
+
+# T19 (15 Dec 2026, train speed): the ops tests run WHILE the gates do, in their own checkout beside the work
+# tree (never inside it, where the linter would read it); the result lines are unchanged; a gate failure stops them.
+I=$(newc i); : >"$STUBLOG"; mode "slow 3"; echo 2 >"$OPSSLEEP"; t0=$SECONDS
+gr $R "$I" ops >"$T/o19" 2>&1; rc=$?; el=$((SECONDS - t0))
+ops_start=$(awk '/ start run test:ops /{print $1; exit}' "$STUBLOG"); test_end=$(awk '/ end test/{print $1; exit}' "$STUBLOG")
+[ "$rc" = 0 ] && grep -q "^gates rc=0 " "$T/o19" && grep -q "^ops rc=0 in .* s on $I\$" "$T/o19" \
+  && [ -n "$ops_start" ] && [ -n "$test_end" ] && [ "$ops_start" -lt "$test_end" ]
+# No wall-clock bound: on a busy gatebox (16 Dec, load 5) the job took 6 s and failed "< 5 s"; the start order proves it.
+expect "T19 ops runs alongside the gates: it starts before npm test ends (${el} s)" $?
+opsdir=$(grep -m1 ' start run test:ops ' "$STUBLOG" | sed 's/.* @//')
+[ -n "$opsdir" ] && [[ "$opsdir" != */work/* ]] && [[ "$opsdir" != */work ]]
+expect "T19 the ops checkout is not inside the gates' work tree ($opsdir)" $?
+# A sleep length no other process uses (16 Dec: a bare "sleep 20" matched other commands of the same user, and on a
+# busy box a killed sleep can take a moment to be reaped, so allow up to 3 s for it to go).
+J=$(newc j); : >"$STUBLOG"; mode fail; OPSS=20.$((RANDOM % 900 + 100)); echo "$OPSS" >"$OPSSLEEP"; t0=$SECONDS
+gr $R "$J" ops >"$T/o19b" 2>&1; rc=$?; el=$((SECONDS - t0))
+left=1; for _ in 1 2 3 4 5 6; do pgrep -u "$(id -u)" -fx "sleep $OPSS" >/dev/null || { left=0; break; }; sleep 0.5; done
+[ "$rc" = 1 ] && grep -q "^gates rc=1 " "$T/o19b" && ! grep -q "^ops rc=" "$T/o19b" && [ "$el" -lt 15 ] && [ "$left" = 0 ]
+expect "T19 a gate failure stops the ops run: no ops line, nothing left running, no wait for it (${el} s)" $?
+: >"$OPSSLEEP"; mode pass
 
 echo "gauss-gate-run: $pass passed, $fail failed"
 [ "$fail" = 0 ]

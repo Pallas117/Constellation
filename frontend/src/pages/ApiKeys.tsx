@@ -5,14 +5,24 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PilotRequestDialog } from "@/components/PilotRequestDialog";
-import { BACKEND_URL, commerceApi, type Org, type Usage } from "@/lib/api/commerce";
+import { BACKEND_URL, commerceApi, type KeyScope, type Org, type Usage } from "@/lib/api/commerce";
+import { useNow } from "@/hooks/useNow";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ConfirmButton } from "@/components/ui/confirm-button";
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "—");
 
+// ingest:write joins this list when log upload ships (GAU-298); no route uses it yet.
+const SCOPES: ReadonlyArray<{ id: KeyScope; label: string }> = [
+  { id: "data:read", label: "Read space weather" },
+  { id: "records:read", label: "Score inferences (trust records)" },
+];
+const LIFETIMES = [30, 90, 180, 365];
+
 function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
   const [name, setName] = useState("");
+  const [days, setDays] = useState(90);
+  const [scopes, setScopes] = useState<KeyScope[]>(["data:read"]);
   const [issued, setIssued] = useState<string | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +36,7 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
     setError(null);
     setCreating(true);
     try {
-      const { key } = await commerceApi.createKey(org.id, name.trim() || "API key");
+      const { key } = await commerceApi.createKey(org.id, { name: name.trim() || "API key", expiresInDays: days, scopes });
       setIssued(key);
       setName("");
       onChange();
@@ -49,7 +59,9 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
 
   const byEndpoint = new Map<string, number>();
   for (const r of usage?.rows ?? []) byEndpoint.set(r.endpoint, (byEndpoint.get(r.endpoint) ?? 0) + r.count);
-  const active = org.keys.filter((k) => !k.revokedAt);
+  const now = useNow(60_000);
+  const expired = (k: Org["keys"][number]) => k.expiresAt !== null && Date.parse(k.expiresAt) <= now;
+  const active = org.keys.filter((k) => !k.revokedAt && !expired(k));
 
   return (
     <Card className="min-w-0">
@@ -84,7 +96,9 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
                 <tr>
                   <th className="py-2 pr-4">Name</th>
                   <th className="py-2 pr-4">Key</th>
+                  <th className="py-2 pr-4">Can</th>
                   <th className="py-2 pr-4">Created</th>
+                  <th className="py-2 pr-4">Expires</th>
                   <th className="py-2 pr-4">Last used</th>
                   <th className="py-2" />
                 </tr>
@@ -94,11 +108,15 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
                   <tr key={k.id} className="border-t border-border/60">
                     <td className="py-2 pr-4">{k.name}</td>
                     <td className="py-2 pr-4 font-mono text-xs">{k.prefix}_…</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{k.scopes.join(", ")}</td>
                     <td className="py-2 pr-4 text-muted-foreground">{fmt(k.createdAt)}</td>
+                    <td className="py-2 pr-4 text-muted-foreground">{k.expiresAt ? fmt(k.expiresAt) : "Never"}</td>
                     <td className="py-2 pr-4 text-muted-foreground">{fmt(k.lastUsedAt)}</td>
                     <td className="py-2 text-right">
                       {k.revokedAt ? (
                         <Badge variant="outline">Revoked</Badge>
+                      ) : expired(k) ? (
+                        <Badge variant="outline">Expired</Badge>
                       ) : (
                         <ConfirmButton size="sm" variant="ghost" label="Revoke" confirmLabel="Revoke key?" pendingLabel="Revoking…" onConfirm={() => revoke(k.id)} />
                       )}
@@ -115,8 +133,32 @@ function OrgKeys({ org, onChange }: { org: Org; onChange: () => void }) {
             <p className="text-sm font-medium">Create a key</p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <Input placeholder="what it's for, e.g. ground-station ingest" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-              <Button onClick={() => void create()} disabled={creating}>{creating ? "Creating…" : "Create key"}</Button>
+              <select
+                aria-label="Key expires after"
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+                value={days}
+                onChange={(e) => setDays(Number(e.target.value))}
+              >
+                {LIFETIMES.map((d) => (
+                  <option key={d} value={d}>{`Expires in ${d} days`}</option>
+                ))}
+              </select>
+              <Button onClick={() => void create()} disabled={creating || scopes.length === 0}>{creating ? "Creating…" : "Create key"}</Button>
             </div>
+            <fieldset className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground">
+              <legend className="sr-only">What the key can do</legend>
+              {SCOPES.map(({ id, label }) => (
+                <label key={id} className="flex min-h-6 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4"
+                    checked={scopes.includes(id)}
+                    onChange={(e) => setScopes((s) => (e.target.checked ? [...s, id] : s.filter((x) => x !== id)))}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
             {issued && (
               <div className="space-y-2 rounded-md border border-primary/40 p-3 text-sm">
                 <p>This key is shown once. Store it in your secret manager; Gauss keeps only a hash.</p>

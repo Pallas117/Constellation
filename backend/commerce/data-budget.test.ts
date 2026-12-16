@@ -7,6 +7,7 @@ import express from "express";
 import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import { createDataApiRouter, type DataProvider } from "./routers.js";
 import { CommerceStore } from "./store.js";
+import { ALL_SCOPES } from "./test-keys.js";
 
 // A point shaped like the live feed's (~3.5 KB on the wire), so compression is measured on
 // realistic, repetitive JSON.
@@ -28,7 +29,7 @@ const data: DataProvider = {
 
 async function withApi(plans: Record<Plan, PlanLimits>, fn: (port: number, key: string, clock: { t: number }) => Promise<void>) {
   const store = new CommerceStore(":memory:");
-  const key = store.createKey(store.createOrg("Budget Co", "pilot").id, "k", "u").key;
+  const key = store.createKey(store.createOrg("Budget Co", "pilot").id, "k", "u", ALL_SCOPES).key;
   const clock = { t: Date.parse("2026-11-11T08:00:00Z") };
   const app = express();
   app.use("/api/v1", createDataApiRouter(store, data, () => new Date(clock.t), plans));
@@ -116,9 +117,9 @@ test("data API: the daily data budget caps history, then refuses until the next 
 test("store: points add up per organisation and day, across keys", () => {
   const store = new CommerceStore(":memory:");
   const org = store.createOrg("Two Keys", "pilot");
-  const a = store.createKey(org.id, "a", "u").info.id;
-  const b = store.createKey(org.id, "b", "u").info.id;
-  const other = store.createKey(store.createOrg("Other", "pilot").id, "c", "u").info.id;
+  const a = store.createKey(org.id, "a", "u", ALL_SCOPES).info.id;
+  const b = store.createKey(org.id, "b", "u", ALL_SCOPES).info.id;
+  const other = store.createKey(store.createOrg("Other", "pilot").id, "c", "u", ALL_SCOPES).info.id;
   const at = new Date("2026-11-11T23:59:00Z");
   store.recordPoints(a, 700, at);
   store.recordPoints(b, 300, at);
