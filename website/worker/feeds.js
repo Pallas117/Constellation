@@ -155,6 +155,33 @@ export function pickKp(completed, estimate, now) {
   return estimate.value > recent.value ? { ...estimate, kind: "estimated-1m", asOf } : { ...recent, kind: "planetary-3h", asOf };
 }
 
+const KP_HISTORY_MS = 72 * 3_600_000;
+
+/** Completed 3-hour Kp intervals from the last 72 h, oldest first: [{ value, at }]. A bad row is left out, never filled in. */
+function kpHistory(rows, now) {
+  if (!Array.isArray(rows)) return [];
+  const byStart = new Map();
+  for (const r of rows) {
+    const value = num(Array.isArray(r) ? r[1] : r?.Kp);
+    const at = utc(Array.isArray(r) ? r[0] : r?.time_tag);
+    if (value === null || value < 0 || value > 9 || !at) continue;
+    const age = now - Date.parse(at);
+    if (age >= 0 && age <= KP_HISTORY_MS) byStart.set(at, { value, at });
+  }
+  return [...byStart.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** NOAA's three-day outlook, from the scales file: the highest G level forecast, and the chance (%) of S1+ and R1-R2. */
+function outlook(scales) {
+  const pct = (v) => { const n = num(v); return n !== null && n >= 0 && n <= 100 ? n : null; };
+  return ["1", "2", "3"].flatMap((k) => {
+    const d = scales?.[k];
+    if (!/^\d{4}-\d\d-\d\d$/.test(d?.DateStamp ?? "")) return [];
+    const g = Number.parseInt(d.G?.Scale, 10);
+    return [{ date: d.DateStamp, G: g >= 0 && g <= 5 ? g : null, S: pct(d.S?.Prob), R: pct(d.R?.MinorProb) }];
+  });
+}
+
 export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = Date.now()) {
   const current = scales?.["0"];
   if (!current?.G || !current?.S || !current?.R) throw new Error("NOAA scales: no current entry");
@@ -174,6 +201,8 @@ export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = D
   const speed = num(w?.proton_speed);
   const bz = num(m?.bz_gsm);
   if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag ?? m?.time_tag) };
+  out.kpHistory = kpHistory(kp, now);
+  out.outlook = outlook(scales);
   return out;
 }
 
