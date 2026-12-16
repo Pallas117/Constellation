@@ -1,5 +1,6 @@
 // Static-site checks for lightbound.space:  npm run test:website
 // GAU-12 claim rules on /gauss/, brand and security rules everywhere, Turnstone stays secret, size budgets.
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
@@ -13,6 +14,7 @@ import { SHARE_PAGES, SOCIAL, followsOn, renderFollow, renderFollowCta, renderSh
 import { CONTACT, forRelease } from "../worker/release.js";
 import { consoleLink, staffCard } from "../worker/app.js";
 import { supportLink } from "../worker/render.js";
+import { ORBIT, fill, load } from "../tools/make_replay.mjs";
 import { CONTACT_PILL, SIGN_IN_PILL, configFor, configRelease, headerFor, headerPages, validate } from "../tools/release.mjs";
 
 const pub = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -21,7 +23,7 @@ const size = (f) => statSync(join(pub, f)).size;
 const text = (s) => s.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " ").replace(/&#39;/g, "'").replace(/\s+/g, " ");
 const PAGES = { "/": "index.html", "/gauss/": "gauss/index.html", "/constellation/": "constellation/index.html", "/turnstone/": "turnstone/index.html", "/404": "404.html",
   "/gauss/apply/": "gauss/apply/index.html", "/constellation/apply/": "constellation/apply/index.html", "/privacy/": "privacy/index.html",
-  "/app/": "app/index.html", "/app/admin/": "app/admin/index.html", "/gauss/evidence/": "gauss/evidence/index.html", "/gauss/storms/": "gauss/storms/index.html",
+  "/app/": "app/index.html", "/app/admin/": "app/admin/index.html", "/gauss/evidence/": "gauss/evidence/index.html", "/gauss/storms/": "gauss/storms/index.html", "/gauss/replay/": "gauss/replay/index.html",
   "/constellation/time/": "constellation/time/index.html", "/argo/": "argo/index.html",
   "/education/": "education/index.html", "/education/apply/": "education/apply/index.html", "/constellation/workshops/": "constellation/workshops/index.html", "/terms/": "terms/index.html" };
 const html = Object.fromEntries(Object.entries(PAGES).map(([route, f]) => [route, read(f)]));
@@ -480,7 +482,10 @@ test("budgets: first view under 200 KB before the film; film under 300 KB; whole
   // A visitor gets the film or Safari's AVIF of it, never both: count the larger (the film), and keep the AVIF the smaller one.
   const safariFilm = join(pub, "assets", "media", "blackhole-960.avif");
   assert.ok(statSync(safariFilm).size < size("assets/media/blackhole-720p.mp4"), "Safari's film must stay the lighter one");
-  const total = walk(pub).filter((f) => !f.startsWith(shareDir) && f !== safariFilm).reduce((n, f) => n + statSync(f).size, 0);
+  // The evidence pack is fetched only when someone clicks Download, so it has its own cap too.
+  const packDir = join(pub, "gauss", "replay", "pack");
+  assert.ok(walk(packDir).reduce((n, f) => n + statSync(f).size, 0) < 100 * 1024, "evidence pack downloads under 100 KB");
+  const total = walk(pub).filter((f) => !f.startsWith(shareDir) && !f.startsWith(packDir) && f !== safariFilm).reduce((n, f) => n + statSync(f).size, 0);
   assert.ok(total < 1024 * 1024, `site is ${total} bytes`);
 });
 
@@ -849,6 +854,53 @@ test("wiring: /gauss/ says what a log needs, links a made-up sample that has the
 
 test("client links: /gauss/, /gauss/evidence/ and /argo/ each link to the pilot brief with a plan", () => {
   for (const path of ["/gauss/", "/gauss/evidence/", "/argo/"]) assert.match(html[path], /href="\/gauss\/apply\/\?plan=pilot"/, path);
+});
+
+test("replay run (GAU-315): the page is exactly what the published evidence pack says, about the published log", () => {
+  const page = html["/gauss/replay/"], data = load(), { pack, runs } = data;
+  assert.equal(fill(page, data), page, "run node website/tools/make_replay.mjs");
+  const sha = createHash("sha256").update(readFileSync(join(pub, "gauss", "sample-inference-log.csv"))).digest("hex");
+  assert.equal(pack.inputs.log.fileSha256, sha, "the pack is about the log people can download");
+  const archive = createHash("sha256").update(readFileSync(join(pub, "..", "..", "backend", "replay", "events", "jan-2026.json.gz"))).digest("hex");
+  assert.equal(pack.inputs.environment.archiveSha256, archive, "and the storm archive in this repository");
+  // The headline and prose, which are written by hand.
+  assert.deepEqual([pack.inputs.log.rows, pack.summary.records, pack.inputs.log.rejected.length], [7, 5, 2]);
+  assert.deepEqual(pack.summary.verdicts, { consistent: 2, "degraded-context": 3, unknown: 0 });
+  assert.match(page, /<h1 id="hero-h">Seven rows in\. Five judged, two sent back\.<\/h1>/);
+  assert.match(page, /cross NOAA's S2 level at 04:40\. Rows 1, 2 ran before it, rows 4, 6, 7 after\. Rows 3 and 5 were sent back\./, "the chart says in words what it draws");
+  assert.ok(pack.records.every((r) => r.verdict.reasons.some((s) => ORBIT.test(s))), "the one orbit note under the rows is true of every row");
+  assert.match(text(page), /South Atlantic Anomaly: not checked in this run/);
+  // Same input, same evidence; one digit changed, every link changes.
+  assert.equal(runs.run2.packHash, pack.packHash);
+  assert.deepEqual(runs.run2.links, pack.chain.links.map((l) => l.link));
+  runs.changed.links.forEach((l, i) => assert.notEqual(l, pack.chain.links[i].link));
+});
+
+test("replay run: labelled made-up, says it is unsigned, claims nothing about a customer, hardware or correctness", () => {
+  const page = html["/gauss/replay/"], body = text(page.match(/<main[\s\S]*<\/main>/)[0]);
+  assert.match(page, /<span class="chip sim">Made-up log · measured storm<\/span>/);
+  assert.match(body, /This sample is not signed/);
+  assert.match(body, /Degraded means look again, not wrong/);
+  assert.match(body, /every state is screening evidence/);
+  assert.match(body, /not at the spacecraft/);
+  assert.match(body, /doesn&rsquo;t say whether an answer was right/);
+  assert.match(body, /Source: NOAA Space Weather Prediction Center/);
+  assert.equal(load().pack.signature, null, "if the sample is ever signed, change the copy");
+  assert.doesNotMatch(body, /xOrbita|JAOPS|\bcustomer|\bdose\b|\bdamage|\bcompliant|\bcertified|space-qualified|real[- ]time/i);
+  assert.doesNotMatch(body, /[£$€]|\bprice/i);
+  assert.match(gauss, /href="\/gauss\/replay\/"/, "reachable from the Gauss page");
+});
+
+// Josh, 16 Dec 2026: "it is very wordy, we need to show not tell". The storm plays and the chain breaks, with CSS alone.
+test("replay run: shows, not tells: few words, a chart that plays, a chain that breaks, nothing lost without motion", () => {
+  const page = html["/gauss/replay/"], css = read("assets/site.css");
+  const words = text(page.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>|<details[\s\S]*?<\/details>/g, " ")).trim().split(" ").length;
+  assert.ok(words < 400, `${words} words: cut some`);
+  assert.equal((page.match(/class="sweep"/g) || []).length, 2, "wide and narrow drawings");
+  assert.match(css, /\.sweep\{visibility:hidden\}/, "the finished chart is the default; only the animation ever covers it");
+  assert.match(css, /prefers-reduced-motion:no-preference\)\{\.sweep\{animation:sweep/);
+  assert.match(page, /<input type="checkbox" id="flip" class="sr"><label for="flip"/, "a real control: works by keyboard, needs no script");
+  for (const changed of load().runs.changed.links) assert.ok(page.includes(changed.slice(0, 12)), "the broken chain is the real rerun");
 });
 
 // ---- Storm story, follow strip and share links (24 Nov 2026) ----

@@ -996,3 +996,46 @@ body.page::before{content:"";position:fixed;inset:-12%;z-index:-1;pointer-events
 @keyframes s-in{from{opacity:0;transform:translateY(24px)}}
 @keyframes s-low{from{opacity:.2;transform:scaleY(.6)}to{opacity:1;transform:none}}
 @keyframes s-high{from{opacity:0;transform:translateY(12%)}to{opacity:1;transform:none}}
+
+/* Replay run (/gauss/replay/), built by tools/make_replay.mjs. The storm plays once on load; the chain breaks on a checkbox. No script. */
+.replay-hero{padding-block:clamp(20px,3vw,40px) clamp(32px,5vw,56px)}
+.replay-hero h1{max-width:none;margin:0;font-size:clamp(30px,4.4vw,52px)}
+.flux{margin:0}
+.flux svg{display:block;width:100%;height:auto}
+.flux .narrow{display:none}
+.flux text{font:700 13px var(--mono)}.flux .num{font-size:17px}
+.flux figcaption{color:var(--muted);font-size:13px;margin-top:10px;max-width:90ch}
+.sweep{visibility:hidden}
+@media (max-width:640px){.flux .wide{display:none}.flux .narrow{display:block}}
+@media (prefers-reduced-motion:no-preference){.sweep{animation:sweep 7s .6s linear both}}
+@keyframes sweep{from{visibility:visible;transform:none}99.9%{visibility:visible}to{visibility:hidden;transform:translateX(100%)}}
+.run,.chain,.cells{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:8px}
+.run li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:4px 14px;align-items:center;border:1px solid var(--char);border-radius:var(--radius);background:var(--panel);padding:12px 16px}
+.run .back,.cells .back{border-style:dashed;background:none}
+.run .t,.chain .t{font:700 13px/1.4 var(--mono);color:var(--muted)}
+.run b{font-variant-numeric:tabular-nums}
+.run .what{color:var(--muted);grid-column:2}
+.run .env{grid-column:2;font-weight:600;font-variant-numeric:tabular-nums}
+.run .st{grid-column:3;grid-row:1/span 3;white-space:nowrap}
+@media (min-width:760px){.run li{grid-template-columns:20px 110px minmax(0,1fr) minmax(0,1fr) 120px}.run .what,.run .env,.run .st{grid-column:auto;grid-row:auto}}
+.hash{font:700 12px/1.6 var(--mono);overflow-wrap:anywhere}
+.flip{position:relative;margin-top:24px}
+.flip .on,#flip:checked~* .off{display:none}
+#flip:checked~* .on{display:inline}
+#flip:focus-visible+label{outline:2px solid var(--accent);outline-offset:3px}
+.flip label{cursor:pointer}
+.digit{margin:16px 0 0;color:var(--muted)}.digit b{font:700 20px/1 var(--mono);color:var(--warm);margin-left:6px}
+#flip:checked~.digit b{color:var(--danger)}
+.chain{max-width:560px;gap:6px}
+.chain li{display:grid;grid-template-columns:52px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
+.chain .head{font-size:13px;color:var(--muted)}
+.chain code{font:700 clamp(11px,3.2vw,14px)/1 var(--mono);color:var(--warm);border:1px solid var(--char);border-radius:4px;padding:11px 8px;text-align:center}
+.chain .off{border-color:rgba(243,240,232,.4)}
+#flip:checked~.chain .on{display:block;color:var(--danger);border:1px dashed var(--danger)}
+@media (prefers-reduced-motion:no-preference){#flip:checked~.chain .on{animation:snap .35s both}
+  .chain li:nth-child(3) .on{animation-delay:.12s!important}.chain li:nth-child(4) .on{animation-delay:.24s!important}.chain li:nth-child(5) .on{animation-delay:.36s!important}
+  .chain li:nth-child(6) .on{animation-delay:.48s!important}.chain li:nth-child(7) .on{animation-delay:.7s!important}}
+@keyframes snap{from{opacity:0;transform:translateX(14px)}}
+.cells{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.cells li{border:1px solid var(--char);border-radius:var(--radius);background:var(--panel);padding:14px;font-size:14px;color:var(--muted)}
+.cells b{display:block;font:700 16px/1.6 var(--mono);color:var(--warm)}.cells .back b{color:var(--danger)}
