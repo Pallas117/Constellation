@@ -17,7 +17,7 @@
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
-import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
+import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
 import { cleanPlan, cleanSrc, handleApply, renderApplyForm, renderContact, renderSent } from "./forms.js";
@@ -39,7 +39,7 @@ const applyPage = (kind) => () => ({
 const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
 const LIVE_PAGES = {
   "/": () => ({}), // the landing page carries no readouts (they live on /gauss/ and /constellation/); filled for the release blocks
-  "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
+  "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "gauss-now": (f, t) => renderGaussNow(f.weather, t), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
   "/gauss/evidence/": () => ({ feedback: feedbackCard("evidence") }),
   "/constellation/": () => ({
     launches: (f, t) => renderLaunches(f.launches, t),

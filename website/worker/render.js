@@ -93,6 +93,13 @@ export function renderGaussDoor(rec, now = Date.now()) {
   return w ? readout("Space weather now", scaleText(w), windLine(w), feedState("weather", rec, now)) : "";
 }
 
+/** The Gauss page's live strip: the sky right now, with its age. Nothing to show = nothing drawn, never a guess. */
+export function renderGaussNow(rec, now = Date.now()) {
+  const w = rec?.data;
+  if (!w) return "";
+  return `<div class="sky-now"><span class="label">Space weather now</span><span class="door-big">${scaleText(w)}</span><span class="door-line">${esc(windLine(w))}</span>${chip(feedState("weather", rec, now))}<span class="src">Source: NOAA</span></div>`;
+}
+
 export function renderConstellationDoor(rec, now = Date.now()) {
   const next = upcoming(rec?.data, now)[0];
   return next ? readout("Next launch", esc(countdown(next.net, next.precision, now)), title(next), feedState("launches", rec, now)) : "";
