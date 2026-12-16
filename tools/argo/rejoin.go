@@ -19,7 +19,7 @@ import (
 // verified by a re-probe, and what worked is remembered per network like every other fix.
 
 const (
-	offlineRejoinAfter = 90 * time.Second // a network switch looks offline for a few seconds; don't reset during one
+	offlineRejoinAfter = 45 * time.Second // acts on the second one-minute tick; a network switch looks offline for a few seconds; don't reset during one
 	wifiCycleGap       = 3 * time.Second
 	wifiRejoinSettle   = 20 * time.Second
 	offlineTellAfter   = 5 * time.Minute // GAU-233: long enough not to text for a network switch
@@ -67,11 +67,11 @@ func offlinePlan(s Snapshot) []Action {
 	case s.WiFiDevice != "" && len(s.JoinCandidates) > 0: // GAU-234: join the best saved network in range, or restart Wi-Fi
 		c := s.JoinCandidates[0]
 		return []Action{
-			{ID: "wifi-join", Say: fmt.Sprintf("No network: joining the strongest saved network in range (%d dBm).", c.RSSI), Command: "networksetup -setairportnetwork " + s.WiFiDevice, Arg: c.SSID, Auto: true},
-			{ID: "wifi-rejoin", Say: "No network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true},
+			{ID: "wifi-join", Say: fmt.Sprintf("No working network: joining the strongest saved network in range (%d dBm).", c.RSSI), Command: "networksetup -setairportnetwork " + s.WiFiDevice, Arg: c.SSID, Auto: true},
+			{ID: "wifi-rejoin", Say: "No working network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true},
 		}
 	case s.WiFiDevice != "":
-		return []Action{{ID: "wifi-rejoin", Say: "No network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true}}
+		return []Action{{ID: "wifi-rejoin", Say: "No working network: restarting Wi-Fi so macOS rejoins a known network or the hotspot.", Command: "networksetup -setairportpower " + s.WiFiDevice + " off+on", Auto: true}}
 	}
 	return []Action{{ID: "wait", Say: "No network. Join Wi-Fi or enable the hotspot; mesh-heal will reconnect Tailscale."}}
 }
@@ -120,6 +120,9 @@ func breakerFor(c Class) time.Duration {
 
 // retryWait is the back-off before the next attempt, capped for OFFLINE like its breaker.
 func retryWait(c Class, attempts int) time.Duration {
+	if c == Offline && attempts == 1 {
+		return offlineRejoinAfter // the first tick only opened the incident; don't miss the second by a second
+	}
 	w := backoff(attempts)
 	if c == Offline && w > offlineRetryEvery {
 		return offlineRetryEvery

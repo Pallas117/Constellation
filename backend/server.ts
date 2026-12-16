@@ -32,6 +32,7 @@ import type {
 } from "./types.js";
 import { bodyErrorResponse } from "./lib/body-errors.js";
 import { asyncRoute } from "./lib/async-route.js";
+import { fallbackPoints, fallbackSince, newestOfType } from "./lib/bedrock-fallback.js";
 import { withFreshness } from "./lib/freshness.js";
 import { canSend, sweepDeadSockets, trackLiveness, WS_HEARTBEAT_MS } from "./lib/socket-keepalive.js";
 import { IngestionWorker, liveIngestSources } from "./worker/ingest-loop.js";
@@ -67,6 +68,7 @@ import { bootSwitches } from "./lib/boot-switches.js";
 import deviceRegistryRouter from "./device-registry.js";
 import { createMeshRouters } from "./mesh/router.js";
 import { enforceApiPolicy, isPublic } from "./rbac.js";
+import { OrgStorage, orgDataRoot, startOrgRetention } from "./commerce/org-storage.js";
 import { CommerceStore } from "./commerce/store.js";
 import { createDataApiRouter, createOrgRouter, createPilotRequestHandler } from "./commerce/routers.js";
 import { EnvironmentHistory } from "./trust/environment.js";
@@ -325,7 +327,8 @@ app.use("/api/mesh", mesh.agent);
 
 // Paid data API: organisation API keys, plans, quotas and metering. Keys, not
 // sessions, so this also sits before session auth (backend/commerce/).
-const commerce = new CommerceStore(path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db"));
+const commerceDb = path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db");
+const commerce = new CommerceStore(commerceDb);
 app.use(
   "/api/v1",
   createDataApiRouter(commerce, {
@@ -416,8 +419,7 @@ app.get("/api/feed/space-weather/5s", asyncRoute(async (req: AuthenticatedReques
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback if both DB and Memory are insufficient
   if (points.length === 0) {
-    const local = await bedrock.getRecent(limit);
-    const mapped = local.filter(l => l.type === "canonical").map(l => l.data);
+    const mapped = await fallbackPoints(bedrock, lookbackMs, limit);
     if (mapped.length > 0) {
       res.json({ source: "bedrock", count: mapped.length, points: mapped });
       return;
@@ -434,9 +436,7 @@ app.get("/api/feed/space-weather/latest", asyncRoute(async (req: AuthenticatedRe
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback for latest
   if (!point) {
-    const local = await bedrock.getRecent(1);
-    const mapped = local.filter(l => l.type === "canonical").map(l => l.data as CanonicalSpaceWeatherPoint);
-    if (mapped.length > 0) point = mapped[0];
+    point = await newestOfType<CanonicalSpaceWeatherPoint>(bedrock, "canonical");
   }
 
   if (!point) {
@@ -478,9 +478,7 @@ app.get("/api/feed/space-weather/latest/proto", asyncRoute(async (req: Authentic
   
   // Bedrock fallback for proto
   if (!point) {
-    const local = await bedrock.getRecent(1);
-    const mapped = local.filter(l => l.type === "canonical").map(l => l.data as CanonicalSpaceWeatherPoint);
-    if (mapped.length > 0) point = mapped[0];
+    point = await newestOfType<CanonicalSpaceWeatherPoint>(bedrock, "canonical");
   }
 
   if (!point) {
@@ -506,8 +504,7 @@ app.get("/api/feed/mms/reconnection", asyncRoute(async (req: AuthenticatedReques
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback for MMS
   if (vectors.length === 0) {
-    const local = await bedrock.getRecent(limit);
-    const mapped = local.filter(l => l.type === "mms").map(l => l.data);
+    const mapped = await fallbackSince<MMSReconVectorPoint>(bedrock, "mms", lookbackMs, limit);
     if (mapped.length > 0) {
       res.json({ source: "bedrock", count: mapped.length, vectors: mapped });
       return;
@@ -527,9 +524,7 @@ app.get("/api/feed/mms/reconnection/latest", asyncRoute(async (req: Authenticate
 
   // LEVEL 4 REDUNDANCY: Bedrock Fallback for latest MMS
   if (!vector) {
-    const local = await bedrock.getRecent(1);
-    const mapped = local.filter(l => l.type === "mms").map(l => l.data as MMSReconVectorPoint);
-    if (mapped.length > 0) vector = mapped[0];
+    vector = await newestOfType<MMSReconVectorPoint>(bedrock, "mms");
   }
 
   if (!vector) {
@@ -853,6 +848,7 @@ const swapIntervalMs = envNumber(process.env.SWAP_BALANCE_INTERVAL_MS, 45_000, {
 let swapInterval: NodeJS.Timeout | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 let stopRetention: (() => void) | null = null;
+let stopOrgRetention: (() => void) | null = null;
 let backendStarted = false;
 
 export async function startBackend(options?: { host?: string; port?: number }): Promise<{ app: express.Express; server: http.Server; host: string; port: number }> {
@@ -906,6 +902,8 @@ export async function startBackend(options?: { host?: string; port?: number }): 
       worker.start();
       // Telemetry retention: 3 days live, every archive kept (Josh 2026-10-29; telemetry-retention.ts).
       stopRetention = startTelemetryRetention(bedrock, retentionFromEnv());
+      // Customer data: deleted 30 days after a pilot ends (GAU-297).
+      stopOrgRetention = startOrgRetention(commerce, new OrgStorage(orgDataRoot(commerceDb)));
 
       const address = server.address();
       const actualPort = typeof address === "object" && address?.port ? address.port : port;
@@ -940,6 +938,8 @@ export async function stopBackend(): Promise<void> {
   }
   stopRetention?.();
   stopRetention = null;
+  stopOrgRetention?.();
+  stopOrgRetention = null;
 
   await new Promise<void>((resolve, reject) => {
     server.close((error) => {

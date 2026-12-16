@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.9.1",
+  "version": "1.10.1",
   "rows": [
     {
       "id": "FM-01",
@@ -579,6 +579,45 @@
         "api keys: the admin command lists only active keys with no expiry, with their last use and never the key"
       ],
       "gap": "Keys made before GAU-296 have no expiry; npm run org -- keys-no-expiry lists them (GAU-345), and they must be replaced and revoked by hand."
+    },
+    {
+      "id": "FM-34",
+      "item": "Stored customer logs and results",
+      "failureMode": "One organisation reads or changes another's data",
+      "effect": "Breach of a customer's confidential data; loss of the pilot",
+      "detection": "None at run time; the tests and review are the control",
+      "mitigation": "Storage opens only from a resolved organisation; ids checked as UUIDs and file names from fixed lists before any path is built; a test fails when a new module opens the store",
+      "severity": 5,
+      "likelihood": 3,
+      "residualLikelihood": 1,
+      "verifiedBy": [
+        "org storage: each organisation's files sit under its own private directory",
+        "org storage: an id that is not an organisation uuid is refused and touches nothing",
+        "org storage: a handle for A cannot read, list, write to or delete B's ingests, nor reach them by path",
+        "org storage: every module that opens it is known here, so a new data route needs its cross-organisation tests"
+      ],
+      "gap": "No route uses the store yet; GAU-298 must add cross-organisation tests for every route it adds."
+    },
+    {
+      "id": "FM-35",
+      "item": "Stored customer logs and results",
+      "failureMode": "Lost with the host, or kept after their deletion date",
+      "effect": "A customer must upload again, or the privacy promise is broken",
+      "detection": "Deletions are recorded in org_data_events; a failed deletion is logged and retried every 6 hours",
+      "mitigation": "30-day deletion sweep at start and every 6 hours; admin export and delete commands; an end date is required before anything is stored; nightly encrypted backup and hub copy, restored without files deleted before the archive",
+      "severity": 4,
+      "likelihood": 3,
+      "residualLikelihood": 2,
+      "verifiedBy": [
+        "org storage: nothing is stored for an organisation with no end date, or after its last day",
+        "org storage: data is deleted 30 days after the pilot's last day, and only then",
+        "org storage: one organisation that can't be deleted does not stop the sweep",
+        "org storage: delete removes every file of that organisation, temp files included, and no one else's",
+        "[REQ-OPS-054] backup: client files are in the encrypted archive, without half-written uploads",
+        "[REQ-OPS-054] unpack: rebuilds a full + incremental chain exactly; files deleted in between do not come back",
+        "[REQ-OPS-054] backup: refuses a config that would keep nightly archives beyond 35 days"
+      ],
+      "gap": "Archives expire by count, so only while nightly runs continue: when a host stops backing up for good, its last archives (there and on Talos) must be deleted by hand within 35 days. A restore brings back data deleted after the archive was made until it is deleted again (docs/INSTALL.md §8)."
     }
   ]
 }
