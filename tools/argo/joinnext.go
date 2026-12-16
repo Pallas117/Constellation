@@ -13,7 +13,7 @@ import (
 // middle of an outage waited up to 10 minutes for the next try. Now:
 //   - each join takes the best network not tried yet in this outage, then the one tried longest ago;
 //   - a network not tried yet is joined at the next check, ahead of the back-off, up to maxEarlyJoins
-//     times per outage. The 90 s no-reset window and the live-call rule still apply.
+//     times per outage. The 45 s no-reset window and the live-call rule still apply.
 //
 // Only saved or allowlisted networks are ever candidates (rankCandidates).
 

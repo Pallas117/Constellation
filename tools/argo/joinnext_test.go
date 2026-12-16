@@ -92,12 +92,12 @@ func TestOfflineEarlyJoinsAreCapped(t *testing.T) {
 	}
 }
 
-// TestOfflineEarlyJoinRespectsCallsAndShortGaps: neither a network switch (90 s) nor a live call is
+// TestOfflineEarlyJoinRespectsCallsAndShortGaps: neither a network switch (the first tick; 45 s) nor a live call is
 // interrupted because a saved network is in range.
 func TestOfflineEarlyJoinRespectsCallsAndShortGaps(t *testing.T) {
 	off := offlineSnap(t, "On")
 	off.JoinCandidates = savedNets("phone", "cafe")
-	if _, fx, _ := offlineCreditRun(t, []Snapshot{off}, minutes(0, 1)); len(fx.ran) != 0 {
+	if _, fx, _ := offlineCreditRun(t, []Snapshot{off}, minutes(0, 0)); len(fx.ran) != 0 {
 		t.Fatalf("joined inside the no-reset window: %v", fx.ran)
 	}
 	off.InCall = true
