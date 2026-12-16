@@ -142,14 +142,15 @@ ssh_opts() { # ssh_opts [key]: the one ssh command line: pinned host key, no pro
 }
 
 # --- helpers over the backup dir -----------------------------------------------------------------
-archives() { ls -1 "$DIR" 2>/dev/null | grep -E "$NAME_RE" | LC_ALL=C sort || true; } # oldest first
+names_in() { local f; for f in "$1"/*; do f=${f##*/}; [[ $f =~ $NAME_RE ]] && printf '%s\n' "$f"; done; return 0; } # ours only, by name
+archives() { names_in "$DIR" | LC_ALL=C sort; } # oldest first
 manifest_of() { printf '%s/%s.manifest' "$DIR" "${1%.tar.age}"; }
 newest_manifest() { local a; a=$(archives | tail -n 1); [ -z "$a" ] || manifest_of "$a"; }
 # prune <dir> <keep>: newest <keep> archives stay, and every older one back to (and including) the full
 # archive the oldest kept one builds on. Ours only (gauss-*-full|incr.tar.age and their .manifest).
 prune() {
   local d=$1 keep=$2 i=0 based=0 n
-  for n in $(ls -1 "$d" | grep -E "$NAME_RE" | LC_ALL=C sort -r); do
+  for n in $(names_in "$d" | LC_ALL=C sort -r); do
     i=$((i + 1))
     if [ "$i" -le "$keep" ]; then
       if [ "$i" = "$keep" ]; then case $n in *-full.tar.age) based=1 ;; esac; fi # the oldest kept one is itself full

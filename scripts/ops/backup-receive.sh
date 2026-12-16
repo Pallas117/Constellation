@@ -39,11 +39,12 @@ now=$(date +%s)
 
 # held <dir>: archive names in arrival order. Indexed ones in .received order; a file not in the index
 # (copied in by hand, or from before the index) counts as older than all of them, in name order.
+names_in() { local f; for f in "$1"/*; do f=${f##*/}; [[ $f =~ $NAME_RE ]] && printf '%s\n' "$f"; done; return 0; } # ours only, by name
 held() {
   local d=$1 idx="$1/.received" n
   [ -f "$idx" ] || : >"$idx"
   {
-    ls -1 "$d" | grep -E "$NAME_RE" | LC_ALL=C sort | while IFS= read -r n; do
+    names_in "$d" | LC_ALL=C sort | while IFS= read -r n; do
       awk -v n="$n" '$2==n {f=1} END {exit !f}' "$idx" || echo "$n"
     done
     while read -r _ n; do [ -f "$d/$n" ] && echo "$n"; done <"$idx"
