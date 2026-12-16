@@ -989,3 +989,50 @@ func TestEclipseText(t *testing.T) {
 		t.Errorf("plan line: %q", out)
 	}
 }
+
+// A calm half hour with almost no swap-out is enough for high swap to be a watch: the pages are
+// cold. Replayed on judith's readings, 10-15 Dec 2026 (see the guard.go comment).
+func TestHighSwapIsColdAfterACalmHalfHour(t *testing.T) {
+	// 60 min of readings a minute apart; memory was at warn until warnAgo minutes ago.
+	build := func(warnAgo int, mbMin float64) ([]Sample, Sample) {
+		var pts []Sample
+		for i := 60; i >= 0; i-- {
+			s := calm()
+			s.At = t0.Add(-time.Duration(i) * time.Minute)
+			s.RAMGB, s.InRAMGB, s.AvailGB, s.SwapGB = 8, 5.5, 4.5, 5.8
+			s.SwapOutGB = 10 + float64(60-i)*mbMin/1024
+			if i >= warnAgo && i < warnAgo+5 {
+				s.Pressure = "warn"
+			}
+			pts = append(pts, s)
+		}
+		return pts[:60], pts[60]
+	}
+	for _, c := range []struct {
+		name    string
+		warnAgo int
+		mbMin   float64
+		edit    func(hist []Sample, cur *Sample)
+		level   Level
+	}{
+		{"calm 40 min, not paging", 40, 0.5, nil, LevelWatch},
+		{"calm only 20 min", 20, 0.5, nil, LevelRisk},
+		{"calm 40 min but paging", 40, 20, nil, LevelRisk},
+		{"calm 40 min, paging unknown", 40, 0, func(h []Sample, cur *Sample) { cur.SwapOutGB = 0 }, LevelRisk},
+		{"calm 40 min but swap climbing", 40, 0.5, func(h []Sample, cur *Sample) { cur.SwapGB = 6.2 }, LevelRisk},
+	} {
+		hist, cur := build(c.warnAgo, c.mbMin)
+		if c.edit != nil {
+			c.edit(hist, &cur)
+		}
+		a := assess(hist, cur)
+		if a.Level != c.level || !strings.Contains(codes(a), "swap-high") {
+			t.Errorf("%s: got %s [%s], want %s with swap-high", c.name, a.Level, codes(a), c.level)
+		}
+	}
+	// Half an hour of history is not enough on its own: the GAU-165 crash began with none.
+	hist, cur := build(40, 0.5)
+	if a := assess(hist[50:], cur); a.Level != LevelRisk {
+		t.Errorf("10 min of history: got %s, want risk", a.Level)
+	}
+}
