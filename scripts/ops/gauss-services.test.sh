@@ -1808,6 +1808,20 @@ vc_run "$PB2" 922; ! grep -q "gh merge 922 " "$T/actions"
 expect "train: a quoted or fenced 'Recommendation: approve' never overrides the reviewer's hold" $?
 vc_run "$PB3" 923; vc_held 923 "$PB3" "touches backend/auth-pb3.ts: Josh merges"
 expect "train: a hold on the same head in any review of the PR wins over an approval with a newer file time (HELD)" $?
+# Fifth review of #439: a hold on any commit from the approved head up to the merged sha wins; a fence still open at
+# the end of a review leaves no verdict (an unclosed fence can't hide a final hold).
+PB4r=$(tc "$RM" backend/auth-pb4.ts s)
+PB4=$(g commit-tree "$(g rev-parse "$PB4r^{tree}")" -p "$PB4r" -p "$RM" -m "Merge main")
+PB5=$(tc "$RM" backend/auth-pb5.ts t)
+g push -q origin "$PB4:refs/heads/pb4" "$PB5:refs/heads/pb5" && g fetch -q origin
+for n in 4 5; do echo "OPEN pb$n main false CLEAN" >"$GHD/pr92$n"; printf '92%s\t%s\t%s\tJosh: merge 92%s\n' "$n" "$today" "$fut" "$n" >>"$T/approvals.tsv"; done
+printf '# Review\nHead: %s\nRecommendation: hold\n' "$PB4" >"$RV/pr-review-924-2026-12-16.md"; touch -t 202612160000 "$RV/pr-review-924-2026-12-16.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n' "$PB4r" >"$RV/pr-review-924-2026-12-15.md"
+printf '# Review\nHead: %s\nRecommendation: approve\n\n```\nnotes\nRecommendation: hold\n' "$PB5" >"$RV/pr-review-925-2026-12-16.md"
+vc_run "$PB4" 924; vc_held 924 "$PB4" "touches backend/auth-pb4.ts: Josh merges"
+expect "train: a hold on the merged sha (after the approved head) wins over the older approval (HELD)" $?
+vc_run "$PB5" 925; vc_held 925 "$PB5" "touches backend/auth-pb5.ts: Josh merges"
+expect "train: a review whose code fence is never closed has no verdict, so it can't approve (HELD)" $?
 hold=$(sed -n 's/^TRAIN_HOLD="\${GAUSS_TRAIN_HOLD:-\(.*\)}"$/\1/p' "$SCRIPT"); bad=0; [ -n "$hold" ] || bad=1
 for f in scripts/ops/gauss-services.sh scripts/ops/gatebox/gauss-gate-run scripts/ops/fleet/sudoers.gauss-fleet tools/argo/aeskw.go tools/argo/update.go tools/argo/hub.go tools/argo/relay_cmd.go; do
   grep -qiE -- "$hold" <<<"$f" || { echo "not held: $f"; bad=1; }

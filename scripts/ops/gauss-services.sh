@@ -2426,10 +2426,13 @@ train_review_newest() { # train_review_newest <pr>: prints the PR's newest revie
 train_review_rec() { # train_review_rec <file>: prints its recommendation, lower case; 1 when unreadable
   [ -r "$1" ] || return 1
   # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
-  awk '/^[ \t]*(```|~~~)/ { fence = !fence; next } fence || /^[ \t]*>/ { next } # quoted or fenced text never decides
+  awk 'match($0, /^[ \t]*(`{3,}|~{3,})/) { m = substr($0, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
+      if (fence == "") { fence = m; next } # a fence closes only with the same character, at least as long
+      if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence)) { fence = ""; next } }
+    fence != "" || /^[ \t]*>/ { next } # quoted or fenced text never decides
     { l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
     match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
-    END { sub(/^[^a-z]*/, "", rec); print rec }' "$1" 2>/dev/null
+    END { if (fence != "") rec = ""; sub(/^[^a-z]*/, "", rec); print rec }' "$1" 2>/dev/null # a fence left open: no verdict
 }
 train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
   local best rec
@@ -2462,8 +2465,9 @@ train_reviewed_lineage() { # train_reviewed_lineage <repo> <reviewed> <sha>: 0 w
     [[ "$ok" == *" $p1 "* ]] || return 1
     "${g[@]}" merge-base --is-ancestor "$p2" refs/remotes/origin/main 2>/dev/null || return 1
     # No attribute sources (a merge=union attribute would make a conflict "clean"): empty cwd, no attributes file.
+    [ ! -s "$1/info/attributes" ] || return 1 # attributes in the mirror itself: never trust a merge they shape
     local e; e=$(mktemp -d "${TMPDIR:-/tmp}/gauss-mt.XXXXXX") || return 1
-    t=$(cd "$e" && git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
+    t=$(cd "$e" && GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
     rmdir "$e"
     [ "${t%%$'\n'*}" = "$("${g[@]}" rev-parse "$c^{tree}")" ] || return 1
     ok="$ok$c "
@@ -2484,7 +2488,10 @@ train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the 
   for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
     [ -f "$f" ] && [ "$f" != "$best" ] || continue
     n=${f##*/}; [[ "$n" =~ ^pr-review-([0-9-]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [[ "-${BASH_REMATCH[1]}-" == *"-$1-"* ]] || continue
-    h=$(train_review_head "$f") || continue; [ "$h" = "$head" ] || continue
+    h=$(train_review_head "$f") || continue
+    # it counts when it names the approved head, the merged sha, or any commit between them
+    [ "$h" = "$head" ] || { git --git-dir="$3" merge-base --is-ancestor "$head" "$h" 2>/dev/null \
+      && git --git-dir="$3" merge-base --is-ancestor "$h" "$2" 2>/dev/null; } || continue
     r=$(train_review_rec "$f") || return 1
     [[ "$r" =~ ^approve[^a-z0-9]*$ ]] || return 1
   done
