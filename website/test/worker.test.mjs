@@ -257,7 +257,7 @@ test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and n
   assert.equal(ll2.headers.authorization, `Token ${key}`, "trimmed, with LL2's required prefix");
   assert.equal(ll2.redirect, "manual");
   const others = f.requests.filter((r) => !isLl2(r));
-  assert.equal(others.length, 6, "NOAA x5 (running Kp, GAU-293) and Luma");
+  assert.equal(others.length, 8, "NOAA x5 (running Kp, GAU-293), Luma, UKRI and UKSA");
   assert.ok(others.every((r) => !("authorization" in r.headers) && r.redirect === "follow"), "no other upstream sees the key");
 
   // No key, or anything that isn't a plain token: LL2 is called anonymously, as before.
@@ -475,7 +475,7 @@ test("routes: a fresh deploy fetches once in the background, before the first cr
   const res = await worker.fetch(new Request("https://lightbound.space/gauss/"), fresh, ctx); // the landing page reads no feeds
   assert.equal(res.status, 200, "page still serves while data loads");
   await settle();
-  assert.equal(f.calls.length, 7, "a public release: launches, events and five for space weather (running Kp, GAU-293)");
+  assert.equal(f.calls.length, 9, "a public release: launches, events, UKRI, UKSA and five for space weather (running Kp, GAU-293)");
   assert.ok(await readFeed(fresh, "launches"));
 });
 
@@ -538,7 +538,7 @@ test("public release: pages offer pilots and an email route; later plans are in 
 
 test("public release: health names the release and the deployed commit, and only the feeds it uses", async () => {
   const body = await (await call("/api/health")).json();
-  assert.deepEqual([body.release, body.source, Object.keys(body.feeds)], ["public", null, ["launches", "weather", "events"]]);
+  assert.deepEqual([body.release, body.source, Object.keys(body.feeds)], ["public", null, ["launches", "weather", "events", "ukri", "uksa", "programmes"]], "members' headlines (news) are not a public feed");
   const sha = "6643d5f76bf98468a3c09570401077eb221d6a69";
   assert.equal((await (await send({ ...env, SOURCE_SHA: sha }, new Request("https://lightbound.space/api/health"))).json()).source, sha);
   assert.equal((await (await send({ ...env, SOURCE_SHA: "<script>" }, new Request("https://lightbound.space/api/health"))).json()).source, null);
