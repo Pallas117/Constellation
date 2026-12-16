@@ -32,7 +32,7 @@ const WRANGLER_RAW = readFileSync(join(pub, "..", "wrangler.jsonc"), "utf8");
 const WRANGLER = JSON.parse(WRANGLER_RAW.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
 const WORKER_ROUTES = WRANGLER.assets.run_worker_first;
 const RELEASE = WRANGLER.vars.RELEASE; // "public" on lightbound.space today; tools/release.mjs switches config and headers together
-const API_ROUTES = new Set(["/api/launches", "/api/launches.ics", "/api/space-weather", "/api/health", "/cdn-cgi/access/logout"]);
+const API_ROUTES = new Set(["/api/storms.rss", "/api/launches", "/api/launches.ics", "/api/space-weather", "/api/health", "/cdn-cgi/access/logout"]);
 
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
@@ -255,12 +255,12 @@ test("live-view gate: a labelled pre-rendered frame behind the Argo door, no scr
   assert.match(gate, /loading="lazy"/, "never competes with the hero for first paint");
   assert.match(gate, /a frame from the Gauss live view, not live data/, "a still is never passed off as live");
   // One door: the Argo sail on the button. This release ships the public landing alone (ported from #231, which adds
-  // the sign-in route): the button plays the replay and the line under it says so. No <!--full--> block to strip.
+  // the sign-in route): the button plays a recorded storm. No <!--full--> block to strip.
   const sail = '<img class="sail" src="/assets/marks/argo-mark-colour-dark.svg" alt="" width="24" height="24" decoding="async">';
-  assert.match(gate, new RegExp(`<a class="btn argo radiate" href="/gauss/#replay">${sail}Sign in with Argo</a>`));
-  assert.match(gate, /<p class="src">Accounts aren&rsquo;t open yet: until they are, this button plays a replay of the live view\. /);
+  assert.match(gate, new RegExp(`<a class="btn argo radiate" href="/gauss/storms/#pick">${sail}Watch a real storm</a>`), "the button says what it does (Josh, 16 Dec 2026)");
+  assert.match(gate, /<p class="src">Sign-in isn&rsquo;t open yet\. /);
   assert.doesNotMatch(gate, /href="\/live"|<!--full-->|<!--public-->/, "nothing points at a sign-in route that is not deployed");
-  assert.match(html["/gauss/"], /<section id="replay"/, "the replay the door opens on");
+  assert.match(html["/gauss/storms/"], /<section id="pick"/, "the storms the door opens on");
   const argoMark = read("assets/marks/argo-mark-colour-dark.svg");  // one sail like a sweeping wind, a wing (Josh, 6 Nov)
   assert.equal(argoMark.match(/<path d="M[^"]*C[^"]*Z" fill=/g).length, 1, "the Argo sail mark: one crescent sail");
   assert.equal(argoMark.match(/<polygon/g).length, 1, "the Argo sail mark: and the star");
@@ -298,7 +298,7 @@ test("landing: you scroll into Gauss: the open view named, the rest veiled, one 
   assert.doesNotMatch(held, /\d|<img|<a /, "veiled panels carry a name and nothing else");
   // One door, and one or two quiet lines by it: what is withheld is withheld on purpose. No claims about how sign-in works.
   assert.equal(gate.match(/<a /g).length, 1, "one call to action");
-  assert.match(card, /<p class="hush">The detail is withheld on purpose\. What lies past the sign-in is shown to members\.<\/p>/);
+  assert.match(card, /<p class="hush">What lies past the sign-in is shown to members\.<\/p>/);
   for (const rx of [/polymorphic/i, /encrypt/i, /crypto/i, /quantum/i, /\bPQC?\b/, /unbreakable/i, /military/i, /compliant/i, /certified/i, /space[- ]qualified/i,
     /passkey|ratchet|ML-DSA|zero[- ]knowledge/i, /secure(ly)?\b/i, /stripe|card details/i, /Turnstone/i, /\bLIVE\b ·/])
     assert.doesNotMatch(text(gate), rx, `found ${rx}`);
@@ -485,7 +485,14 @@ test("budgets: first view under 200 KB before the film; film under 300 KB; whole
   // The evidence pack is fetched only when someone clicks Download, so it has its own cap too.
   const packDir = join(pub, "gauss", "replay", "pack");
   assert.ok(walk(packDir).reduce((n, f) => n + statSync(f).size, 0) < 100 * 1024, "evidence pack downloads under 100 KB");
-  const total = walk(pub).filter((f) => !f.startsWith(shareDir) && !f.startsWith(packDir) && f !== safariFilm).reduce((n, f) => n + statSync(f).size, 0);
+  // Storm films load only when someone presses play; their posters are real page weight, so each is capped.
+  const films = join(pub, "assets", "media", "storms");
+  for (const f of walk(films)) assert.ok(statSync(f).size < (f.endsWith(".mp4") ? 2_500_000 : 70_000), `${f} is ${statSync(f).size} bytes`);
+  // The landing's still comes wide or tall, one per visitor (<picture>): count the larger.
+  const tallStill = join(pub, "assets", "media", "gauss-live-tall.webp");
+  assert.ok(statSync(tallStill).size < size("assets/media/gauss-live-wide.webp"));
+  const once = new Set([safariFilm, tallStill]);
+  const total = walk(pub).filter((f) => ![shareDir, packDir, films].some((d) => f.startsWith(d)) && !once.has(f)).reduce((n, f) => n + statSync(f).size, 0);
   assert.ok(total < 1024 * 1024, `site is ${total} bytes`);
 });
 
@@ -1136,11 +1143,52 @@ test("weather: three days of Kp and NOAA's outlook, from files already fetched; 
   assert.doesNotMatch(chart + out, /style=|on[a-z]+=/, "nothing the security policy would block");
 });
 
-test("storm story: the chart is drawn from the replay archive, and the page is linked from /gauss/", async () => {
-  const { loadStorm, stormChart } = await import("../tools/make_storm.mjs");
-  assert.ok(html["/gauss/storms/"].includes(stormChart(loadStorm())), "run website/tools/make_storm.mjs");
-  assert.match(stormChart(loadStorm()), /At 01:23 UT an X5\.8 flare peaks/);
+test("storm picker: films, charts and captions come from the replay archives; nothing plays or loads by itself", async () => {
+  const { STORMS, loadStorm, picker } = await import("../tools/make_storm.mjs");
+  const page = html["/gauss/storms/"], pick = picker();
+  assert.ok(page.includes(pick), "run website/tools/make_storm.mjs");
+  assert.match(pick, /At 01:23 UT an X-ray flare peaks at X5\.8\./, "NOAA cuts the class, it doesn't round");
+  assert.match(pick, /At 19:15 UT protons peak at 36,976 pfu\./);
+  const events = readFileSync(join(pub, "..", "..", "backend", "replay", "events.ts"), "utf8");
+  const expect = (id) => events.match(new RegExp(`id: "${id}",[\\s\\S]*?\\n  \\}`))[0];
+  for (const [id, facts] of [["may-2024", [/G5 from 21/, /X5\.8/]], ["oct-2024", [/S3 from 13:20 UT/, /G4 from 18/]], ["jan-2026", [/S4 18:10/, /Kp 8\.33, G4/]]])
+    for (const rx of facts) assert.match(expect(id), rx, `${id}: the record changed, re-check its caption`);
+  assert.equal(pick.match(/<input type="radio"/g).length, STORMS.length);
+  assert.equal(pick.match(/ checked>/g).length, 1);
+  for (const { id } of STORMS) {
+    assert.ok(loadStorm(id).kp.length > 4);
+    for (const ext of ["mp4", "jpg"]) assert.ok(existsSync(join(pub, "assets", "media", "storms", `${id}.${ext}`)), `${id}.${ext}`);
+  }
+  for (const tag of pick.match(/<video[^>]*>/g)) { assert.match(tag, / controls .*playsinline preload="none"/); assert.doesNotMatch(tag, /autoplay/); assert.match(tag, /aria-label="/); }
+  assert.match(page, /It is a model driven by the measured solar wind, not a photograph\./);
   assert.match(gauss, /href="\/gauss\/storms\/"/);
+});
+
+test("storm alerts: a calendar and RSS feed, quiet when the sky is, never a warning service, no address asked for", async () => {
+  const { renderStormsIcs, renderStormsRss, stormDays } = await import("../worker/render.js");
+  const now = Date.parse("2026-12-16T05:00:00Z"), fetchedAt = new Date(now - 60_000).toISOString();
+  const zero = { level: 0 }, base = { at: fetchedAt, G: zero, S: zero, R: zero, kpHistory: [], outlook: [] };
+  const quiet = { data: base, fetchedAt };
+  for (const rec of [quiet, null]) { assert.doesNotMatch(renderStormsIcs(rec, now), /BEGIN:VEVENT/); assert.doesNotMatch(renderStormsRss(rec, now), /<item>/); }
+  const rec = { fetchedAt, data: { ...base, S: { level: 2 }, kpHistory: [{ value: 4.33, at: "2026-12-14T00:00:00Z" }, { value: 5, at: "2026-12-15T18:00:00Z" }, { value: 7, at: "2026-12-15T21:00:00Z" }, { value: 6, at: "2026-12-16T00:00:00Z" }],
+    outlook: [{ date: "2026-12-16", G: 3, S: 1, R: 5 }, { date: "2026-12-17", G: 1, S: 1, R: 5 }, { date: "2026-12-18", G: null, S: null, R: null }] } };
+  assert.deepEqual(stormDays(rec.data, now).map((d) => [d.date, d.G, d.kind]), [["2026-12-15", 3, "observed"], ["2026-12-16", 2, "observed"], ["2026-12-17", 1, "forecast"]]);
+  const ics = renderStormsIcs(rec, now);
+  assert.equal(ics.match(/BEGIN:VEVENT/g).length, 3);
+  assert.match(ics, /DTSTART;VALUE=DATE:20261217\r\nDTEND;VALUE=DATE:20261218\r\nTRANSP:TRANSPARENT\r\nSUMMARY:G1 geomagnetic storm \(minor\)\\, NOAA forecast/);
+  assert.ok(ics.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75), "RFC 5545 line length");
+  const rss = renderStormsRss(rec, now);
+  assert.match(rss, /lightbound-storm-observed-G3-2026-12-15/);
+  assert.match(rss, /lightbound-storm-now-S2-2026-12-16/);
+  assert.doesNotMatch(renderStormsRss({ ...rec, fetchedAt: new Date(now - 6 * 3_600_000).toISOString() }, now), /in progress/, "old data never says a storm is in progress");
+  for (const out of [ics.replace(/\r\n /g, ""), rss]) assert.match(out, /not an operational warning service/);
+  for (const route of ["/constellation/", "/gauss/storms/"]) { assert.match(html[route], /href="webcal:\/\/lightbound\.space\/api\/storms\.ics"/); assert.match(html[route], /rel="alternate" type="application\/rss\+xml"/); }
+});
+
+test("show, not tell: the Argo page and the landing stay short", () => {
+  const words = (p) => text(p.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>/g, " ")).split(/\s+/).filter(Boolean).length;
+  assert.ok(words(html["/argo/"]) < 620, `argo ${words(html["/argo/"])}`);
+  assert.ok(words(html["/"]) < 320, `home ${words(html["/"])}`);
 });
 
 test("sample report: the bar shows the table's own counts, and state names never break mid-word", () => {

@@ -10,14 +10,14 @@
 //   /constellation/workshops/  ask for an ethics, resilience or tech-leadership workshop for a team
 //   /app/*                  signed-in workspace and admin (Cloudflare Access in front; see app.js)
 //   /argo/                  Gauss Argo, for operators and staff
-//   /api/*                  launches.json, launches.ics, space-weather.json, health, POST apply,
+//   /api/*                  launches.json, launches.ics, storms.ics, storms.rss, space-weather.json, health, POST apply,
 //                           POST stripe/webhook (signed by Stripe; unlocks paid plans)
 // and on the cron trigger, which refreshes the feeds into KV. Nothing here needs a secret.
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
-import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderSupport, renderWeather } from "./render.js";
+import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
 import { cleanPlan, cleanSrc, handleApply, renderApplyForm, renderContact, renderSent } from "./forms.js";
@@ -171,6 +171,13 @@ async function api(request, url, env, ctx) {
         "cache-control": "public, max-age=900",
         "content-disposition": 'inline; filename="constellation-launches.ics"',
       });
+    case "/api/storms.ics":
+      return respond(renderStormsIcs(feeds.weather, now), 200, "text/calendar; charset=utf-8", {
+        "cache-control": "public, max-age=900",
+        "content-disposition": 'inline; filename="space-weather-storms.ics"',
+      });
+    case "/api/storms.rss":
+      return respond(renderStormsRss(feeds.weather, now), 200, "application/rss+xml; charset=utf-8", { "cache-control": "public, max-age=900" });
     case "/api/space-weather":
       // via: "live" (NOAA through the edge cache) or "kv" (the cron's copy, when NOAA failed just now). max-age 30 s
       // keeps the browser hop inside GAU-293's ~90 s budget.

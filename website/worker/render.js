@@ -273,6 +273,51 @@ export function renderIcs(rec, now = Date.now()) {
   return `${lines.map(fold).join("\r\n")}\r\n`;
 }
 
+// ---- Storm alerts anyone can follow without giving us an address: a calendar and an RSS feed, from the weather feed ----
+const G_WORD = ["", "Minor", "Moderate", "Strong", "Severe", "Extreme"];
+const NOT_A_WARNING = "For awareness only, not an operational warning service. Source: NOAA Space Weather Prediction Center, via lightbound.space.";
+
+/** One entry a day: storms observed in the last three days, and storms NOAA forecasts for the next three. Quiet = none. */
+export function stormDays(w, now = Date.now()) {
+  const days = new Map(), today = new Date(now).toISOString().slice(0, 10);
+  for (const d of w?.outlook ?? []) if (d.G >= 1 && d.date >= today) days.set(d.date, { date: d.date, G: d.G, kind: "forecast" });
+  for (const r of w?.kpHistory ?? []) {
+    const date = r.at.slice(0, 10), G = gOf(r.value), had = days.get(date);
+    if (G < 1 || (had?.kind === "observed" && had.G >= G)) continue;
+    days.set(date, { date, G, kind: "observed", kp: r.value, at: r.at }); // what was measured replaces what was forecast
+  }
+  return [...days.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+const stormTitle = (d) => (d.kind === "observed" ? `G${d.G} geomagnetic storm (${G_WORD[d.G].toLowerCase()}), observed` : `G${d.G} geomagnetic storm (${G_WORD[d.G].toLowerCase()}), NOAA forecast`);
+const stormBody = (d, rec) => (d.kind === "observed" ? `Kp reached ${d.kp.toFixed(1)} in the three hours from ${at(d.at)}.` : "The strongest level NOAA expects that day.") +
+  ` Read from NOAA ${at(rec.fetchedAt)}. ${NOT_A_WARNING}`;
+
+export function renderStormsIcs(rec, now = Date.now()) {
+  const stamp = icsTime(new Date(rec?.fetchedAt ? Date.parse(rec.fetchedAt) : now).toISOString());
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Lightbound//Storm alerts//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "X-WR-CALNAME:Space weather storms", "X-PUBLISHED-TTL:PT1H", "REFRESH-INTERVAL;VALUE=DURATION:PT1H"];
+  for (const d of rec ? stormDays(rec.data, now) : []) {
+    const day = `${d.date}T00:00:00.000Z`;
+    lines.push("BEGIN:VEVENT", `UID:storm-${d.date}@lightbound.uk`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${icsDate(day)}`,
+      `DTEND;VALUE=DATE:${icsDate(new Date(Date.parse(day) + DAY_MS).toISOString())}`, "TRANSP:TRANSPARENT",
+      `SUMMARY:${icsEsc(stormTitle(d))}`, `DESCRIPTION:${icsEsc(stormBody(d, rec))}`, "END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return `${lines.map(fold).join("\r\n")}\r\n`;
+}
+
+/** A new item when a day's storm is forecast, is observed, or gets stronger (the guid carries the level), and for S and R while they last. */
+export function renderStormsRss(rec, now = Date.now()) {
+  const today = new Date(now).toISOString().slice(0, 10), w = rec?.data;
+  const items = rec ? stormDays(w, now).map((d) => ({ id: `${d.kind}-G${d.G}-${d.date}`, title: `${dayMon(new Date(`${d.date}T00:00:00Z`))}: ${stormTitle(d)}`, body: stormBody(d, rec) })) : [];
+  if (feedState("weather", rec, now).state === "live") for (const k of ["S", "R"]) if (w?.[k]?.level >= 1)
+    items.push({ id: `now-${k}${w[k].level}-${today}`, title: `${dayMon(new Date(now))}: ${k}${w[k].level} ${SCALE_NAMES[k]} in progress`, body: `As of ${at(w.at)}. ${NOT_A_WARNING}` });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel><title>Space weather storms</title><link>https://lightbound.space/constellation/#weather</link>` +
+    `<description>Geomagnetic storms, radiation storms and radio blackouts. ${esc(NOT_A_WARNING)}</description><ttl>60</ttl>` +
+    items.map((i) => `<item><title>${esc(i.title)}</title><link>https://lightbound.space/constellation/#weather</link><guid isPermaLink="false">lightbound-storm-${esc(i.id)}</guid><description>${esc(i.body)}</description></item>`).join("") +
+    "</channel></rss>\n";
+}
+
 // ---- Gauss plans (from tiers.js, priced from the sales plan) ----
 // Support Constellation: a Stripe Payment Link (SUPPORT_URL in wrangler.jsonc vars; not a secret). The block
 // stays hidden until a well-formed link is set. Contributions go to Lightbound Limited: not a charity donation.

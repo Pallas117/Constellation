@@ -997,6 +997,16 @@ body.page::before{content:"";position:fixed;inset:-12%;z-index:-1;pointer-events
 @keyframes s-low{from{opacity:.2;transform:scaleY(.6)}to{opacity:1;transform:none}}
 @keyframes s-high{from{opacity:0;transform:translateY(12%)}to{opacity:1;transform:none}}
 
+/* Storm picker (/gauss/storms/): three radios, no script. Films load only when someone presses play. */
+.pick{display:flex;flex-wrap:wrap;gap:10px}
+.pick>label{cursor:pointer}
+.pick>.panel{display:none;order:9;flex:0 0 100%;margin-top:14px}
+.pick>input:nth-of-type(1):checked~.panel:nth-of-type(1),.pick>input:nth-of-type(2):checked~.panel:nth-of-type(2),.pick>input:nth-of-type(3):checked~.panel:nth-of-type(3){display:block}
+.pick>input:checked+label{background:var(--warm);color:var(--void,#050505)}
+.pick>input:focus-visible+label{outline:2px solid var(--amber);outline-offset:3px}
+.pick video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#050505;border:1px solid var(--char);border-radius:var(--radius)}
+.pick .flux{margin-top:28px}
+
 /* The sky right now, under the Gauss hero */
 .sky-now{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 20px;margin-top:28px;padding-top:20px;border-top:1px solid var(--char)}
 .sky-now .src{margin:0}
