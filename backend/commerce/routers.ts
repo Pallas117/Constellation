@@ -4,6 +4,7 @@ import { roleSatisfies, type AuthenticatedRequest } from "../auth.js";
 import { sendJsonCompressed } from "../lib/json-response.js";
 import type { EnvironmentHistory } from "../trust/environment.js";
 import { buildTrustRecord, parseTrustRequest, type TrustRecord } from "../trust/record.js";
+import { markKeyHolderDenial } from "../cybertiger/daemon.js";
 import { parseKeyOptions, scopeFor } from "./key-scopes.js";
 import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import type { CommerceStore, Org, PilotInterest } from "./store.js";
@@ -53,11 +54,15 @@ export function createDataApiRouter(
     const raw = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
     const resolved = raw ? store.resolveKey(raw, now()) : undefined;
     if (!resolved) {
+      // An expired real key is a customer to fix, not a prober: logged, not counted toward CyberTiger's
+      // auto-block. Unknown, malformed, revoked or missing keys still count.
+      if (raw && store.isExpiredKey(raw, now())) markKeyHolderDenial(res);
       res.status(401).json({ error: "Valid API key required (Authorization: Bearer gk_…)" });
       return;
     }
     const limits = plans[resolved.org.plan];
     if (!limits.api) {
+      markKeyHolderDenial(res);
       res.status(403).json({ error: `The ${resolved.org.plan} plan does not include API access` });
       return;
     }
@@ -82,6 +87,7 @@ export function createDataApiRouter(
     // After the minute limit, so guessing at scopes is limited too.
     const scope = scopeFor(req.method, req.path);
     if (!scope || !resolved.scopes.includes(scope)) {
+      markKeyHolderDenial(res); // a real key, limited by the minute limit above: not counted as an auth failure
       res.status(403).json({ error: scope ? `This API key does not have the ${scope} scope` : "API keys may not call this route" });
       return;
     }

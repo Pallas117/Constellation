@@ -13,7 +13,7 @@ Formal conformity requires organizational policy, governance evidence, independe
   - request inspection
   - signature detection
   - IP-based rate limiting
-  - automatic temporary IP blocking
+  - automatic temporary IP blocking after repeated 401/403s from one address (REQ-SEC-018). Not counted, only logged: 401s for a session this server ended (`auth.session_ended`), and `/api/v1` refusals of a real organisation API key that is expired or lacks the scope, route or plan (`auth.key_denied`). Unknown, malformed, revoked or missing keys still count.
 - Security event/audit trail:
   - authorization failures
   - block/unblock actions

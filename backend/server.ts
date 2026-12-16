@@ -13,7 +13,7 @@ import {
   type AuthContext,
   type AuthenticatedRequest,
 } from "./auth.js";
-import { CyberTigerDaemon, parseAdminBlock, parseAdminUnblock } from "./cybertiger/daemon.js";
+import { CyberTigerDaemon, isKeyHolderDenial, parseAdminBlock, parseAdminUnblock } from "./cybertiger/daemon.js";
 import { inferNowcast, parseNowcastRequest, triggerTraining } from "./ml-client/client.js";
 import {
   canonicalSince,
@@ -293,6 +293,7 @@ function cyberTigerGuard(req: express.Request, res: express.Response, next: expr
       userId: tracked.auth?.userId,
       latencyMs: Date.now() - detail.startedAtMs,
       sessionEnded: tracked.sessionEnded === true,
+      keyHolderDenied: isKeyHolderDenial(res),
     });
   });
 
