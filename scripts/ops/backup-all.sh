@@ -12,6 +12,11 @@
 #       sha256 of the newest (or named) archive against its manifest; --remote also asks the off-host copy;
 #       --identity runs a full restore drill in a temp dir (decrypt, every file's sha256, auth-backup.sh
 #       verify, PRAGMA integrity_check, row counts), then removes it. Pass the identity only for the drill.
+#   backup-all.sh unpack --identity FILE --to DIR [--name F]
+#       restore: rebuilds every store as it was at the newest (or named) archive into DIR (new or empty, 0700),
+#       from its full archive and each incremental after it, in order. Files deleted between archives are not
+#       brought back (client files an organisation had deleted stay deleted). Needs no config: for copies fetched
+#       from the target, set GAUSS_BACKUP_DIR to their folder. DIR then holds plaintext: use it and remove it.
 #   backup-all.sh age    [--max-h H] [--frozen]
 #       "configured=yes run_h=N|never ship_h=N|never ship_failures=N ship_target=yes|no evicted=N [watch=host:H,...]";
 #       with --max-h: exit 1 when the run or ship is older than H h, shipping failed twice in a row, there is no
@@ -29,8 +34,11 @@
 #   bedrock   incremental: only files whose size or mtime changed since the last manifest (*.part skipped);
 #             a full copy on the first run and every full_every runs. Restoring an incremental needs the
 #             chain back to its full archive, so retention never breaks a chain.
-# Paths come from this process's environment (AUTH_DB_PATH, COMMERCE_DB_PATH, MESH_STORE_PATH,
-# MESH_BUNDLE_PATH, GAUSS_BEDROCK_DIR), never from .env, else the backend's defaults in this checkout.
+#   orgs      client uploads and results (GAU-297), incremental the same way; half-written ones (<org>/tmp) are
+#             skipped. The manifest names them by id only. keep + full_every is at most 35, so a nightly schedule
+#             drops a deleted client file from every archive within 35 days (GAU-226).
+# ORG_DATA_ROOT defaults to orgs/ beside the commerce database, as in the backend. Paths come from this process's environment (AUTH_DB_PATH, COMMERCE_DB_PATH, MESH_STORE_PATH,
+# MESH_BUNDLE_PATH, GAUSS_BEDROCK_DIR, ORG_DATA_ROOT), never from .env, else the backend's defaults in this checkout.
 #
 # Plaintext exists only in a 0700 mktemp dir removed (shredded where shred exists) on exit; one left by a
 # killed run is wiped by the next. The archive is `tar | age -r <recipient>...`; the manifest beside it holds
@@ -68,11 +76,11 @@ else
 fi
 NAME_RE='^gauss-[0-9]{8}T[0-9]{6}Z-(full|incr)\.tar\.age$'
 HOST_RE='^[a-z0-9][a-z0-9-]{0,31}$'
-DRY=0; NAME=""; REMOTE=0; IDENTITY=""; MAX_H=""; FINAL=0; FROZEN=0
+DRY=0; NAME=""; REMOTE=0; IDENTITY=""; TO=""; MAX_H=""; FINAL=0; FROZEN=0
 WORK=""; LOCK=""; STATE=""
 RECIPIENTS=(); SHIP_TARGET=""; SHIP_PORT=""; SHIP_KEY=""; KNOWN_HOSTS=""; KEEP=14; FULL_EVERY=7; DIR=""; WATCH=(); WATCH_KEY=""
 
-usage() { sed -n '6,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '6,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say() { printf 'backup-all: %s\n' "$*"; }
 DIE_RC=1 # age uses 4, so a refused config is told apart from an overdue backup (1)
 die() { # the reason (paths and counts, never contents) is also kept for notify-failed
@@ -123,6 +131,7 @@ load_conf() {
       *) die "unknown config key: $k" ;;
     esac
   done <"$CONF"
+  [ $((KEEP + FULL_EVERY)) -le 35 ] || die "keep + full_every is over 35: nightly archives would hold deleted client files beyond 35 days (GAU-226)"
   [ "${#RECIPIENTS[@]}" -ge 1 ] || die "no recipient= line in $CONF (an age public recipient, age1...)"
   return 0
 }
@@ -142,6 +151,7 @@ ssh_opts() { # ssh_opts [key]: the one ssh command line: pinned host key, no pro
 }
 
 # --- helpers over the backup dir -----------------------------------------------------------------
+# shellcheck disable=SC2010 # the names are filtered by the strict pattern on this line
 archives() { ls -1 "$DIR" 2>/dev/null | grep -E "$NAME_RE" | LC_ALL=C sort || true; } # oldest first
 manifest_of() { printf '%s/%s.manifest' "$DIR" "${1%.tar.age}"; }
 newest_manifest() { local a; a=$(archives | tail -n 1); [ -z "$a" ] || manifest_of "$a"; }
@@ -149,6 +159,7 @@ newest_manifest() { local a; a=$(archives | tail -n 1); [ -z "$a" ] || manifest_
 # archive the oldest kept one builds on. Ours only (gauss-*-full|incr.tar.age and their .manifest).
 prune() {
   local d=$1 keep=$2 i=0 based=0 n
+  # shellcheck disable=SC2010 # the names are filtered by the strict pattern on this line
   for n in $(ls -1 "$d" | grep -E "$NAME_RE" | LC_ALL=C sort -r); do
     i=$((i + 1))
     if [ "$i" -le "$keep" ]; then
@@ -169,25 +180,52 @@ file_lines() {
     printf 'file %s %s %s\n' "$(f_size "$st/$f")" "$(sha256 "$st/$f")" "${f#./}"
   done
 }
+# list_state <dir> <label>: "state BYTES MTIME label/path" for every file now in a store copied incrementally
+# (not *.part, nor a half-written upload in <org>/tmp). A file deleted while listing is left out.
+list_state() {
+  local dir=$1 label=$2 f size mtime
+  [ -d "$dir" ] || return 0
+  (cd "$dir" && find . -type f ! -name '*.part' | LC_ALL=C sort) | while IFS= read -r f; do
+    f=${f#./}
+    if [ "$label" = orgs ] && [[ "$f" =~ ^[^/]+/tmp/ ]]; then continue; fi
+    if size=$(f_size "$dir/$f" 2>/dev/null) && mtime=$(f_mtime "$dir/$f" 2>/dev/null); then
+      printf 'state %s %s %s/%s\n' "$size" "$mtime" "$label" "$f"
+    elif [ -e "$dir/$f" ]; then die "cannot read $label/$f"
+    fi
+  done
+}
+# open_archive <archive file> <work dir> <out dir>: decrypt with $IDENTITY and extract, only our own layout
+open_archive() {
+  local a=$1 w=$2 out=$3 names
+  age -d -i "$IDENTITY" -o "$w/b.tar" "$a" || die "decrypt failed for ${a##*/} (wrong identity?)"
+  names=$(tar -tf "$w/b.tar")
+  if printf '%s\n' "$names" | grep -Ec '^/|(^|/)\.\.(/|$)' >/dev/null; then die "archive has an absolute or .. path"; fi
+  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evc '^(auth|commerce|mesh|bedrock|orgs)(/|$)|^MANIFEST\.txt$' >/dev/null; then die "archive has unexpected entries"; fi
+  mkdir "$out"; tar -C "$out" -xf "$w/b.tar"; rm -f "$w/b.tar"
+  [ -z "$(find "$out" -type l -o ! -type f ! -type d | sed -n 1p)" ] || die "archive has links or special files"
+  [ -f "$out/auth/auth.db" ] || die "archive has no auth/auth.db"
+}
 
 # --- run ------------------------------------------------------------------------------------------
 cmd_run() {
   need_conf; setup_dir
-  local auth commerce mstore mbundles bedrock
+  local auth commerce mstore mbundles bedrock orgs
   auth=$(abs "${AUTH_DB_PATH:-$REPO/.auth.db}")
   commerce=$(abs "${COMMERCE_DB_PATH:-data/commerce/commerce.db}")
   mstore=$(abs "${MESH_STORE_PATH:-data/mesh/devices.json}")
   mbundles=$(abs "${MESH_BUNDLE_PATH:-data/mesh/bundles}")
   bedrock=$(abs "${GAUSS_BEDROCK_DIR:-$REPO/data/bedrock}")
+  orgs=$(abs "${ORG_DATA_ROOT:-$(dirname "$commerce")/orgs}")
   local rargs=() r; for r in "${RECIPIENTS[@]}"; do rargs+=(-r "$r"); done
   if [ "$DRY" = 1 ]; then
     say "DRY RUN: no store is read, nothing is written."
-    say "sources: auth $auth; commerce $commerce; mesh $mstore + $mbundles; bedrock $bedrock (changed files only, no *.part)"
+    say "sources: auth $auth; commerce $commerce; mesh $mstore + $mbundles; bedrock $bedrock (changed files only, no *.part); client files $orgs (changed files only)"
     say "in a 0700 temp dir, removed on exit:"
     plan bash "$AUTH_BACKUP" backup --db "$auth" --dir "<tmp>/auth-backup" --keep 1
     plan sqlite3 -readonly "$commerce" ".backup '<tmp>/stage/commerce/commerce.db'"
     plan cp "$mstore" "$mbundles" "<tmp>/stage/mesh/"
     plan "cp -p <changed bedrock files> <tmp>/stage/bedrock/"
+    plan "cp -p <changed client files> <tmp>/stage/orgs/"
     plan "tar -C <tmp>/stage -cf - . | age ${rargs[*]} -o $DIR/gauss-<UTC>-full|incr.tar.age"
     say "then the manifest (names, sizes, sha256, row counts) beside it, and keep the newest $KEEP plus their chain"
     return 0
@@ -223,20 +261,25 @@ cmd_run() {
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/gauss-backup.XXXXXX"); chmod 700 "$WORK"
   local st="$WORK/stage"
   stage_stores "$WORK" "$st" "$auth" "$commerce" "$mstore" "$mbundles"
-  # bedrock: this run's listing, compared with the last manifest's
+  # bedrock and client files: this run's listing, compared with the last manifest's
   local now_state="$WORK/state.now" prev_state="$WORK/state.prev"
   : >"$now_state"; : >"$prev_state"
-  if [ -d "$bedrock" ]; then
-    (cd "$bedrock" && find . -type f ! -name '*.part' | LC_ALL=C sort) | while IFS= read -r f; do
-      printf 'state %s %s bedrock/%s\n' "$(f_size "$bedrock/$f")" "$(f_mtime "$bedrock/$f")" "${f#./}"
-    done >"$now_state"
-  fi
+  { list_state "$bedrock" bedrock; list_state "$orgs" orgs; } >"$now_state"
   [ -z "$prev" ] || [ "$kind" = full ] || grep '^state ' "$prev" >"$prev_state" || true
   # comm needs both sides sorted as whole lines (the listing is in path order, the lines start with sizes).
   LC_ALL=C sort -o "$now_state.s" "$now_state"; LC_ALL=C sort -o "$prev_state" "$prev_state"
-  LC_ALL=C comm -23 "$now_state.s" "$prev_state" | while read -r _ _ _ p; do
-    mkdir -p "$st/$(dirname "$p")"; cp -p "$bedrock/${p#bedrock/}" "$st/$p"
+  # A file deleted since the listing (an organisation's data removed mid-run) leaves the manifest too.
+  local gone="$WORK/gone" line p from; : >"$gone"
+  LC_ALL=C comm -23 "$now_state.s" "$prev_state" | while IFS= read -r line; do
+    read -r _ _ _ p <<<"$line"
+    case $p in orgs/*) from="$orgs/${p#orgs/}" ;; *) from="$bedrock/${p#bedrock/}" ;; esac
+    mkdir -p "$st/$(dirname "$p")"
+    if ! cp -p "$from" "$st/$p" 2>"$WORK/cp-error"; then
+      [ ! -e "$from" ] || die "copy failed: $(tail -n 1 "$WORK/cp-error")"
+      rm -f -- "$st/$p"; printf '%s\n' "$line" >>"$gone"
+    fi
   done
+  if [ -s "$gone" ]; then grep -vxFf "$gone" "$now_state" >"$now_state.k" || true; mv "$now_state.k" "$now_state"; fi
   [ -z "$(find "$st" -type l | sed -n 1p)" ] || die "a store holds a symlink; refusing"
   # The manifest without its archive line travels inside the archive too.
   local body="$WORK/manifest.body"
@@ -338,14 +381,8 @@ cmd_verify() {
   [ -f "$IDENTITY" ] || die "no identity file at $IDENTITY"
   need age sqlite3 tar
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/gauss-drill.XXXXXX"); chmod 700 "$WORK"
-  age -d -i "$IDENTITY" -o "$WORK/b.tar" "$DIR/$a" || die "decrypt failed (wrong identity?)"
-  local names; names=$(tar -tf "$WORK/b.tar")
-  if printf '%s\n' "$names" | grep -Ec '^/|(^|/)\.\.(/|$)' >/dev/null; then die "archive has an absolute or .. path"; fi
-  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evc '^(auth|commerce|mesh|bedrock)(/|$)|^MANIFEST\.txt$' >/dev/null; then die "archive has unexpected entries"; fi
-  mkdir "$WORK/in"; tar -C "$WORK/in" -xf "$WORK/b.tar"; rm -f "$WORK/b.tar"
   local in="$WORK/in"
-  [ -z "$(find "$in" -type l -o ! -type f ! -type d | sed -n 1p)" ] || die "archive has links or special files"
-  [ -f "$in/auth/auth.db" ] || die "archive has no auth/auth.db"
+  open_archive "$DIR/$a" "$WORK" "$in"
   # Every file the manifest names, with its sha256, and nothing else.
   file_lines "$in" >"$WORK/got"
   grep '^file ' "$man" >"$WORK/want" || true
@@ -362,6 +399,56 @@ cmd_verify() {
   grep '^rows ' "$man" | cmp -s - "$WORK/rows" || die "row counts differ from the manifest"
   wipe "$WORK"; WORK=""
   say "restore drill ok: $a ($(grep -c '^file ' "$man") files, sha256, integrity and row counts match; temp dir removed)"
+}
+
+# --- unpack ---------------------------------------------------------------------------------------
+cmd_unpack() {
+  [ -n "$IDENTITY" ] && [ -n "$TO" ] || die "usage: unpack --identity FILE --to DIR [--name F]"
+  [ -f "$IDENTITY" ] || die "no identity file at $IDENTITY"
+  load_conf || true
+  setup_dir
+  need age sqlite3 tar
+  local a=${NAME:-$(archives | tail -n 1)} n chain=()
+  [ -n "$a" ] || die "no archive in $DIR"
+  [[ "$a" =~ $NAME_RE ]] || die "not an archive name: $a"
+  [ -f "$DIR/$a" ] || die "no $a in $DIR"
+  # The chain: the newest full archive at or before this one, and everything after it up to this one.
+  for n in $(archives); do
+    case $n in *-full.tar.age) chain=() ;; esac
+    chain+=("$n")
+    [ "$n" != "$a" ] || break
+  done
+  case ${chain[0]} in *-full.tar.age) ;; *) die "no full archive before $a in $DIR" ;; esac
+  if [ -e "$TO" ] && { [ ! -d "$TO" ] || [ -n "$(ls -A "$TO")" ]; }; then die "$TO is not empty; choose a new folder"; fi
+  mkdir -p "$TO"; chmod 700 "$TO"
+  WORK=$(mktemp -d "$TO/.unpack.XXXXXX") # beside its destination, so the last step is a rename; wiped on failure
+  local out="$WORK/out" in="$WORK/in" s base size p
+  mkdir "$out"
+  for n in "${chain[@]}"; do
+    open_archive "$DIR/$n" "$WORK" "$in"
+    [ -f "$in/MANIFEST.txt" ] || die "$n has no manifest inside"
+    base=$(sed -n 's/^base //p' "$in/MANIFEST.txt")
+    [ "$base" = self ] || [ "$base" = "${chain[0]}" ] || die "$n builds on $base, which is missing from the chain"
+    file_lines "$in" >"$WORK/got"; grep '^file ' "$in/MANIFEST.txt" | cmp -s - "$WORK/got" || die "$n: files differ from its manifest"
+    # The databases and mesh store are whole in every archive; bedrock and client files add up.
+    for s in auth commerce mesh; do rm -rf -- "${out:?}/$s"; [ ! -e "$in/$s" ] || mv "$in/$s" "$out/$s"; done
+    for s in bedrock orgs; do [ ! -d "$in/$s" ] || { mkdir -p "$out/$s"; (cd "$in/$s" && tar -cf - .) | tar -C "$out/$s" -xf -; }; done
+    mv "$in/MANIFEST.txt" "$WORK/last"; rm -rf -- "$in"
+  done
+  # Keep exactly what existed at that archive: drop what had been deleted by then, and miss nothing.
+  sed -n 's/^state \([0-9]*\) [0-9]* /\1 /p' "$WORK/last" | LC_ALL=C sort >"$WORK/want"
+  for s in bedrock orgs; do [ ! -d "$out/$s" ] || (cd "$out" && find "$s" -type f); done | while IFS= read -r p; do
+    size=$(f_size "$out/$p")
+    if grep -qxF -- "$size $p" "$WORK/want"; then printf '%s %s\n' "$size" "$p" >>"$WORK/have"; else rm -f -- "$out/$p"; fi
+  done
+  touch "$WORK/have"; LC_ALL=C sort -o "$WORK/have" "$WORK/have"
+  local miss; miss=$(LC_ALL=C comm -23 "$WORK/want" "$WORK/have" | wc -l | tr -d ' ')
+  [ "$miss" = 0 ] || die "$miss file(s) of $a are missing from the chain (is an archive between ${chain[0]} and it missing?)"
+  for s in bedrock orgs; do [ ! -d "$out/$s" ] || find "$out/$s" -mindepth 1 -type d -empty -delete; done
+  bash "$AUTH_BACKUP" verify "$out/auth/auth.db" || die "auth-backup.sh verify failed"
+  for s in "$out"/*; do mv "$s" "$TO/"; done
+  wipe "$WORK"; WORK=""
+  say "unpacked $a (${#chain[@]} archive(s)) into $TO: plaintext, remove it when the restore is done"
 }
 
 # --- age ------------------------------------------------------------------------------------------
@@ -428,6 +515,7 @@ while [ $# -gt 0 ]; do
     --remote) REMOTE=1 ;;
     --name) NAME=${2:?--name needs an archive name}; shift ;;
     --identity) IDENTITY=${2:?--identity needs a file}; shift ;;
+    --to) TO=${2:?--to needs a folder}; shift ;;
     --max-h) MAX_H=${2:?}; [[ "$MAX_H" =~ ^[0-9]+$ ]] || usage; shift ;;
     --final) FINAL=1 ;;
     --frozen) FROZEN=1 ;;
@@ -456,6 +544,7 @@ case $cmd in
     ;;
   notify-failed) cmd_notify_failed ;;
   verify) cmd_verify ;;
+  unpack) cmd_unpack ;;
   age) cmd_age ;;
   -h|--help|help) usage ;;
   *) usage ;;

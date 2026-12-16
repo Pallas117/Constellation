@@ -105,7 +105,7 @@ def main(kit: Path, fonts_only: bool = False) -> None:
     app = kit / "2026 marks" / "app"
     shutil.copyfile(app / "lightbound-favicon.ico", OUT.parent / "favicon.ico")
     # PNG/ICO favicons stay for old browsers; modern ones use the flat SVG symbols.
-    shutil.copyfile(app / "lightbound-favicon-180.png", OUT / "apple-touch-icon.png")
+    shutil.copyfile(app / "lightbound-favicon-180.png", OUT / "apple-touch-icon.png")  # then re-save with Pillow optimize=True: same pixels, 6 KB less
     for f in sorted(p for p in OUT.parent.rglob("*") if p.is_file() and p.suffix in {".svg", ".woff2", ".mp4", ".jpg", ".png", ".ico"}):
         print(f"{f.stat().st_size:>8}  {f.relative_to(OUT.parent)}")
 

@@ -293,6 +293,11 @@ gatebox_ops_failed() { # gatebox_ops_failed <sha> <log>: 0 when the gatebox's op
   counts=$(grep -Eo 'gauss-services: [0-9]+ passed, [0-9]+ failed' "$2" 2>/dev/null | tail -1)
   [[ "$last" =~ ^ops\ rc=([0-9]+)\ in\ [0-9]+\ s\ on\ ([0-9a-f]{40})$ ]] && [ "${BASH_REMATCH[2]}" = "$1" ] || return 1
   if [ "${BASH_REMATCH[1]}" != 0 ] || { [ -n "$counts" ] && [[ "$counts" != *", 0 failed" ]]; }; then
+    # test:ops chains its suites with &&, so the last count belongs to the suite that failed, or to the one before it.
+    if [[ "$counts" == *", 0 failed" ]]; then
+      counts=$(grep -Eo '^[a-z][a-z -]*: [0-9]+ passed, [0-9]+ failed' "$2" | tail -1)
+      [[ "$counts" != *", 0 failed" ]] || counts="failed after $counts"
+    fi
     echo "$last${counts:+ (${counts#gauss-services: })}"; return 0
   fi
   return 1
@@ -1141,6 +1146,15 @@ prebuild_backend() { # prebuild_backend <checkout-dir>: sets BACKEND_ARGS
   fi
 }
 
+# The first python3 on the deployer's PATH may be /usr/bin's, which has no numpy: training then failed on 8 of 20
+# nights (25 Nov to 15 Dec 2026), depending on who deployed last.
+learning_python() { # the python3 the nightly learning agent runs: one with numpy, else the PATH's with a warning
+  local d
+  if d=$(gates_python_dir); then echo "$d/python3"; return 0; fi
+  echo "warning: no python3 with numpy found; nightly learning will fail" >&2
+  command -v python3
+}
+
 install_agents() { # install_agents <checkout-dir>: build the site, write and (re)load the agents
   local dir=$1 l
   [ -f "$dir/backend/server.ts" ] || { echo "$dir is not a Gauss checkout" >&2; return 1; }
@@ -1150,8 +1164,9 @@ install_agents() { # install_agents <checkout-dir>: build the site, write and (r
   prebuild_backend "$dir"
   plist uk.lightbound.gauss-backend "$dir" "$LOGS/backend.log" keepalive \
     "$NODE" --env-file-if-exists=.env "${BACKEND_ARGS[@]}" >"$AGENTS/uk.lightbound.gauss-backend.plist"
+  local learnpy; learnpy=$(learning_python)
   plist uk.lightbound.gauss-learning "$dir" "$LOGS/learning.log" nightly \
-    "$(command -v python3)" -I ml/train/nightly.py --telemetry data/bedrock/telemetry.jsonl >"$AGENTS/uk.lightbound.gauss-learning.plist"
+    "$learnpy" -I ml/train/nightly.py --telemetry data/bedrock/telemetry.jsonl >"$AGENTS/uk.lightbound.gauss-learning.plist"
   plist uk.lightbound.gauss-frontend "$dir" "$LOGS/frontend.log" keepalive \
     "$NODE" node_modules/vite/bin/vite.js preview --config frontend/vite.config.ts --host 127.0.0.1 --port 8080 --strictPort \
     >"$AGENTS/uk.lightbound.gauss-frontend.plist"
@@ -2391,6 +2406,10 @@ TRAIN_HOLD_FILE="${GAUSS_TRAIN_HOLD_FILE:-$HOME/.claude/train-hold}" # Josh's me
 # script (the train itself), so an agent can never auto-merge a change to what decides merges. 11 Dec 2026
 # sweep: also the VPS kit (bootstrap, auth-DB migration), the website routes (public exposure) and funding data.
 TRAIN_HOLD="${GAUSS_TRAIN_HOLD:-auth|rbac|crypto|tls|secret|cybertiger|passkey|bpsec|signing|trust/|\.env|keys?\.|tools/argo/(relay|aeskw|update|hub|hpke|ed25519|linkkeys)[^/]*\.go|gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/vps/|website/wrangler\.jsonc|backend/funding/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
+# 15 Dec 2026 (Josh, "Yes"): a PR on a TRAIN_HOLD path may still merge on the train with Josh's live approval row
+# AND a newest review recommending approve that is newer than the PR's own last commit, except for the train's own
+# code below (what decides merges): that always waits for Josh's own merge (VC-002).
+TRAIN_SELF="${GAUSS_TRAIN_SELF:-gatebox|sudoers|authorized_keys|scripts/ops/fleet/|scripts/ops/gauss-services\.sh|\.github/workflows/}"
 # VC-003: only PRs opened by one of these logins from this repo (not a fork) may merge on the train.
 TRAIN_AUTHORS="${GAUSS_TRAIN_AUTHORS:-Pallas117 app/dependabot}"
 # Approvals and reviews (11 Dec 2026, Josh: "Yes do both"): an automatic merge also needs Josh's approval row and no
@@ -2408,8 +2427,8 @@ train_approved() { # train_approved <pr>: 0 with a live approval row; else print
     $1 == n && $2 ~ d && $3 ~ d && $2 <= t && $3 >= t && $4 ~ /[^[:space:]]/ { f = 1 } END { exit !f }' "$TRAIN_APPROVALS" 2>/dev/null \
     || { echo "no approval for PR #$1 (gauss-approve add $1 -- \"<Josh's words>\")"; return 1; }
 }
-train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
-  local f name best="" rec
+train_review_newest() { # train_review_newest <pr>: prints the PR's newest review file; 1 when there is none
+  local f name best=""
   for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
     [ -f "$f" ] || continue
     name=${f##*/}
@@ -2417,13 +2436,82 @@ train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR'
     if [ -z "$best" ] || ! [ "$best" -nt "$f" ]; then best=$f; fi # the glob is sorted: on equal mtimes the later name wins
   done
   [ -n "$best" ] || return 1
-  [ -r "$best" ] || { echo "${best##*/}, unreadable"; return 0; } # fail closed
+  echo "$best"
+}
+train_review_rec() { # train_review_rec <file>: prints its recommendation, lower case; 1 when unreadable
+  [ -r "$1" ] || return 1
   # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
-  rec=$(awk '{ l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
+  awk 'match($0, /^[ \t]*(```+|~~~+)/) { m = substr($0, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
+      if (fence == "") { fence = m; next } # a fence closes only with the same character, at least as long
+      if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence)) { fence = ""; next } }
+    fence != "" || /^[ \t]*>/ { next } # quoted or fenced text never decides
+    { l = tolower($0) } want && l ~ /[a-z]/ { rec = l; want = 0; next }
     match(l, /recommendation[*]*[ \t]*(:|$)/) { r = substr(l, RSTART + RLENGTH); if (r ~ /[a-z]/) rec = r; else want = 1 }
-    END { sub(/^[^a-z]*/, "", rec); print rec }' "$best" 2>/dev/null) || { echo "${best##*/}, unreadable"; return 0; }
+    END { if (fence != "") rec = ""; sub(/^[^a-z]*/, "", rec); print rec }' "$1" 2>/dev/null # a fence left open: no verdict
+}
+train_review_hold() { # train_review_hold <pr>: 0 (prints the file) when the PR's newest review recommends hold
+  local best rec
+  best=$(train_review_newest "$1") || return 1
+  rec=$(train_review_rec "$best") || { echo "${best##*/}, unreadable"; return 0; } # fail closed
   [[ "$rec" == hold* ]] || return 1
   echo "${best##*/}"
+}
+train_review_head() { # train_review_head <file>: prints the 40-hex head a review names ("Head: <sha>"); 1 when none
+  [ -r "$1" ] || return 1
+  local h; h=$(awk '{ l = tolower($0) } l ~ /^[ \t]*>/ { next } # a quoted line is not the reviewer'"'"'s own
+    match(l, /^[^a-z0-9]*(reviewed )?head( sha| commit)?[*]*[ \t]*:[ \t`*]*[0-9a-f]+/) && !s {
+      t = substr(l, RSTART, RLENGTH); sub(/.*[^0-9a-f]/, "", t); s = t }
+    END { print s }' "$1" 2>/dev/null)
+  [[ "$h" =~ ^[0-9a-f]{40}$ ]] || return 1
+  echo "$h"
+}
+train_reviewed_lineage() { # train_reviewed_lineage <repo> <reviewed> <sha>: 0 when sha IS the reviewed commit, or the
+  # reviewed commit plus only clean merges of main: every commit after it that main doesn't hold is a two-parent merge
+  # whose first parent is the reviewed commit (or an earlier such merge), whose second parent is on main, and whose
+  # tree is exactly what `git merge-tree` makes of the two. Commits and trees, never diff text (reviews of #439).
+  local g=(git --git-dir="$1") c p1 p2 extra t ok
+  [ "$2" = "$3" ] && return 0
+  "${g[@]}" merge-base --is-ancestor "$2" "$3" 2>/dev/null || return 1
+  ok=" $2 "
+  while read -r c; do
+    [ -n "$c" ] || continue
+    read -r p1 p2 extra < <("${g[@]}" rev-list --parents -n 1 "$c" | cut -d' ' -f2-) || return 1
+    [ -n "$p2" ] && [ -z "$extra" ] || return 1
+    [[ "$ok" == *" $p1 "* ]] || return 1
+    "${g[@]}" merge-base --is-ancestor "$p2" refs/remotes/origin/main 2>/dev/null || return 1
+    # No attribute sources (a merge=union attribute would make a conflict "clean"): empty cwd, no attributes file.
+    [ ! -s "$1/info/attributes" ] || return 1 # attributes in the mirror itself: never trust a merge they shape
+    local e; e=$(mktemp -d "${TMPDIR:-/tmp}/gauss-mt.XXXXXX") || return 1
+    t=$(cd "$e" && env -u GIT_ATTR_SOURCE GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
+    rmdir "$e"
+    [ "${t%%$'\n'*}" = "$("${g[@]}" rev-parse "$c^{tree}")" ] || return 1
+    ok="$ok$c "
+  done < <("${g[@]}" rev-list --reverse --topo-order "$3" "^$2" ^refs/remotes/origin/main)
+  [[ "$ok" == *" $3 "* ]]
+}
+train_review_approves() { # train_review_approves <pr> <sha> <repo>: 0 when the PR's newest review approves this exact change
+  # Review of #439 (15 Dec 2026): file times and commit dates prove nothing. The newest review must be a single-PR file
+  # (pr-review-<pr>-<date>…), recommend approve and name the head it read; the sha must be that commit, or it plus only
+  # clean merges of main (train_reviewed_lineage). Any other commit, re-indent or code added in a merge holds.
+  local best rec head
+  best=$(train_review_newest "$1") || return 1
+  [[ "${best##*/}" =~ ^pr-review-([0-9]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
+  rec=$(train_review_rec "$best") || return 1
+  [[ "$rec" =~ ^approve[^a-z0-9]*$ ]] || return 1 # "approve once X is fixed" is not an approval
+  head=$(train_review_head "$best") || return 1
+  local f n r h # a hold (or an unreadable verdict) on this head in any review of the PR wins, whatever the file times
+  for f in "$TRAIN_REVIEWS"/pr-review-*.md; do
+    [ -f "$f" ] && [ "$f" != "$best" ] || continue
+    n=${f##*/}; [[ "$n" =~ ^pr-review-([0-9-]+)-[0-9]{4}-[0-9]{2}-[0-9]{2} ]] && [[ "-${BASH_REMATCH[1]}-" == *"-$1-"* ]] || continue
+    h=$(train_review_head "$f") || continue
+    # it counts when it names the approved head, the merged sha, or any commit between them
+    [ "$h" = "$head" ] || { git --git-dir="$3" merge-base --is-ancestor "$head" "$h" 2>/dev/null \
+      && git --git-dir="$3" merge-base --is-ancestor "$h" "$2" 2>/dev/null; } || continue
+    r=$(train_review_rec "$f") || return 1
+    [[ "$r" =~ ^approve[^a-z0-9]*$ ]] || return 1
+  done
+  git --git-dir="$3" cat-file -e "$head^{commit}" 2>/dev/null || return 1
+  train_reviewed_lineage "$3" "$head" "$2"
 }
 train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and no newest review says hold; else prints the HELD reason
   local why
@@ -2538,7 +2626,7 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
 }
 
 train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold until server-side tree enforcement exists
-  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held why
+  local pr=$1 sha=$2 tree=$3 repo=$4 info state head branch base draft merge i files held self why
   git --git-dir="$repo" fetch -q origin 2>/dev/null || {
     gates_result "$sha" "$tree" HELD "passed, not merged: fetch failed; current main is unknown"
     return 1
@@ -2565,9 +2653,14 @@ train_merge() { # train_merge <pr> <sha> <tree> <repo>: validate a pass; hold un
     case $trc in 0) ;; 2) why="GitHub didn't say who opened PR #$pr" ;; *) why="author/fork not trusted: Josh merges" ;; esac
   fi
   if [ -z "$why" ]; then
-    files=$(git --git-dir="$repo" diff --name-only "refs/remotes/origin/main...$sha")
+    files=$(git --git-dir="$repo" diff --no-renames --name-only "refs/remotes/origin/main...$sha") || why="couldn't list the PR's files: Josh merges"
     held=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_HOLD" || true; } | sed -n 1,3p | tr '\n' ' ') # sed reads it all: no SIGPIPE
-    [ -z "$held" ] || why="touches ${held% }: Josh merges"
+    if [ -n "$held" ]; then
+      self=$(printf '%s\n' "$files" | { grep -Ei -- "$TRAIN_SELF" || true; } | sed -n 1,3p | tr '\n' ' ')
+      if [ -n "$self" ]; then why="touches ${self% }: Josh merges (the train's own code)"
+      elif ! train_approved "$pr" >/dev/null || ! train_review_approves "$pr" "$sha" "$repo"; then why="touches ${held% }: Josh merges"
+      fi
+    fi
   fi
   if [ -n "$why" ]; then
     gates_result "$sha" "$tree" HELD "passed, not merged: $why"
@@ -2806,7 +2899,7 @@ else:
 # its own share back). Only a URL counts: the Mesh page's code names the ".ts.net" suffix itself
 # (lib/mesh-onboarding.ts), and a bare 'ts.net' match failed every deploy of main on 2026-10-31.
 tailnet_api_in() { grep -rEqs 'https?://[A-Za-z0-9.-]+\.ts\.net' "$1"; }
-# learning_line <checkout>: "ok|no <text>" for check. The nightly run records candidates in
+# learning_line <checkout>: "ok|no|warn <text>" for check; warn when the newest run in learning.log failed. The nightly run records candidates in
 # $GAUSS_ML_MODELS_DIR or <checkout>/data/ml (untracked, GAU-302); the git-tracked ml/models/registry.json
 # holds promoted models only and is read as a fallback before the first run under this layout.
 # checked_at = the last run (an unchanged night skips retraining); trained_at = the last retrain.
@@ -2821,10 +2914,22 @@ try:
     when = lambda t: t[:16].replace("T", " ")
     ran, trained = m.get("checked_at") or m["trained_at"], m["trained_at"]
     extra = "" if ran == trained else ", trained %s UTC" % when(trained)
-    print("ok last learning run %s UTC (%s, %s, %s%s)" % (when(ran), m["version"], gate, m.get("status", "?"), extra))
+    good = "%s UTC (%s, %s, %s%s)" % (when(ran), m["version"], gate, m.get("status", "?"), extra)
+    last = {}
+    try:
+        for line in open(sys.argv[2], encoding="utf-8", errors="replace"):
+            try: row = json.loads(line)
+            except ValueError: continue
+            if isinstance(row, dict) and row.get("run"): last = row
+    except OSError: pass
+    if last.get("status") == "failed" and last["run"][:19] > ran[:19]:
+        why = (str(last.get("error") or "").strip().splitlines() or ["no reason logged"])[-1][:120]
+        print("warn last nightly learning run FAILED %s UTC (%s); last good run %s" % (when(last["run"]), why, good))
+    else:
+        print("ok last learning run " + good)
 except Exception:
     print("no no learning run recorded yet (runs nightly at 03:00)")
-' "$reg" 2>/dev/null || echo "no no learning run recorded yet"
+' "$reg" "${LOGS:-}/learning.log" 2>/dev/null || echo "no no learning run recorded yet"
 }
 
 # devices_lines (GAU-309, REQ-OPS-050): one line per device from the device-needs records Argo writes
@@ -3214,7 +3319,7 @@ health() {
   return 0
 }
 
-backup_state() { # "ok|no <description>" for status, check and the guard (GAU-301 L4)
+backup_state() { # "ok|no|warn <description>" for status, check and the guard (GAU-301 L4)
   local out rc=0 kv run_h="" ship_h="" fails=0 target=no evicted=0 watch="" w hosts="" frozen=()
   [ ! -f "$STOPPED" ] || frozen=(--frozen)
   out=$(bash "$BACKUP_ALL" age --max-h "$BACKUP_MAX_H" ${frozen[@]+"${frozen[@]}"} 2>&1) || rc=$?
@@ -3224,7 +3329,7 @@ backup_state() { # "ok|no <description>" for status, check and the guard (GAU-30
   done
   for w in ${watch//,/ }; do hosts+="; ${w%%:*} newest off-host ${w#*:} h ago"; done
   case $rc in
-    3) echo "ok off-host backups not set up yet (one-time steps: docs/INSTALL.md §8)" ;;
+    3) echo "warn off-host backups not set up yet (one-time steps: docs/INSTALL.md §8)" ;;
     0)
       if [ ${#frozen[@]} -gt 0 ]; then echo "ok live stopped here: final backup kept, last run ${run_h} h ago${hosts}"
       else echo "ok encrypted backup ${run_h} h ago, shipped off-host ${ship_h} h ago${hosts}"; fi ;;
@@ -3280,8 +3385,15 @@ backup_nightly() {
   return "$rc"
 }
 
-# item ok|no <text>: one checklist line; a "no" sets the caller's $fail.
-item() { if [ "$1" = ok ]; then printf '  \033[32m✓\033[0m %s\n' "$2"; else printf '  \033[31m✗\033[0m %s\n' "$2"; fail=1; fi; }
+# item ok|no|warn <text>: one checklist line. A "no" sets the caller's $fail; a "warn" (something missing or failed
+# that a deploy or rollback can't fix) only adds to its $warns, so it never looks like a ✓.
+item() {
+  case $1 in
+    ok) printf '  \033[32m✓\033[0m %s\n' "$2" ;;
+    warn) printf '  \033[33m!\033[0m %s\n' "$2"; warns=$((${warns:-0} + 1)) ;;
+    *) printf '  \033[31m✗\033[0m %s\n' "$2"; fail=1 ;;
+  esac
+}
 
 network_item() {
   local argo ok; argo=$("$ARGO" status 2>/dev/null || echo "argo missing")
@@ -3441,7 +3553,7 @@ data_flow_item() { # GAU-301: /health data; an upstream gap is a ✓ notice, onl
 }
 
 check() { # pre-demo checklist
-  local fail=0 ok
+  local fail=0 warns=0 ok
   network_item
   [ "$(code http://127.0.0.1:3001/health)" = 200 ] && ok=ok || ok=no; item $ok "backend up (:3001)"
   [ "$(code http://127.0.0.1:8080/)" = 200 ] && ok=ok || ok=no; item $ok "website up (:8080)"
@@ -3512,7 +3624,8 @@ except Exception:
   local fb; fb=$(fallback_state); item "${fb%% *}" "${fb#* }"
   local dep; dep=$(deploy_state); item "${dep%% *}" "${dep#* }"
   local bk; bk=$(backup_state); item "${bk%% *}" "${bk#* }"
-  [ $fail = 0 ] && echo "Ready to demo." || echo "Not ready: fix the ✗ items above."
+  local note=""; [ "$warns" = 0 ] || note=" $warns warning(s): see the ! items above."
+  [ $fail = 0 ] && echo "Ready to demo.$note" || echo "Not ready: fix the ✗ items above.$note"
   return $fail
 }
 

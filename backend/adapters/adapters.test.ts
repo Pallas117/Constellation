@@ -256,6 +256,8 @@ test("freshness tier follows measurement age, not fetch cadence (GAU-44)", () =>
   assert.equal(freshnessTier(at(NOAA_MAX_AGE_MS + 1), now), 3);
   assert.equal(freshnessTier(null, now), 3);
   assert.equal(freshnessTier("not a time", now), 3);
+  assert.equal(freshnessTier(at(-60_000), now), 0, "a minute of clock skew is tolerated");
+  assert.equal(freshnessTier(at(-10 * 60_000), now), 3, "a reading from the future is unknown, never fresh (GAU-335)");
 });
 
 test("ingest tick: no jitter between fetches, and an over-age readout is dropped (GAU-44)", async () => {

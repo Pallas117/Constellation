@@ -6,6 +6,8 @@
 # run says so, so the crypto itself is then UNVERIFIED here.
 #   bash scripts/ops/backup-all.test.sh       (part of npm run test:ops)
 #   GAUSS_OPS_JUNIT=<file> also writes a JUnit report, one case per expect, named as the expect.
+# shellcheck disable=SC2319,SC2010 # "[ condition ]; expect <name> $?" reads the condition's result at once, and the
+# archives these tests list are ones they made, with plain names.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 S="$D/backup-all.sh"; R="$D/backup-receive.sh"
@@ -18,7 +20,7 @@ expect() { # expect <name> <condition-exit-code>
 }
 if stat -c %a / >/dev/null 2>&1; then f_mode() { stat -c %a "$1"; }; else f_mode() { stat -f %Lp "$1"; }; fi
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-CANARY=CANARY-PLAINTEXT-7731
+CANARY="CANARY-PLAINTEXT-7731"
 
 mkdir -p "$T/bin" "$T/home" "$T/tmp" "$T/conf" "$T/remote" "$T/keys"
 # --- age: real if installed, else a stand-in ---
@@ -93,6 +95,12 @@ run() { # run <args>: backup-all.sh against the throwaway stores; output in $T/o
     MESH_BUNDLE_PATH="$L/data/mesh/bundles" GAUSS_BEDROCK_DIR="$L/data/bedrock" \
     bash "$S" "$@" >"$T/out" 2>&1
 }
+# flip <file> <offset>: change one byte for certain. A fixed letter can equal the byte already there (about
+# 1 run in 64 in age's base64 header, 1 in 256 in ciphertext), which leaves the "corrupted" archive intact.
+flip() {
+  local b; b=$(dd if="$1" bs=1 skip="$2" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  printf "\\$(printf '%03o' $((b ^ 1)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
 archives() { ls -1 "$B" 2>/dev/null | grep -E '^gauss-[0-9]{8}T[0-9]{6}Z-(full|incr)\.tar\.age$'; }
 
 # --- config refusals ---
@@ -151,7 +159,7 @@ run verify; [ $? = 0 ] && grep -q 'sha256 ok' "$T/out"; expect "verify: the newe
 run verify --identity "$T/keys/id.txt" --name "$a1"; rc=$?
 [ "$rc" = 0 ] && grep -q 'restore drill ok' "$T/out" && grep -q 'auth-backup: restore test ok' "$T/out" && [ -z "$(ls -A "$T/tmp")" ]
 expect "verify: the restore drill decrypts, checks every file, integrity and counts, then cleans up" $?
-cp "$B/$a1" "$T/a1.bak"; printf 'X' | dd of="$B/$a1" bs=1 seek=40 conv=notrunc 2>/dev/null
+cp "$B/$a1" "$T/a1.bak"; flip "$B/$a1" 40
 run verify --name "$a1"; [ $? = 1 ] && grep -q 'sha256 mismatch' "$T/out"; expect "verify: an archive that does not match its manifest fails" $?
 cp "$T/a1.bak" "$B/$a1"
 run verify --identity "$T/missing-id.txt"; [ $? != 0 ]; expect "verify: a missing identity file is refused" $?
@@ -247,8 +255,7 @@ done
 printf 'plain text, not age\n' >"$T/plain"
 recv "put gauss-20261211T010000Z-full.tar.age" "" "$T/plain"; [ $? = 1 ] && [ ! -e "$T/remote/gauss-20261211T010000Z-full.tar.age" ] && [ -z "$(ls -A "$T/remote" | grep part)" ]
 expect "receiver: refuses anything that is not age ciphertext and leaves no partial file" $?
-cp "$T/a1.bak" "$T/a1.other"; # Flip bits of the byte at 200 (a fixed 'Y' equals the random ciphertext byte 1 run in 256, and the "different" archive was then identical).
-b=$(dd if="$T/a1.bak" bs=1 skip=200 count=1 2>/dev/null | od -An -tu1 | tr -d ' '); printf "\\$(printf '%03o' $(( (b ^ 255) )))" | dd of="$T/a1.other" bs=1 seek=200 conv=notrunc 2>/dev/null
+cp "$T/a1.bak" "$T/a1.other"; flip "$T/a1.other" 200
 recv "put $a1" "" "$T/a1.other"; [ $? = 1 ] && cmp -s "$T/a1.bak" "$T/remote/$a1"; expect "receiver: never overwrites an archive it already holds" $?
 # A put cut off before "ok" arrived is sent again by the next ship: the same bytes answer ok, nothing changes.
 recv "put $a1" "" "$T/a1.bak"; [ $? = 0 ] && grep -qx "ok $a1 $(sha "$T/a1.bak")" "$T/out" && cmp -s "$T/a1.bak" "$T/remote/$a1"
@@ -303,7 +310,7 @@ if [ "$REAL_AGE" = 1 ]; then
     && [ "$(sqlite3 "$T/restore/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] \
     && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d[0]["name"]=="judith" else 1)' "$T/restore/mesh/devices.json"
   expect "[REQ-OPS-021] restore: a full + incremental chain decrypts with real age and rebuilds the stores as they were" $?
-  cp "$B/gauss-20261210T120000Z-incr.tar.age" "$T/bad.age"; sz=$(wc -c <"$T/bad.age"); printf 'Z' | dd of="$T/bad.age" bs=1 seek=$((sz - 40)) conv=notrunc 2>/dev/null
+  cp "$B/gauss-20261210T120000Z-incr.tar.age" "$T/bad.age"; sz=$(wc -c <"$T/bad.age"); flip "$T/bad.age" $((sz - 40))
   age-keygen -o "$T/keys/other.txt" 2>/dev/null
   ! age -d -i "$T/keys/id.txt" -o "$T/x.tar" "$T/bad.age" 2>/dev/null && ! age -d -i "$T/keys/other.txt" -o "$T/x2.tar" "$B/gauss-20261210T120000Z-incr.tar.age" 2>/dev/null
   expect "[REQ-OPS-021] restore: real age refuses a corrupted archive and the wrong identity" $?
@@ -315,6 +322,47 @@ elif [ -n "${GAUSS_REQUIRE_AGE:-}" ]; then
 else
   echo "  - SKIPPED (UNVERIFIED): the real-age chain restore needs age and age-keygen; install age to run it (GAUSS_REQUIRE_AGE=1 makes this a failure)"
 fi
+
+# --- client files (GAU-297): backed up like bedrock, and a restore never brings back what was deleted ---
+B="$T/orgb"; conf; O="$L/data/commerce/orgs"; o1=11111111-1111-4111-8111-111111111111; o2=22222222-2222-4222-8222-222222222222
+for i in "$o1/ingests/a" "$o1/ingests/b" "$o2/ingests/c"; do mkdir -p "$O/$i"; echo "log $i $CANARY" >"$O/$i/upload.csv"; echo "{\"f\":\"$i\"}" >"$O/$i/meta.json"; done
+mkdir -p "$O/$o1/tmp/half"; echo "half $CANARY" >"$O/$o1/tmp/half/upload.csv"
+echo gone >"$L/data/mesh/bundles/b-gone"; echo gone >"$L/data/bedrock/gone.jsonl"
+STAMP=20261211T010000Z run run; rc=$?; mo="$B/gauss-20261211T010000Z-full.manifest"
+[ "$rc" = 0 ] && [ "$(grep -cE '^file [0-9]+ [0-9a-f]{64} orgs/' "$mo")" = 6 ] && grep -qE "^file [0-9]+ [0-9a-f]{64} orgs/$o1/ingests/a/upload.csv\$" "$mo" \
+  && ! grep -q '/tmp/' "$mo" && ! grep -rqa "$CANARY" "$B" && [ -z "$(ls -A "$T/tmp")" ]
+expect "[REQ-OPS-054] backup: client files are in the encrypted archive, without half-written uploads" $?
+run verify --identity "$T/keys/id.txt"; [ $? = 0 ] && grep -q 'restore drill ok' "$T/out"; expect "[REQ-OPS-054] verify: the restore drill covers client files" $?
+rm -rf "$O/$o1/ingests/b" "${O:?}/$o2" "$L/data/mesh/bundles/b-gone" "$L/data/bedrock/gone.jsonl"
+mkdir -p "$O/$o1/ingests/d"; echo "new $CANARY" >"$O/$o1/ingests/d/upload.csv"
+STAMP=20261211T020000Z run run; rc=$?; mi="$B/gauss-20261211T020000Z-incr.manifest"
+[ "$rc" = 0 ] && [ "$(grep -c '^file .* orgs/' "$mi")" = 1 ] && grep -q "^file .* orgs/$o1/ingests/d/upload.csv\$" "$mi" && [ "$(grep -c '^state .* orgs/' "$mi")" = 3 ]
+expect "[REQ-OPS-054] backup: client files are incremental and the manifest records which still exist" $?
+run unpack --identity "$T/keys/id.txt" --to "$T/un"; rc=$?
+tree() { (cd "$1" && find . -type f ! -name '*.part' ! -path './*/tmp/*' -exec shasum -a 256 {} + | LC_ALL=C sort); }
+[ "$rc" = 0 ] && [ "$(tree "$T/un/orgs")" = "$(tree "$O")" ] && [ "$(tree "$T/un/bedrock")" = "$(tree "$L/data/bedrock")" ] && [ "$(tree "$T/un/mesh/bundles")" = "$(tree "$L/data/mesh/bundles")" ] \
+  && [ ! -e "$T/un/orgs/$o2" ] && [ ! -e "$T/un/orgs/$o1/ingests/b" ] && [ "$(f_mode "$T/un")" = 700 ] && [ "$(ls -A "$T/un" | tr '\n' ' ')" = "auth bedrock commerce mesh orgs " ] \
+  && [ "$(sqlite3 "$T/un/commerce/commerce.db" 'SELECT count(*) FROM org;')" = 3 ]
+expect "[REQ-OPS-054] unpack: rebuilds a full + incremental chain exactly; files deleted in between do not come back" $?
+run unpack --identity "$T/keys/id.txt" --to "$T/un"; [ $? = 1 ] && grep -q 'choose a new folder' "$T/out"; expect "[REQ-OPS-054] unpack: refuses a folder that is not empty" $?
+# Off-host copies carry no manifest beside them; a missing link in the chain must not pass for a whole restore.
+mkdir -p "$T/off"; cp "$B"/*.tar.age "$T/off/"; echo x >"$O/$o1/ingests/d/meta.json"; STAMP=20261211T030000Z run run; cp "$B"/*T030000Z-incr.tar.age "$T/off/"
+keepB=$B; B="$T/off"; mv "$T/conf/backup.conf" "$T/conf/off.conf"
+run unpack --identity "$T/keys/id.txt" --to "$T/un2"; r1=$?
+rm "$T/off/gauss-20261211T020000Z-incr.tar.age"; run unpack --identity "$T/keys/id.txt" --to "$T/un3"; r2=$?
+mv "$T/conf/off.conf" "$T/conf/backup.conf"; B=$keepB
+[ "$r1" = 0 ] && [ "$(tree "$T/un2/orgs")" = "$(tree "$O")" ] && [ "$r2" = 1 ] && grep -q 'missing from the chain' "$T/out" && [ -z "$(ls -A "$T/un3" 2>/dev/null)" ]
+expect "[REQ-OPS-054] unpack: works from off-host copies without a config, and refuses a chain with a missing archive" $?
+# A client file deleted while the backup is copying (admin delete, end-date sweep) is left out, not a failed night.
+echo z >"$O/$o1/ingests/d/results"
+printf '#!/bin/bash\ncase "$*" in *orgs/*/results*) rm -f "%s" ;; esac\nexec /bin/cp "$@"\n' "$O/$o1/ingests/d/results" >"$T/bin/cp"; chmod +x "$T/bin/cp"
+STAMP=20261211T040000Z run run; rc=$?; rm -f "$T/bin/cp"
+[ "$rc" = 0 ] && ! grep -q 'd/results' "$B/gauss-20261211T040000Z-incr.manifest"
+expect "[REQ-OPS-054] backup: a client file deleted during the run is left out and the run succeeds" $?
+conf "keep=30" "full_every=7"; run run; r1=$?; g=1; grep -q '35 days' "$T/out" && g=0
+conf "keep=28" "full_every=7"; run age; r2=$?
+[ "$r1" = 1 ] && [ "$g" = 0 ] && [ "$r2" = 0 ]; expect "[REQ-OPS-054] backup: refuses a config that would keep nightly archives beyond 35 days" $?
+conf; B="$T/backups"; rm -rf "$O"
 
 # --- scheduling and alert wiring (as text: nothing is installed) ---
 U="$D/vps/systemd"

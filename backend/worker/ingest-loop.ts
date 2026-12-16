@@ -36,6 +36,7 @@ import {
 import { linkGuardian } from "../lib/connectivity.js";
 import { PipelineTimer, STAGE_BUDGET_MS } from "../lib/pipeline-timing.js";
 import { ForecastSkillTracker } from "../lib/tpm.js";
+import { FUTURE_SKEW_MS } from "../lib/freshness.js";
 import { bedrock } from "../lib/local-db.js";
 import { freshnessMs } from "../../shared/policy/freshness.js";
 import { inferAnomalyForecast } from "../ml-client/client.js";
@@ -92,6 +93,7 @@ export function freshnessTier(dataTimestamp: string | null, nowMs: number): Resi
   const t = Date.parse(dataTimestamp);
   if (!Number.isFinite(t)) return 3;
   const age = nowMs - t;
+  if (age < -FUTURE_SKEW_MS) return 3; // dated in the future: age unknown, never fresh (GAU-335)
   if (age <= NOAA_FRESH_MS) return 0;
   if (age <= NOAA_MAX_AGE_MS) return 1;
   return 3;

@@ -9,11 +9,11 @@
 #       Judith, normal user, from the live checkout, with the backend STOPPED (refuses while
 #       http://127.0.0.1:3001/health answers). In a 0700 temp dir (removed on exit): the sign-in db via
 #       auth-backup.sh (consistent, checked, sessions removed), commerce via sqlite3 .backup, the mesh
-#       device store and bundles, the bedrock dir (no *.part). One tar | age -r <recipient>: only that
+#       device store and bundles, the bedrock dir (no *.part), client files (no half-written uploads). One tar | age -r <recipient>: only that
 #       ciphertext leaves the temp dir, by scp (StrictHostKeyChecking=yes) to <host>:/var/tmp/gauss-migrate/.
 #       Prints the file name, its sha256 and a manifest (names, sizes, row counts per table; no contents).
-#       Paths: AUTH_DB_PATH, COMMERCE_DB_PATH, GAUSS_BEDROCK_DIR, MESH_STORE_PATH, MESH_BUNDLE_PATH from this
-#       process's environment (never from .env), else the backend's defaults in this checkout.
+#       Paths: AUTH_DB_PATH, COMMERCE_DB_PATH, GAUSS_BEDROCK_DIR, MESH_STORE_PATH, MESH_BUNDLE_PATH,
+#       ORG_DATA_ROOT (default orgs/ beside commerce.db) from this process's environment (never from .env), else the backend's defaults in this checkout.
 #   sudo bash migrate-data.sh restore <file.age> <sha256> [--drop-passkeys] [--dry-run]
 #       VPS, root. Checks the sha256, decrypts into a 0700 scratch dir, verifies (auth-backup.sh verify,
 #       integrity_check on each db, row counts, devices.json shape). Only then: stops gauss-hub, moves each
@@ -103,24 +103,26 @@ send() {
   local recipient=$1 target=$2
   valid_recipient "$recipient" || die "not an age public recipient (X25519 age1... or post-quantum age1pq1...)"
   if [ -z "$TO_DIR" ]; then valid_target "$target" || die "ssh target must be user@host or host (letters, digits, . - _): $target"; fi
-  local auth commerce mstore mbundles bedrock
+  local auth commerce mstore mbundles bedrock orgs
   auth=$(abs "${AUTH_DB_PATH:-$REPO/.auth.db}")
   commerce=$(abs "${COMMERCE_DB_PATH:-data/commerce/commerce.db}")
   mstore=$(abs "${MESH_STORE_PATH:-data/mesh/devices.json}")
   mbundles=$(abs "${MESH_BUNDLE_PATH:-data/mesh/bundles}")
   bedrock=$(abs "${GAUSS_BEDROCK_DIR:-$REPO/data/bedrock}")
+  orgs=$(abs "${ORG_DATA_ROOT:-$(dirname "$commerce")/orgs}")
   local name="gauss-migrate-$STAMP.tar.age"
   local dest; if [ -n "$TO_DIR" ]; then dest="$TO_DIR/"; else dest="$target:$INBOX/"; fi
   if [ "$DRY" = 1 ]; then
     say "DRY RUN: nothing below is executed; no store is read."
     say "would refuse if $HEALTH_URL answers (stop the backend first: scripts/ops/gauss-services.sh stop)"
-    say "sources: auth $auth; commerce $commerce; mesh $mstore + $mbundles; bedrock $bedrock (no *.part)"
+    say "sources: auth $auth; commerce $commerce; mesh $mstore + $mbundles; bedrock $bedrock (no *.part); client files $orgs"
     say "in a 0700 temp dir, removed on exit:"
     run bash "$AUTH_BACKUP" backup --db "$auth" --dir "<tmp>/auth-backup" --keep 1
     run sqlite3 -readonly "$commerce" ".backup '<tmp>/stage/commerce/commerce.db'"
     run cp "$mstore" "<tmp>/stage/mesh/devices.json"
     run cp -R "$mbundles" "<tmp>/stage/mesh/bundles"
     run tar -C "$bedrock" --exclude '*.part' -cf - . "| tar -C <tmp>/stage/bedrock -xf -"
+    run cp -R "$orgs" "<tmp>/stage/orgs" "(then drop each <org>/tmp)"
     run tar -C "<tmp>/stage" -cf - . "| age -r $recipient -o <tmp>/out/$name"
     if [ -n "$TO_DIR" ]; then run cp "<tmp>/out/$name" "$dest"
     else
@@ -146,6 +148,11 @@ send() {
     mkdir -p "$st/bedrock"
     tar -C "$bedrock" --exclude '*.part' -cf - . | tar -C "$st/bedrock" -xf -
   else say "no bedrock dir at $bedrock: skipped"; fi
+  if [ -d "$orgs" ]; then
+    say "client files (without half-written uploads)"
+    cp -R "$orgs" "$st/orgs"
+    rm -rf -- "$st/orgs"/*/tmp
+  else say "no client files at $orgs: skipped"; fi
   # Only plain files and dirs travel (a symlink could point anywhere on the VPS).
   [ -z "$(find "$st" -type l | sed -n 1p)" ] || die "a store holds a symlink; refusing (remove it or copy by hand)"
   manifest "$st" >"$st/MANIFEST.txt"
@@ -202,12 +209,13 @@ restore() {
   [[ "$want" =~ ^[0-9a-fA-F]{64}$ ]] || die "sha256 must be 64 hex characters"
   want=$(printf '%s' "$want" | tr 'A-F' 'a-f')
   case $file in *.age) ;; *) die "expected an .age file: $file" ;; esac
-  local auth commerce mstore mbundles bedrock
+  local auth commerce mstore mbundles bedrock orgs
   auth=$(hub_path AUTH_DB_PATH "$DATA/auth/auth.db")
   commerce=$(hub_path COMMERCE_DB_PATH "$DATA/commerce/commerce.db")
   mstore=$(hub_path MESH_STORE_PATH "$DATA/mesh/devices.json")
   mbundles=$(hub_path MESH_BUNDLE_PATH "$DATA/mesh/bundles")
   bedrock=$(hub_path GAUSS_BEDROCK_DIR "$DATA/bedrock")
+  orgs=$(hub_path ORG_DATA_ROOT "$(dirname "$commerce")/orgs")
   if [ "$DRY" = 1 ]; then
     say "DRY RUN: nothing below is executed."
     say "would check sha256 of $file = $want, then decrypt with $KEY into a 0700 scratch dir under $DATA"
@@ -217,7 +225,7 @@ restore() {
     say "would run PRAGMA integrity_check and count rows on each db, check devices.json is a list"
     run systemctl stop gauss-hub
     say "would move each replaced store aside as <name>.before-migrate-$STAMP (never deleted) and the new ones in:"
-    say "  auth $auth; commerce $commerce; mesh $mstore + $mbundles; bedrock $bedrock"
+    say "  auth $auth; commerce $commerce; mesh $mstore + $mbundles; bedrock $bedrock; client files $orgs"
     say "would keep device \"vps\" from the current mesh store if the incoming one lacks it"
     run chown -R "$SVC_USER:$SVC_USER" "$DATA"
     run systemctl start gauss-hub
@@ -239,7 +247,7 @@ restore() {
   # Only our own layout: no absolute names, no .., no links.
   local names; names=$(tar -tf "$WORK/bundle.tar")
   if printf '%s\n' "$names" | grep -Ec '^/|(^|/)\.\.(/|$)' >/dev/null; then die "archive has an absolute or .. path; refusing"; fi
-  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evc '^(FORMAT|MANIFEST\.txt|auth|commerce|mesh|bedrock)(/|$)' >/dev/null; then
+  if printf '%s\n' "$names" | sed 's#^\./##' | grep -v '^$' | grep -Evc '^(FORMAT|MANIFEST\.txt|auth|commerce|mesh|bedrock|orgs)(/|$)' >/dev/null; then
     die "archive has unexpected entries; refusing"
   fi
   mkdir -p "$WORK/in"
@@ -289,7 +297,7 @@ restore() {
   systemctl stop gauss-hub
   trap 'echo "migrate-data: interrupted during the swap. Moved-aside stores end in .before-migrate-'"$STAMP"'; gauss-hub is stopped." >&2' ERR
   local pair src dst aside ext
-  for pair in "auth/auth.db|$auth" "commerce/commerce.db|$commerce" "mesh/devices.json|$mstore" "mesh/bundles|$mbundles" "bedrock|$bedrock"; do
+  for pair in "auth/auth.db|$auth" "commerce/commerce.db|$commerce" "mesh/devices.json|$mstore" "mesh/bundles|$mbundles" "bedrock|$bedrock" "orgs|$orgs"; do
     src="$in/${pair%%|*}"; dst=${pair#*|}
     [ -e "$src" ] || { say "${pair%%|*}: not in the archive, left as it is"; continue; }
     if [ -e "$dst" ]; then
@@ -303,7 +311,7 @@ restore() {
   done
   [ "$kept" != kept ] || say "the incoming mesh store had no device \"vps\": kept this VPS's own entry"
   local d
-  for d in "$(dirname "$auth")" "$(dirname "$commerce")" "$(dirname "$mstore")" "$mbundles" "$bedrock"; do
+  for d in "$(dirname "$auth")" "$(dirname "$commerce")" "$(dirname "$mstore")" "$mbundles" "$bedrock" "$orgs"; do
     [ -e "$d" ] || continue
     [ -n "$TROOT" ] || chown -R "$SVC_USER:$SVC_USER" "$d"
     find "$d" -type d -exec chmod 0700 {} + ; find "$d" -type f -exec chmod 0600 {} +

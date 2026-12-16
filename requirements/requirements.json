@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.30.1",
+  "version": "1.31.1",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -390,8 +390,8 @@
         "Dst: weak southward IMF gives a modest equilibrium, never the -400 clamp",
         "Dst: strong driving deepens over hours and relaxes back after",
         "nowcast: constant input keeps Bz's sign and value across ticks (no component-mean shift)",
-    "GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe",
-    "Kyoto Dst: the trend comes from two measured hours 1-3 h apart, and only while current (GAU-293)"
+        "GAU-293: an hourly Dst step between two 5 s ticks is not a falling Dst, so Bz -12 with Kp 2 is not severe",
+        "Kyoto Dst: the trend comes from two measured hours 1-3 h apart, and only while current (GAU-293)"
       ]
     },
     {
@@ -2720,6 +2720,26 @@
         "hub read-only install refuses non-ed25519 keys, key options, several lines and private key text",
         "hub read-only command refuses shell syntax, unknown verbs and extra arguments before running anything",
         "hub read-only log helper takes exactly one line count from 1 to 2000"
+      ]
+    },
+    {
+      "id": "REQ-OPS-054",
+      "title": "Customer files in backups, the hub copy and restores",
+      "statement": "The nightly backup (scripts/ops/backup-all.sh) and the hub copy (scripts/ops/vps/migrate-data.sh) shall include stored customer uploads and results, encrypted like every other store and without half-written uploads. Restoring a full archive and its incrementals with `unpack` shall rebuild the stores as they were at the chosen archive, without files deleted before it, and shall refuse a chain with a missing archive. The backup shall refuse a configuration that keeps nightly archives beyond 35 days.",
+      "rationale": "Customer files (GAU-297) were in neither copy, so a lost host lost them; restoring incrementals by hand would bring back files a customer had deleted, against the privacy statement (GAU-226).",
+      "parent": "GAU-297",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-OPS-054] backup: client files are in the encrypted archive, without half-written uploads",
+        "[REQ-OPS-054] verify: the restore drill covers client files",
+        "[REQ-OPS-054] backup: client files are incremental and the manifest records which still exist",
+        "[REQ-OPS-054] unpack: rebuilds a full + incremental chain exactly; files deleted in between do not come back",
+        "[REQ-OPS-054] unpack: refuses a folder that is not empty",
+        "[REQ-OPS-054] unpack: works from off-host copies without a config, and refuses a chain with a missing archive",
+        "[REQ-OPS-054] backup: a client file deleted during the run is left out and the run succeeds",
+        "[REQ-OPS-054] backup: refuses a config that would keep nightly archives beyond 35 days",
+        "[REQ-OPS-054] migrate round trip: client files arrive without half-written uploads, and what they replace is kept aside"
       ]
     },
     {

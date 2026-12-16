@@ -39,6 +39,13 @@ fi
 [ "$1 $2" = "run test:ops" ] && [ "$mode" = opsfail ] && rc=1
 [ "$1 $2" = "run test:ops" ] && [ -s "$OPSSLEEP" ] && sleep "$(cat "$OPSSLEEP")"
 [ "$1 $2" = "run test:ui:gate" ] && [ "$mode" = uifail ] && rc=1
+# 16 Dec (review of #437): the UI gate and the VCRM need the packages npm ci installed; Node finds node_modules in the
+# folder or a parent, so a checkout with neither can't run them (playwright: not found, rc 127).
+[ "$1" = ci ] && mkdir -p node_modules
+if [ "$1 $2" = "run test:ui:gate" ] || [ "$1 $2" = "run verify" ]; then
+  p=$PWD; while [ ! -d "$p/node_modules" ] && [ "$p" != / ]; do p=$(dirname "$p"); done
+  [ -d "$p/node_modules" ] || { echo "sh: 1: playwright: not found"; echo "$(date +%s%N) $id end $* (127)" >>"$STUBLOG"; exit 127; }
+fi
 echo "$(date +%s%N) $id end $*" >>"$STUBLOG"
 exit $rc
 EOF
@@ -235,15 +242,18 @@ I=$(newc i); : >"$STUBLOG"; mode "slow 3"; echo 2 >"$OPSSLEEP"; t0=$SECONDS
 gr $R "$I" ops >"$T/o19" 2>&1; rc=$?; el=$((SECONDS - t0))
 ops_start=$(awk '/ start run test:ops /{print $1; exit}' "$STUBLOG"); test_end=$(awk '/ end test/{print $1; exit}' "$STUBLOG")
 [ "$rc" = 0 ] && grep -q "^gates rc=0 " "$T/o19" && grep -q "^ops rc=0 in .* s on $I\$" "$T/o19" \
-  && [ -n "$ops_start" ] && [ -n "$test_end" ] && [ "$ops_start" -lt "$test_end" ] && [ "$el" -lt 5 ]
-expect "T19 ops runs alongside the gates: it starts before npm test ends and the job takes about the longer of the two (${el} s)" $?
+  && [ -n "$ops_start" ] && [ -n "$test_end" ] && [ "$ops_start" -lt "$test_end" ]
+# No wall-clock bound: on a busy gatebox (16 Dec, load 5) the job took 6 s and failed "< 5 s"; the start order proves it.
+expect "T19 ops runs alongside the gates: it starts before npm test ends (${el} s)" $?
 opsdir=$(grep -m1 ' start run test:ops ' "$STUBLOG" | sed 's/.* @//')
 [ -n "$opsdir" ] && [[ "$opsdir" != */work/* ]] && [[ "$opsdir" != */work ]]
 expect "T19 the ops checkout is not inside the gates' work tree ($opsdir)" $?
-J=$(newc j); : >"$STUBLOG"; mode fail; echo 20 >"$OPSSLEEP"; t0=$SECONDS
+# A sleep length no other process uses (16 Dec: a bare "sleep 20" matched other commands of the same user, and on a
+# busy box a killed sleep can take a moment to be reaped, so allow up to 3 s for it to go).
+J=$(newc j); : >"$STUBLOG"; mode fail; OPSS=20.$((RANDOM % 900 + 100)); echo "$OPSS" >"$OPSSLEEP"; t0=$SECONDS
 gr $R "$J" ops >"$T/o19b" 2>&1; rc=$?; el=$((SECONDS - t0))
-[ "$rc" = 1 ] && grep -q "^gates rc=1 " "$T/o19b" && ! grep -q "^ops rc=" "$T/o19b" && [ "$el" -lt 15 ] \
-  && ! pgrep -u "$(id -u)" -f "sleep 20" >/dev/null
+left=1; for _ in 1 2 3 4 5 6; do pgrep -u "$(id -u)" -fx "sleep $OPSS" >/dev/null || { left=0; break; }; sleep 0.5; done
+[ "$rc" = 1 ] && grep -q "^gates rc=1 " "$T/o19b" && ! grep -q "^ops rc=" "$T/o19b" && [ "$el" -lt 15 ] && [ "$left" = 0 ]
 expect "T19 a gate failure stops the ops run: no ops line, nothing left running, no wait for it (${el} s)" $?
 : >"$OPSSLEEP"; mode pass
 
