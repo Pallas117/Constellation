@@ -152,8 +152,10 @@ export function parseCsv(text: string): { rows: string[][] } | { error: string }
 function timeFrom(value: unknown, m: LogMapping): { iso: string } | { error: string } {
   if (m.timeFormat === "unix-s" || m.timeFormat === "unix-ms") {
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
-    if (!Number.isFinite(n)) return { error: `time "${String(value)}" is not a ${m.timeFormat} number` };
-    return { iso: new Date(m.timeFormat === "unix-s" ? n * 1000 : n).toISOString() };
+    const at = new Date(m.timeFormat === "unix-s" ? n * 1000 : n);
+    // A finite number can still be outside the calendar, where toISOString throws.
+    if (Number.isNaN(at.getTime())) return { error: `time "${String(value)}" is not a ${m.timeFormat} number` };
+    return { iso: at.toISOString() };
   }
   if (typeof value !== "string" || value.trim() === "") return { error: "time is empty" };
   const v = value.trim();

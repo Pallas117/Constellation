@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.9.1",
+  "version": "1.10.0",
   "rows": [
     {
       "id": "FM-01",
@@ -593,9 +593,10 @@
         "org storage: each organisation's files sit under its own private directory",
         "org storage: an id that is not an organisation uuid is refused and touches nothing",
         "org storage: a handle for A cannot read, list, write to or delete B's ingests, nor reach them by path",
-        "org storage: every module that opens it is known here, so a new data route needs its cross-organisation tests"
+        "org storage: every module that opens it is known here, so a new data route needs its cross-organisation tests",
+        "log ingest: one organisation can't read, list or write into another's uploads, whatever the request says"
       ],
-      "gap": "No route uses the store yet; GAU-298 must add cross-organisation tests for every route it adds."
+      "gap": "The upload routes (GAU-298) are tested across organisations; any new route that opens the store needs the same tests."
     },
     {
       "id": "FM-35",

@@ -157,6 +157,9 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
    Every key needs an expiry (`expiresInDays`, 1 to 365) and at least one scope: `data:read` (space
    weather) or `records:read` (trust records). Give each system its own key with only what it uses.
    `records:read` is not read-only: each call also writes the issued-record rows that are metered.
+   `ingest:write` uploads a log file (`POST /api/v1/data/trust/ingest`, at most 1 MB and 1,000 rows), which is
+   stored for the organisation and scored, and reads its results back. Rows older than the plan's 24 h come
+   back unscored with that reason; older logs need a replay.
    The key is shown once; Gauss keeps only its SHA-256. Put it in your secret manager.
    Keys made before expiry existed keep working with both scopes; replace and revoke them when you can.
 4. Calls send `Authorization: Bearer gk_…`. Revoke a key in the same page or with

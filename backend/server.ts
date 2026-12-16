@@ -328,6 +328,7 @@ app.use("/api/mesh", mesh.agent);
 // sessions, so this also sits before session auth (backend/commerce/).
 const commerceDb = path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db");
 const commerce = new CommerceStore(commerceDb);
+const orgStorage = new OrgStorage(orgDataRoot(commerceDb));
 app.use(
   "/api/v1",
   createDataApiRouter(commerce, {
@@ -343,6 +344,7 @@ app.use(
     sources: () => getSourceStatus(),
     // Trust records read the in-memory feed (~28 h at 5 s), longer than any plan's lookback.
     environment: () => new EnvironmentHistory(getCanonicalFeed(), "live feed"),
+    orgStorage,
   }),
 );
 
@@ -910,7 +912,7 @@ export async function startBackend(options?: { host?: string; port?: number }): 
       // Telemetry retention: 3 days live, every archive kept (Josh 2026-10-29; telemetry-retention.ts).
       stopRetention = startTelemetryRetention(bedrock, retentionFromEnv());
       // Customer data: deleted 30 days after a pilot ends (GAU-297).
-      stopOrgRetention = startOrgRetention(commerce, new OrgStorage(orgDataRoot(commerceDb)));
+      stopOrgRetention = startOrgRetention(commerce, orgStorage);
 
       const address = server.address();
       const actualPort = typeof address === "object" && address?.port ? address.port : port;

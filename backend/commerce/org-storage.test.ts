@@ -346,7 +346,8 @@ test("org storage: every module that opens it is known here, so a new data route
     .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && /from "[^"]*\/org-storage\.js"/.test(fs.readFileSync(f, "utf8")))
     .map((f) => path.relative(repo, f))
     .sort();
-  // server.ts: the retention sweep. org.ts: the admin command. Before adding a route module, add tests that
+  // server.ts: the retention sweep. org.ts: the admin command. log-ingest.ts and routers.ts: the upload
+  // routes, whose cross-organisation tests are in log-ingest.test.ts. Before adding a route module, add tests that
   // organisation A's key or session can't ingest to, list, read, export or delete organisation B's data.
-  assert.deepEqual(users, ["backend/scripts/org.ts", "backend/server.ts"]);
+  assert.deepEqual(users, ["backend/commerce/log-ingest.ts", "backend/commerce/routers.ts", "backend/scripts/org.ts", "backend/server.ts"]);
 });

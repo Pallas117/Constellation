@@ -11,6 +11,9 @@ import { PROFILE_LIBRARY_VERSION, PROFILES } from "../trust/profiles.js";
 import { buildTrustRecord, MAX_OUTPUT_BYTES, TRUST_RECORD_SCHEMA } from "../trust/record.js";
 import { upsetRiskField } from "../trust/upset.js";
 import { GRANTABLE_SCOPES, KEY_SCOPES, MAX_KEY_DAYS, scopeFor } from "./key-scopes.js";
+import { builtInMappings } from "../trust/pilot-run.js";
+import { MAX_INGEST_ROWS, MAX_MAPPING_BYTES } from "./log-ingest.js";
+import { ORG_CAPS } from "./org-storage.js";
 import { PLANS } from "./plans.js";
 import { createDataApiRouter, createOrgRouter, MAX_TRUST_BATCH, type DataProvider } from "./routers.js";
 import { CommerceStore } from "./store.js";
@@ -156,6 +159,15 @@ test("openapi: trust-record limits and shape match the code", () => {
   assert.deepEqual([...props.verdict.properties.policy.required].sort(), keys(record.verdict.policy));
   assert.match(record.recordId, new RegExp(props.recordId.pattern));
   assert.match(record.hash, new RegExp(props.hash.pattern));
+});
+
+test("openapi: log-upload limits and built-in mappings match the code (GAU-298)", () => {
+  const schemas = spec.components.schemas;
+  assert.equal(schemas.LogIngestResult.properties.file.properties.rows.maximum, MAX_INGEST_ROWS);
+  assert.deepEqual([...schemas.LogIngestRequest.properties.mappingId.enum].sort(), builtInMappings().map((m) => m.id).sort());
+  const plain = (n: number) => n.toLocaleString("en-US");
+  assert.ok(schemas.LogIngestRequest.properties.log.description.includes(plain(ORG_CAPS.uploadBytes)));
+  assert.ok(schemas.LogIngestRequest.properties.mapping.description.includes(plain(MAX_MAPPING_BYTES)));
 });
 
 test("openapi: the space-weather point schema covers what the nowcast emits", () => {

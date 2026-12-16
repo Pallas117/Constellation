@@ -90,9 +90,6 @@ test("api keys: a key cannot be created without an expiry or with an unknown sco
     { scopes: "data:read", expiresInDays: 90 },
     { scopes: ["admin"], expiresInDays: 90 },
     { scopes: ["data:read", "admin"], expiresInDays: 90 },
-    // Known but reserved: no route uses it, so a key made today must not gain write access when one does (GAU-298).
-    { scopes: ["ingest:write"], expiresInDays: 90 },
-    { scopes: ["data:read", "ingest:write"], expiresInDays: 90 },
   ]) {
     assert.throws(make(bad), /expiresInDays|scopes/, JSON.stringify(bad));
   }
@@ -102,7 +99,7 @@ test("api keys: a key cannot be created without an expiry or with an unknown sco
     const o = s.createOrg("Route Co", "pilot");
     s.addMember(o.id, "alice");
     const post = (body: unknown) => fetch(`${base}/orgs/${o.id}/keys`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    for (const bad of [{ name: "ci" }, { name: "ci", scopes: ["data:read"] }, { name: "ci", scopes: ["admin"], expiresInDays: 90 }, { name: "ci", scopes: ["ingest:write"], expiresInDays: 90 }]) {
+    for (const bad of [{ name: "ci" }, { name: "ci", scopes: ["data:read"] }, { name: "ci", scopes: ["admin"], expiresInDays: 90 }]) {
       const res = await post(bad);
       assert.equal(res.status, 400, JSON.stringify(bad));
       assert.match(((await res.json()) as { error: string }).error, /expiresInDays|scopes/);

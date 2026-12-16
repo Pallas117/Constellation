@@ -5,6 +5,8 @@ import { sendJsonCompressed } from "../lib/json-response.js";
 import type { EnvironmentHistory } from "../trust/environment.js";
 import { buildTrustRecord, parseTrustRequest, type TrustRecord } from "../trust/record.js";
 import { parseKeyOptions, scopeFor } from "./key-scopes.js";
+import { ingestUpload, IngestRefused, readIngest } from "./log-ingest.js";
+import type { OrgStorage } from "./org-storage.js";
 import { PLANS, type Plan, type PlanLimits } from "./plans.js";
 import type { CommerceStore, Org, PilotInterest } from "./store.js";
 
@@ -15,6 +17,8 @@ export interface DataProvider {
   sources(): unknown;
   /** The environment history trust records are read from (GAU-57); absent when not offered. */
   environment?(): EnvironmentHistory | null;
+  /** Where customers' own logs are kept (GAU-297); absent when uploads are not offered. */
+  orgStorage?: OrgStorage;
 }
 
 /** Inferences per trust-record request. */
@@ -197,6 +201,50 @@ export function createDataApiRouter(
     res.locals.points = records.length;
     if (!batch) await sendJsonCompressed(req, res, { data: records[0], meta: meta(req) });
     else await sendJsonCompressed(req, res, { data: records, rejected, meta: { ...meta(req), count: records.length } });
+  }));
+
+  /**
+   * A customer's log file, read through a column mapping, stored for the key's organisation and
+   * scored (GAU-298; log-ingest.ts). The organisation comes only from the key.
+   */
+  router.post("/data/trust/ingest", asyncRoute(async (req: KeyedRequest, res) => {
+    const history = data.environment?.() ?? null;
+    if (!history || !data.orgStorage) {
+      res.status(503).json({ error: "Log upload is not available on this server" });
+      return;
+    }
+    const { keyId, org } = req.apiKey!;
+    try {
+      const result = ingestUpload(req.body, {
+        files: data.orgStorage.forOrg(org),
+        history,
+        maxLookbackMs: plans[org.plan].maxLookbackMs,
+        pointsLeft: res.locals.pointsLeft as number,
+        now: now(),
+        issue: (records) => store.recordTrustIssued(keyId, records.map((r) => ({ recordId: r.recordId, spacecraftId: r.inference.spacecraftId })), now()),
+      });
+      res.locals.points = result.records.length;
+      await sendJsonCompressed(req, res, { data: result, meta: meta(req) });
+    } catch (err) {
+      if (err instanceof IngestRefused) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      if (res.headersSent) throw err;
+      // The error's name only: its message can hold a path.
+      console.error(`[ingest] upload for organisation ${org.id} failed; nothing was issued: ${err instanceof Error ? err.name : typeof err}`);
+      res.status(500).json({ error: "The log could not be processed; nothing was stored or issued. Please retry." });
+    }
+  }));
+
+  router.get("/data/trust/ingest/:id", asyncRoute(async (req: KeyedRequest, res) => {
+    const result = data.orgStorage && readIngest(data.orgStorage.forOrg(req.apiKey!.org), String(req.params.id));
+    if (!result) {
+      res.status(404).json({ error: "No such upload" });
+      return;
+    }
+    res.locals.points = result.records.length;
+    await sendJsonCompressed(req, res, { data: result, meta: meta(req) });
   }));
 
   return router;

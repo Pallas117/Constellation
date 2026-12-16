@@ -139,6 +139,189 @@
         }
       }
     },
+    "/api/v1/data/trust/ingest": {
+      "post": {
+        "x-gauss-access": "api-key",
+        "x-gauss-scope": "ingest:write",
+        "operationId": "ingestLog",
+        "summary": "Upload an inference log; it is stored for your organisation and scored",
+        "description": "Send the file's text in `log` with one column mapping: `mapping` (your own) or `mappingId` (a built-in one). At most 1,000,000 bytes and 1,000 rows. Every row is either scored or listed in `rejected` with its reasons; nothing is dropped silently. Rows older than the plan's lookback are not scored: older logs need a replay. The organisation comes only from the API key. The log and its results are kept until 30 days after the pilot ends. Each scored row is one data point and one invoiced record. It is all or nothing: if anything can't be written, no upload is kept and nothing is issued. Sending the same log again stores, scores and invoices it again.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogIngestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The upload's id, its scored records and the rows that were not scored",
+            "headers": {
+              "X-Quota-Limit": {
+                "$ref": "#/components/headers/QuotaLimit"
+              },
+              "X-Quota-Remaining": {
+                "$ref": "#/components/headers/QuotaRemaining"
+              },
+              "X-Points-Limit": {
+                "$ref": "#/components/headers/PointsLimit"
+              },
+              "X-Points-Remaining": {
+                "$ref": "#/components/headers/PointsRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogIngestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body was not valid JSON (`invalid JSON`), the log or mapping can't be used (the error says why), the log is over 1,000 rows, or CyberTiger refused the request (with `requestId`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/PlanForbidden"
+          },
+          "409": {
+            "description": "The organisation's storage can't take it: no pilot end date is set, the pilot has ended, or it is at its storage or upload limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is over 2 MB, or the log is over 1,000,000 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "A minute, daily or data-budget limit was reached, or this log has more rows to score than today's data budget has left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something could not be written, so nothing was stored or issued; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server does not offer log upload, or the request could not be counted against the key's minute limit (then with Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data/trust/ingest/{id}": {
+      "get": {
+        "x-gauss-access": "api-key",
+        "x-gauss-scope": "ingest:write",
+        "operationId": "getLogIngest",
+        "summary": "Read an upload's result again",
+        "description": "The same result the upload returned. Only your own organisation's uploads are found. Each record counts towards the data budget but is not invoiced again.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The `id` from the upload's response"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stored result",
+            "headers": {
+              "X-Quota-Limit": {
+                "$ref": "#/components/headers/QuotaLimit"
+              },
+              "X-Quota-Remaining": {
+                "$ref": "#/components/headers/QuotaRemaining"
+              },
+              "X-Points-Limit": {
+                "$ref": "#/components/headers/PointsLimit"
+              },
+              "X-Points-Remaining": {
+                "$ref": "#/components/headers/PointsRemaining"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogIngestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/GuardRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/PlanForbidden"
+          },
+          "404": {
+            "description": "Your organisation has no upload with this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/LimiterUnavailable"
+          }
+        }
+      }
+    },
     "/api/orgs/mine": {
       "get": {
         "security": [{ "session": [] }],
@@ -865,6 +1048,144 @@
           }
         }
       },
+      "LogIngestRequest": {
+        "type": "object",
+        "required": [
+          "log"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "mapping"
+            ]
+          },
+          {
+            "required": [
+              "mappingId"
+            ]
+          }
+        ],
+        "properties": {
+          "log": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file's text: CSV, JSON or JSONL, as the mapping's `format` says. At most 1,000,000 bytes as UTF-8."
+          },
+          "mapping": {
+            "type": "object",
+            "description": "How your columns become record fields: schema `gauss.log-mapping/0.1`, or `gauss.yamcs-csv-mapping/0.1` for a Yamcs CSV export. At most 16,384 bytes; `id` and `version` at most 128 characters."
+          },
+          "mappingId": {
+            "type": "string",
+            "enum": [
+              "generic-csv",
+              "gpu-h100-jsonl",
+              "jetson-orin-jsonl"
+            ],
+            "description": "A mapping shipped with Gauss"
+          }
+        }
+      },
+      "LogIngestResult": {
+        "type": "object",
+        "required": [
+          "id",
+          "file",
+          "mapping",
+          "scored",
+          "rejected",
+          "records"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "file": {
+            "type": "object",
+            "required": [
+              "sha256",
+              "bytes",
+              "rows"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "rows": {
+                "type": "integer",
+                "maximum": 1000
+              }
+            }
+          },
+          "mapping": {
+            "type": "object",
+            "required": [
+              "id",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            }
+          },
+          "scored": {
+            "type": "integer",
+            "description": "How many rows were scored and invoiced"
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "row",
+                "errors"
+              ],
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "description": "1-based data row in the file"
+                },
+                "errors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrustRecord"
+            }
+          }
+        }
+      },
+      "LogIngestResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LogIngestResult"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
       "Plan": { "enum": ["free", "pilot", "enterprise"], "description": "What an organisation has bought (backend/commerce/plans.ts); set by an admin" },
       "PlanLimits": {
         "type": "object",
@@ -923,11 +1244,11 @@
       "KeyScope": {
         "type": "string",
         "enum": ["data:read", "records:read", "ingest:write"],
-        "description": "`data:read`: space-weather points and source status. `records:read`: score inferences and get their trust records; each call also writes issued-record rows, which are metered. `ingest:write`: reserved for log upload; no route uses it yet, so no key can be given it."
+        "description": "`data:read`: space-weather points and source status. `records:read`: score inferences and get their trust records; each call also writes issued-record rows, which are metered. `ingest:write`: upload a log file, which is stored for the organisation and scored, and read its results back."
       },
       "GrantableKeyScope": {
         "type": "string",
-        "enum": ["data:read", "records:read"],
+        "enum": ["data:read", "records:read", "ingest:write"],
         "description": "Scopes a new key may be given: those a route uses today. See KeyScope."
       },
       "CreateKeyRequest": {
