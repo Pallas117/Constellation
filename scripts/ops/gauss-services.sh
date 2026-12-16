@@ -293,6 +293,11 @@ gatebox_ops_failed() { # gatebox_ops_failed <sha> <log>: 0 when the gatebox's op
   counts=$(grep -Eo 'gauss-services: [0-9]+ passed, [0-9]+ failed' "$2" 2>/dev/null | tail -1)
   [[ "$last" =~ ^ops\ rc=([0-9]+)\ in\ [0-9]+\ s\ on\ ([0-9a-f]{40})$ ]] && [ "${BASH_REMATCH[2]}" = "$1" ] || return 1
   if [ "${BASH_REMATCH[1]}" != 0 ] || { [ -n "$counts" ] && [[ "$counts" != *", 0 failed" ]]; }; then
+    # test:ops chains its suites with &&, so the last count belongs to the suite that failed, or to the one before it.
+    if [[ "$counts" == *", 0 failed" ]]; then
+      counts=$(grep -Eo '^[a-z][a-z -]*: [0-9]+ passed, [0-9]+ failed' "$2" | tail -1)
+      [[ "$counts" != *", 0 failed" ]] || counts="failed after $counts"
+    fi
     echo "$last${counts:+ (${counts#gauss-services: })}"; return 0
   fi
   return 1
@@ -1141,6 +1146,15 @@ prebuild_backend() { # prebuild_backend <checkout-dir>: sets BACKEND_ARGS
   fi
 }
 
+# The first python3 on the deployer's PATH may be /usr/bin's, which has no numpy: training then failed on 8 of 20
+# nights (25 Nov to 15 Dec 2026), depending on who deployed last.
+learning_python() { # the python3 the nightly learning agent runs: one with numpy, else the PATH's with a warning
+  local d
+  if d=$(gates_python_dir); then echo "$d/python3"; return 0; fi
+  echo "warning: no python3 with numpy found; nightly learning will fail" >&2
+  command -v python3
+}
+
 install_agents() { # install_agents <checkout-dir>: build the site, write and (re)load the agents
   local dir=$1 l
   [ -f "$dir/backend/server.ts" ] || { echo "$dir is not a Gauss checkout" >&2; return 1; }
@@ -1150,8 +1164,9 @@ install_agents() { # install_agents <checkout-dir>: build the site, write and (r
   prebuild_backend "$dir"
   plist uk.lightbound.gauss-backend "$dir" "$LOGS/backend.log" keepalive \
     "$NODE" --env-file-if-exists=.env "${BACKEND_ARGS[@]}" >"$AGENTS/uk.lightbound.gauss-backend.plist"
+  local learnpy; learnpy=$(learning_python)
   plist uk.lightbound.gauss-learning "$dir" "$LOGS/learning.log" nightly \
-    "$(command -v python3)" -I ml/train/nightly.py --telemetry data/bedrock/telemetry.jsonl >"$AGENTS/uk.lightbound.gauss-learning.plist"
+    "$learnpy" -I ml/train/nightly.py --telemetry data/bedrock/telemetry.jsonl >"$AGENTS/uk.lightbound.gauss-learning.plist"
   plist uk.lightbound.gauss-frontend "$dir" "$LOGS/frontend.log" keepalive \
     "$NODE" node_modules/vite/bin/vite.js preview --config frontend/vite.config.ts --host 127.0.0.1 --port 8080 --strictPort \
     >"$AGENTS/uk.lightbound.gauss-frontend.plist"
@@ -2884,7 +2899,7 @@ else:
 # its own share back). Only a URL counts: the Mesh page's code names the ".ts.net" suffix itself
 # (lib/mesh-onboarding.ts), and a bare 'ts.net' match failed every deploy of main on 2026-10-31.
 tailnet_api_in() { grep -rEqs 'https?://[A-Za-z0-9.-]+\.ts\.net' "$1"; }
-# learning_line <checkout>: "ok|no <text>" for check. The nightly run records candidates in
+# learning_line <checkout>: "ok|no|warn <text>" for check; warn when the newest run in learning.log failed. The nightly run records candidates in
 # $GAUSS_ML_MODELS_DIR or <checkout>/data/ml (untracked, GAU-302); the git-tracked ml/models/registry.json
 # holds promoted models only and is read as a fallback before the first run under this layout.
 # checked_at = the last run (an unchanged night skips retraining); trained_at = the last retrain.
@@ -2899,10 +2914,22 @@ try:
     when = lambda t: t[:16].replace("T", " ")
     ran, trained = m.get("checked_at") or m["trained_at"], m["trained_at"]
     extra = "" if ran == trained else ", trained %s UTC" % when(trained)
-    print("ok last learning run %s UTC (%s, %s, %s%s)" % (when(ran), m["version"], gate, m.get("status", "?"), extra))
+    good = "%s UTC (%s, %s, %s%s)" % (when(ran), m["version"], gate, m.get("status", "?"), extra)
+    last = {}
+    try:
+        for line in open(sys.argv[2], encoding="utf-8", errors="replace"):
+            try: row = json.loads(line)
+            except ValueError: continue
+            if isinstance(row, dict) and row.get("run"): last = row
+    except OSError: pass
+    if last.get("status") == "failed" and last["run"][:19] > ran[:19]:
+        why = (str(last.get("error") or "").strip().splitlines() or ["no reason logged"])[-1][:120]
+        print("warn last nightly learning run FAILED %s UTC (%s); last good run %s" % (when(last["run"]), why, good))
+    else:
+        print("ok last learning run " + good)
 except Exception:
     print("no no learning run recorded yet (runs nightly at 03:00)")
-' "$reg" 2>/dev/null || echo "no no learning run recorded yet"
+' "$reg" "${LOGS:-}/learning.log" 2>/dev/null || echo "no no learning run recorded yet"
 }
 
 # devices_lines (GAU-309, REQ-OPS-050): one line per device from the device-needs records Argo writes
@@ -3292,7 +3319,7 @@ health() {
   return 0
 }
 
-backup_state() { # "ok|no <description>" for status, check and the guard (GAU-301 L4)
+backup_state() { # "ok|no|warn <description>" for status, check and the guard (GAU-301 L4)
   local out rc=0 kv run_h="" ship_h="" fails=0 target=no evicted=0 watch="" w hosts="" frozen=()
   [ ! -f "$STOPPED" ] || frozen=(--frozen)
   out=$(bash "$BACKUP_ALL" age --max-h "$BACKUP_MAX_H" ${frozen[@]+"${frozen[@]}"} 2>&1) || rc=$?
@@ -3302,7 +3329,7 @@ backup_state() { # "ok|no <description>" for status, check and the guard (GAU-30
   done
   for w in ${watch//,/ }; do hosts+="; ${w%%:*} newest off-host ${w#*:} h ago"; done
   case $rc in
-    3) echo "ok off-host backups not set up yet (one-time steps: docs/INSTALL.md §8)" ;;
+    3) echo "warn off-host backups not set up yet (one-time steps: docs/INSTALL.md §8)" ;;
     0)
       if [ ${#frozen[@]} -gt 0 ]; then echo "ok live stopped here: final backup kept, last run ${run_h} h ago${hosts}"
       else echo "ok encrypted backup ${run_h} h ago, shipped off-host ${ship_h} h ago${hosts}"; fi ;;
@@ -3358,8 +3385,15 @@ backup_nightly() {
   return "$rc"
 }
 
-# item ok|no <text>: one checklist line; a "no" sets the caller's $fail.
-item() { if [ "$1" = ok ]; then printf '  \033[32m✓\033[0m %s\n' "$2"; else printf '  \033[31m✗\033[0m %s\n' "$2"; fail=1; fi; }
+# item ok|no|warn <text>: one checklist line. A "no" sets the caller's $fail; a "warn" (something missing or failed
+# that a deploy or rollback can't fix) only adds to its $warns, so it never looks like a ✓.
+item() {
+  case $1 in
+    ok) printf '  \033[32m✓\033[0m %s\n' "$2" ;;
+    warn) printf '  \033[33m!\033[0m %s\n' "$2"; warns=$((${warns:-0} + 1)) ;;
+    *) printf '  \033[31m✗\033[0m %s\n' "$2"; fail=1 ;;
+  esac
+}
 
 network_item() {
   local argo ok; argo=$("$ARGO" status 2>/dev/null || echo "argo missing")
@@ -3519,7 +3553,7 @@ data_flow_item() { # GAU-301: /health data; an upstream gap is a ✓ notice, onl
 }
 
 check() { # pre-demo checklist
-  local fail=0 ok
+  local fail=0 warns=0 ok
   network_item
   [ "$(code http://127.0.0.1:3001/health)" = 200 ] && ok=ok || ok=no; item $ok "backend up (:3001)"
   [ "$(code http://127.0.0.1:8080/)" = 200 ] && ok=ok || ok=no; item $ok "website up (:8080)"
@@ -3590,7 +3624,8 @@ except Exception:
   local fb; fb=$(fallback_state); item "${fb%% *}" "${fb#* }"
   local dep; dep=$(deploy_state); item "${dep%% *}" "${dep#* }"
   local bk; bk=$(backup_state); item "${bk%% *}" "${bk#* }"
-  [ $fail = 0 ] && echo "Ready to demo." || echo "Not ready: fix the ✗ items above."
+  local note=""; [ "$warns" = 0 ] || note=" $warns warning(s): see the ! items above."
+  [ $fail = 0 ] && echo "Ready to demo.$note" || echo "Not ready: fix the ✗ items above.$note"
   return $fail
 }
 
