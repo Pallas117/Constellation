@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "rows": [
     {
       "id": "FM-01",
@@ -560,6 +560,24 @@
         "[REQ-OPS-022] vps backup unit: skipped until configured, and a failure runs the alert unit at once"
       ],
       "gap": "Whether argo notify on the hub reaches the phone is not tested end to end (the hub's argo is a relay peer); Judith's watch check is the tested net and alerts within 30 h. After Judith is retired as a host, the watch must move to another machine with a phone channel."
+    },
+    {
+      "id": "FM-33",
+      "item": "Organisation API key",
+      "failureMode": "Leaked (log, repository, shared machine) and used by someone else",
+      "effect": "Another party reads the organisation's data allowance and, once log upload exists, could write to its storage",
+      "detection": "lastUsedAt and per-key usage on the API keys page; no automatic alert",
+      "mitigation": "Keys expire, carry only the scopes they need, are revoked at once and are stored only as SHA-256",
+      "severity": 4,
+      "likelihood": 3,
+      "residualLikelihood": 2,
+      "verifiedBy": [
+        "api keys: an expired key is refused with 401 on every /api/v1 route",
+        "api keys: a revoked key is refused on the next request",
+        "api keys: each route refuses a key that has every scope except the one it needs",
+        "api keys: the plain key is never stored or logged"
+      ],
+      "gap": "Keys made before GAU-296 have no expiry; they must be replaced and revoked by hand."
     }
   ]
 }
