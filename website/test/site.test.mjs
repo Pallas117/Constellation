@@ -1110,3 +1110,46 @@ test("release switch: if accounts aren't really open (RELEASE full without DATA)
   assert.equal(forRelease(page, { RELEASE: "public", DATA: {} }), page.replace(SIGN_IN_PILL, CONTACT_PILL));
   assert.equal(forRelease(page, { RELEASE: "full", DATA: {} }), page, "really open: Sign in stays");
 });
+
+// ---- The sky, shown (16 Dec 2026) ----
+test("weather: three days of Kp and NOAA's outlook, from files already fetched; unknown stays unknown", async () => {
+  const { normaliseWeather } = await import("../worker/feeds.js");
+  const { gOf, renderKpHistory, renderOutlook, renderWeather } = await import("../worker/render.js");
+  const now = Date.parse("2026-12-16T01:40:00Z");
+  const day = (date, g, s, r) => ({ DateStamp: date, TimeStamp: "00:00:00", R: { Scale: null, MinorProb: r }, S: { Scale: null, Prob: s }, G: { Scale: g } });
+  const zero = { Scale: "0", Text: "none" };
+  const scales = { 0: { DateStamp: "2026-12-16", TimeStamp: "01:34:00", G: zero, S: zero, R: zero }, 1: day("2026-12-16", "0", "1", "5"), 2: day("2026-12-17", "2", null, "101"), 3: day("2026-12-18", null, "1", "5") };
+  const kp = [["2026-12-10T00:00:00", 8], ["2026-12-14T21:00:00", 4.33], ["2026-12-15T00:00:00", 4.67], ["2026-12-15T03:00:00", 7], ["2026-12-15T06:00:00", 12], ["2026-12-15T21:00:00", 3]].map(([time_tag, Kp]) => ({ time_tag, Kp }));
+  const w = normaliseWeather({ scales, kp, wind: null, mag: null }, now);
+  assert.deepEqual(w.kpHistory.map((r) => r.value), [4.33, 4.67, 7, 3], "older than three days and impossible values are left out");
+  assert.deepEqual(w.outlook, [{ date: "2026-12-16", G: 0, S: 1, R: 5 }, { date: "2026-12-17", G: 2, S: null, R: null }, { date: "2026-12-18", G: null, S: 1, R: 5 }]);
+  const chart = renderKpHistory(w, now);
+  assert.deepEqual(["b0", "b1", "b3"].map((c) => chart.split(`class="${c}"`).length - 1), [2, 1, 1]);
+  assert.match(chart, /Highest: 7\.0/);
+  const out = renderOutlook(w, now);
+  assert.match(out, /lvl-1">G2<\/b><span class="m">Radiation storm \?<br>Radio blackout \?/, "missing or impossible chances show ?");
+  assert.match(out, />G\?<\/b>/);
+  assert.doesNotMatch(renderOutlook(w, now + 2 * 86_400_000), /16 Dec|17 Dec/, "a day that has passed is not an outlook");
+  assert.deepEqual([4.33, 4.67, 5.67, 7.67, 8.67, 9].map(gOf), [0, 1, 2, 4, 4, 5]);
+  const old = { ...w }; delete old.kpHistory; delete old.outlook; // a record stored before this change
+  assert.doesNotMatch(renderWeather({ data: old, fetchedAt: new Date(now).toISOString() }, now), /kp72|outlook/);
+  assert.doesNotMatch(chart + out, /style=|on[a-z]+=/, "nothing the security policy would block");
+});
+
+test("storm story: the chart is drawn from the replay archive, and the page is linked from /gauss/", async () => {
+  const { loadStorm, stormChart } = await import("../tools/make_storm.mjs");
+  assert.ok(html["/gauss/storms/"].includes(stormChart(loadStorm())), "run website/tools/make_storm.mjs");
+  assert.match(stormChart(loadStorm()), /At 01:23 UT an X5\.8 flare peaks/);
+  assert.match(gauss, /href="\/gauss\/storms\/"/);
+});
+
+test("sample report: the bar shows the table's own counts, and state names never break mid-word", () => {
+  const page = read("gauss/evidence/index.html");
+  const counts = [...page.matchAll(/<\/span><\/td><td>([\d,]+)<\/td>/g)].map((m) => Number(m[1].replace(",", "")));
+  const total = counts.reduce((a, b) => a + b, 0);
+  assert.match(text(page), new RegExp(`${total.toLocaleString("en-GB")} records\\. ${total - counts[0]} to look at\\.`));
+  const widths = [...page.match(/<div class="mix">[\s\S]*?<\/div>/)[0].matchAll(/<rect x="([\d.]+)"/g)].map((m) => Number(m[1]));
+  let sum = 0;
+  counts.forEach((c, i) => { assert.ok(Math.abs(widths[i] - (sum / total) * 1000) < 0.2, `segment ${i}`); sum += c; });
+  assert.match(read("assets/site.css"), /\.table \.st\{white-space:nowrap\}/);
+});
