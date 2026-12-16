@@ -6,6 +6,8 @@
 # run says so, so the crypto itself is then UNVERIFIED here.
 #   bash scripts/ops/backup-all.test.sh       (part of npm run test:ops)
 #   GAUSS_OPS_JUNIT=<file> also writes a JUnit report, one case per expect, named as the expect.
+# shellcheck disable=SC2319,SC2010 # "[ condition ]; expect <name> $?" reads the condition's result at once, and the
+# archives these tests list are ones they made, with plain names.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 S="$D/backup-all.sh"; R="$D/backup-receive.sh"
@@ -18,7 +20,7 @@ expect() { # expect <name> <condition-exit-code>
 }
 if stat -c %a / >/dev/null 2>&1; then f_mode() { stat -c %a "$1"; }; else f_mode() { stat -f %Lp "$1"; }; fi
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-CANARY=CANARY-PLAINTEXT-7731
+CANARY="CANARY-PLAINTEXT-7731"
 
 mkdir -p "$T/bin" "$T/home" "$T/tmp" "$T/conf" "$T/remote" "$T/keys"
 # --- age: real if installed, else a stand-in ---
