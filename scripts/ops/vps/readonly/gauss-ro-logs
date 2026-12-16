@@ -1,0 +1,8 @@
+#!/bin/bash
+# Root helper for gauss-ro (the one command its sudoers rule allows): the last N lines of the hub's own units.
+#   /usr/local/sbin/gauss-ro-logs <1-2000>
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+[ $# -eq 1 ] && [[ "$1" =~ ^[0-9]{1,4}$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 2000 ] \
+  || { echo "usage: gauss-ro-logs <1-2000>" >&2; exit 2; }
+exec journalctl -u gauss-hub -u argo-relay -n "$1" --no-pager -o short-iso
