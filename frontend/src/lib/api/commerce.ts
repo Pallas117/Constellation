@@ -3,7 +3,7 @@ import { describeHttpFailure } from "./http-error";
 // Client for organisation self-service (/api/orgs) and the public pilot form.
 // Session cookies are attached by lib/api/backend-credentials.
 
-export const BACKEND_URL = apiBase();
+const BACKEND_URL = apiBase();
 
 export type Plan = "free" | "pilot" | "enterprise";
 
