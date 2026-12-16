@@ -40,7 +40,7 @@ function walk(dir) {
 
 // ---- GAU-12: the Gauss page ----
 const gauss = html["/gauss/"];
-const claimsBox = gauss.match(/<h3>We don't claim<\/h3>[\s\S]*?<\/ul>/)?.[0] ?? "";
+const claimsBox = gauss.match(/<h3>We don&rsquo;t claim<\/h3>[\s\S]*?<\/ul>/)?.[0] ?? "";
 const gaussBody = text(gauss.replace(claimsBox, ""));
 
 test("GAU-12: Gauss wedge, buyer and call to action are in the first screen", () => {
@@ -1205,6 +1205,14 @@ test("storm films answer byte ranges: iPhone Safari plays nothing without a 206"
   const routed = await worker.fetch(new Request(url, { headers: { range: "bytes=0-1" } }), env, { waitUntil() {} });
   assert.equal(routed.status, 206, "the Worker routes films here");
   assert.match(readFileSync(join(pub, "..", "wrangler.jsonc"), "utf8"), /"run_worker_first": \[[^\]]*"\/assets\/media\/storms\/\*"/);
+});
+
+test("polish found in the live check of 16 Dec 2026 stays fixed", () => {
+  const css = readFileSync(join(pub, "assets", "site.css"), "utf8");
+  assert.doesNotMatch(css, /\.btn:not\(\.ghost\):not/, "the primary's styles outrank .btn.argo and hide its rim");
+  assert.match(css, /\.share a\{[^}]*min-width:24px/, "the X link is wide enough to tap");
+  assert.match(css, /\.two\+\.tw td:not\(:last-child\)\{white-space:nowrap\}/, "a state never breaks mid-word on a phone");
+  assert.match(css, /section:has\(\.sweep\)\{background:#050505\}/);
 });
 
 test("show, not tell: the Argo page and the landing stay short", () => {

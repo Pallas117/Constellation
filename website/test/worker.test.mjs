@@ -528,9 +528,9 @@ test("public release: pages offer pilots and an email route; later plans are in 
   }
   // The landing page's one door: "Sign in with Argo" pointing at the replay, and a line that says so.
   const home = await (await call("/")).text();
-  assert.match(home, /<a class="btn argo radiate" href="\/gauss\/#replay"><img class="sail" src="\/assets\/marks\/argo-mark-colour-dark\.svg"[^>]*>Sign in with Argo<\/a>/);
+  assert.match(home, /<a class="btn argo radiate" href="\/gauss\/storms\/#pick"><img class="sail" src="\/assets\/marks\/argo-mark-colour-dark\.svg"[^>]*>Watch a real storm<\/a>/);
   assert.doesNotMatch(home, /href="\/live"/, "nothing points at a sign-in redirect this release does not carry");
-  assert.match(home, /this button plays a replay of the live view/);
+  assert.match(home, /Sign-in isn&rsquo;t open yet/);
   const open = { ...env, EDU_SALES: "open", SUPPORT_URL: "https://buy.stripe.com/test_00abc123" };
   assert.doesNotMatch(await (await send(open, new Request("https://lightbound.space/education/"))).text(), /\/app\/\?edu=start/, "education stays opening soon");
   assert.doesNotMatch(await (await send(open, new Request("https://lightbound.space/constellation/"))).text(), /Support Constellation/, "no payment links");
