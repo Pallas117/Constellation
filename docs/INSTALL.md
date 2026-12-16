@@ -155,7 +155,11 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
    weather) or `records:read` (trust records). Give each system its own key with only what it uses.
    `records:read` is not read-only: each call also writes the issued-record rows that are metered.
    The key is shown once; Gauss keeps only its SHA-256. Put it in your secret manager.
-   Keys made before expiry existed keep working with both scopes; replace and revoke them when you can.
+   Keys made before expiry existed keep working with both scopes, with no cut-off. To replace them, run
+   `npm run org -- keys-no-expiry`: it lists each one with its organisation, name, prefix, created date
+   and last use (never the key). For each: a member of that organisation makes a new key, moves the system
+   to it, checks that the old key's last use stops moving, then revokes the old one (step 4). Revoke a
+   key that was never used straight away.
 4. Calls send `Authorization: Bearer gk_…`. Revoke a key in the same page or with
    `DELETE /api/orgs/{orgId}/keys/{keyId}`; it stops working at once.
    An expired or revoked key gets 401; a key without the route's scope gets 403.

@@ -209,6 +209,15 @@ export class CommerceStore {
     }));
   }
 
+  /** Active keys with no cut-off (made before GAU-296), across all organisations: the ones to replace (GAU-345). */
+  keysWithoutExpiry(): Array<ApiKeyInfo & { orgName: string }> {
+    return this.listOrgs().flatMap((org) =>
+      this.listKeys(org.id)
+        .filter((k) => k.expiresAt === null && k.revokedAt === null)
+        .map((k) => ({ ...k, orgName: org.name })),
+    );
+  }
+
   revokeKey(orgId: string, keyId: string): boolean {
     return (
       this.db.prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND org_id = ? AND revoked_at IS NULL").run(nowIso(), keyId, orgId).changes === 1

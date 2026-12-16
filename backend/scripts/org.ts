@@ -9,6 +9,7 @@
 //   npm run org -- usage <org-id> [YYYY-MM]          (for invoicing / pilot evidence)
 //   npm run org -- usage-csv <org-id> <from YYYY-MM> [to YYYY-MM] > usage.csv
 //                                                    (trust records per spacecraft-month, GAU-70)
+//   npm run org -- keys-no-expiry                    (active keys made before expiry existed, to replace; never the key itself)
 //   npm run org -- leads                             ("Request a pilot" submissions)
 import Database from "better-sqlite3";
 import path from "node:path";
@@ -37,6 +38,9 @@ function fail(message: string): never {
   console.error(message);
   process.exit(1);
 }
+
+/** Organisation members choose key names: keep control and text-direction characters off the admin's terminal. */
+const printable = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?");
 
 function org(id: string) {
   return store.getOrg(id) ?? fail(`No organisation with id ${id}. See: npm run org -- list`);
@@ -96,6 +100,14 @@ switch (cmd) {
     console.error(`${o.name}: ${s.records} trust records, ${s.spacecraftMonths} spacecraft-months, ${from} to ${to}`);
     break;
   }
+  case "keys-no-expiry": {
+    const keys = store.keysWithoutExpiry();
+    if (keys.length === 0) console.log("Every active key has an expiry.");
+    for (const k of keys) {
+      console.log(`${printable(k.orgName)} (${k.orgId})  "${printable(k.name)}"  ${k.prefix}…  created ${k.createdAt.slice(0, 10)}  ${k.lastUsedAt ? `last used ${k.lastUsedAt.slice(0, 16).replace("T", " ")} UTC` : "never used"}  key id ${k.id}`);
+    }
+    break;
+  }
   case "leads": {
     const leads = store.listPilotRequests();
     if (leads.length === 0) console.log("No pilot requests yet.");
@@ -106,5 +118,5 @@ switch (cmd) {
     break;
   }
   default:
-    fail("Usage: npm run org -- <list|create|plan|add-member|remove-member|usage|usage-csv|leads> …");
+    fail("Usage: npm run org -- <list|create|plan|add-member|remove-member|usage|usage-csv|keys-no-expiry|leads> …");
 }

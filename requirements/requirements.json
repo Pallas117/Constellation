@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.28.0",
+  "version": "1.31.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2770,6 +2770,19 @@
         "api keys: HEAD, a trailing slash and upper case need the same scope as the route they reach",
         "api keys: keys made before expiry and scopes keep working with read scopes and no cut-off",
         "api keys: the plain key is never stored or logged"
+      ]
+    },
+    {
+      "id": "REQ-SEC-035",
+      "title": "Admins can list API keys that have no expiry",
+      "statement": "An admin command shall list every active organisation API key that has no expiry, with its organisation, name, prefix, created date and last use; it shall not print the key or its hash, and shall replace control characters in names.",
+      "rationale": "Keys made before GAU-296 have no cut-off, so someone must be able to see which to replace (GAU-345).",
+      "parent": "GAU-345",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "api keys: the admin command lists only active keys with no expiry, with their last use and never the key",
+        "api keys: a key name cannot put control characters on the admin's terminal"
       ]
     }
   ]

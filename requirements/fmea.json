@@ -1,6 +1,6 @@
 {
   "$comment": "Ingest pipeline and operations FMEA (GAU-121; operations rows GAU-163). NASA SP-2016-6105 Rev 2 §6.4. Severity/likelihood 1-5; risk = S x L. residualLikelihood is after the mitigation. verifiedBy = exact test names proving the mitigation; gap = what is still missing. Checked by `npm run verify`.",
-  "version": "1.8.0",
+  "version": "1.9.1",
   "rows": [
     {
       "id": "FM-01",
@@ -575,9 +575,10 @@
         "api keys: an expired key is refused with 401 on every /api/v1 route",
         "api keys: a revoked key is refused on the next request",
         "api keys: each route refuses a key that has every scope except the one it needs",
-        "api keys: the plain key is never stored or logged"
+        "api keys: the plain key is never stored or logged",
+        "api keys: the admin command lists only active keys with no expiry, with their last use and never the key"
       ],
-      "gap": "Keys made before GAU-296 have no expiry; they must be replaced and revoked by hand."
+      "gap": "Keys made before GAU-296 have no expiry; npm run org -- keys-no-expiry lists them (GAU-345), and they must be replaced and revoked by hand."
     }
   ]
 }

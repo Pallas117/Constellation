@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import express, { type Router } from "express";
 import type { AuthenticatedRequest } from "../auth.js";
@@ -229,6 +231,62 @@ test("api keys: the plain key is never stored or logged", async () => {
     }, new CommerceStore(file));
   } finally {
     Object.assign(console, original);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("api keys: the admin command lists only active keys with no expiry, with their last use and never the key", () => {
+  const { file, key, dir } = legacyDb();
+  const run = () =>
+    execFileSync(process.execPath, ["--import", "tsx", "backend/scripts/org.ts", "keys-no-expiry"], {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      encoding: "utf8",
+      stdio: "pipe",
+      env: { ...process.env, COMMERCE_DB_PATH: file },
+    });
+  try {
+    const store = new CommerceStore(file);
+    const old = store.resolveKey(key)!;
+    const legacy = store.listKeys(old.org.id)[0];
+    const dated = store.createKey(old.org.id, "has an expiry", "u", { scopes: ["data:read"], expiresInDays: 30 });
+    assert.deepEqual(store.keysWithoutExpiry().map((k) => [k.orgName, k.id, k.lastUsedAt]), [["Legacy Co", legacy.id, null]]);
+
+    const before = run();
+    for (const want of ["Legacy Co", old.org.id, "old", legacy.prefix, legacy.id, legacy.createdAt.slice(0, 10), "never used"]) assert.ok(before.includes(want), want);
+    assert.ok(!before.includes("has an expiry") && !before.includes(dated.info.prefix));
+
+    store.recordUse(legacy.id, "/data/sources/status", new Date("2026-12-14T09:30:00Z"));
+    const after = run();
+    assert.ok(after.includes("last used 2026-12-14 09:30 UTC"));
+    const stored = new Database(file, { readonly: true });
+    const { key_hash } = stored.prepare("SELECT key_hash FROM api_keys WHERE id = ?").get(legacy.id) as { key_hash: string };
+    stored.close();
+    for (const out of [before, after]) assert.ok(!out.includes(key.slice(12)) && !out.includes(key_hash), "neither the key nor its hash is printed");
+
+    store.revokeKey(old.org.id, legacy.id);
+    assert.deepEqual(store.keysWithoutExpiry(), []);
+    assert.match(run(), /Every active key has an expiry/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("api keys: a key name cannot put control characters on the admin's terminal", () => {
+  const { file, key, dir } = legacyDb();
+  try {
+    const db = new Database(file);
+    db.prepare("UPDATE api_keys SET name = ?").run("a\u001b[2Jb\nfake line\u009bc\u202ed");
+    db.close();
+    assert.ok(new CommerceStore(file).resolveKey(key));
+    const out = execFileSync(process.execPath, ["--import", "tsx", "backend/scripts/org.ts", "keys-no-expiry"], {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      encoding: "utf8",
+      stdio: "pipe",
+      env: { ...process.env, COMMERCE_DB_PATH: file },
+    });
+    assert.ok(!/[\p{Cc}\p{Cf}]/u.test(out.replaceAll("\n", "")), JSON.stringify(out));
+    assert.ok(!out.split("\n").some((l) => l.startsWith("fake line")));
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
