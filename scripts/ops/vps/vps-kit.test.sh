@@ -147,6 +147,8 @@ sqlite3 "$MT/judith/commerce/commerce.db" "CREATE TABLE orgs(id TEXT); INSERT IN
 echo '[{"name":"judith","owner":"u1","tokenHash":"h","enrolledAt":"2026-11-01T00:00:00Z"}]' >"$MT/judith/mesh/devices.json"
 echo 'ciphertext-bundle' >"$MT/judith/mesh/bundles/judith/b1.bundle"
 echo '{"bz_gsm_nT":-3.2}' >"$MT/judith/bedrock/telemetry.jsonl"; echo partial >"$MT/judith/bedrock/telemetry.jsonl.part"
+OID=11111111-1111-4111-8111-111111111111; mkdir -p "$MT/judith/commerce/orgs/$OID/ingests/i1" "$MT/judith/commerce/orgs/$OID/tmp/half"
+echo 'CLIENTLOGPLAINTEXT' >"$MT/judith/commerce/orgs/$OID/ingests/i1/upload.csv"; echo half >"$MT/judith/commerce/orgs/$OID/tmp/half/upload.csv"
 before=$(cd "$MT/judith" && find . -type f -exec shasum {} + | LC_ALL=C sort)
 JENV=(AUTH_DB_PATH="$AUTHDB" COMMERCE_DB_PATH="$MT/judith/commerce/commerce.db" MESH_STORE_PATH="$MT/judith/mesh/devices.json"
   MESH_BUNDLE_PATH="$MT/judith/mesh/bundles" GAUSS_BEDROCK_DIR="$MT/judith/bedrock" TMPDIR="$MT/tmp")
@@ -173,6 +175,7 @@ expect "migrate receive-key creates a 0600 key and prints only the age1 recipien
   echo "${k%%=*}=$R/var/lib/gauss/${k#*=}"; done; echo "BETTER_AUTH_SECRET=NOTPRINTEDSECRET"; } >"$R/etc/gauss/hub.env"
 echo '[{"name":"vps","owner":"u9","tokenHash":"v","enrolledAt":"2026-12-01T00:00:00Z"},{"name":"old","owner":"u9","tokenHash":"o","enrolledAt":"2026-12-01T00:00:00Z"}]' >"$R/var/lib/gauss/mesh/devices.json"
 echo old-auth >"$R/var/lib/gauss/auth/auth.db"
+mkdir -p "$R/var/lib/gauss/commerce/orgs"; echo old-org >"$R/var/lib/gauss/commerce/orgs/old"
 out=$(env "${JENV[@]}" PATH="$SB:$PATH" GAUSS_MIGRATE_HEALTH_URL="http://127.0.0.1:1/health" bash "$M" send "$REC_REAL" --to-dir "$MT/to" 2>&1); rc=$?
 f=$(ls "$MT/to"); sum=$(printf '%s\n' "$out" | sed -n 's/^sha256: //p')
 after=$(cd "$MT/judith" && find . -type f ! -name '*-wal' ! -name '*-shm' -exec shasum {} + | LC_ALL=C sort)
@@ -194,6 +197,9 @@ L="$R/var/lib/gauss"
   && [ "$(sqlite3 "$L/commerce/commerce.db" 'SELECT count(*) FROM orgs;')" = 3 ] && [ -f "$L/mesh/bundles/judith/b1.bundle" ] \
   && [ -f "$L/bedrock/telemetry.jsonl" ] && [ ! -e "$L/bedrock/telemetry.jsonl.part" ]
 expect "migrate round trip: auth (sessions removed), commerce, mesh bundles and bedrock arrive" $?
+cmp -s "$MT/judith/commerce/orgs/$OID/ingests/i1/upload.csv" "$L/commerce/orgs/$OID/ingests/i1/upload.csv" && [ ! -e "$L/commerce/orgs/$OID/tmp" ] \
+  && [ "$(cat "$L"/commerce/orgs.before-migrate-*/old)" = old-org ] && [[ "$out" != *CLIENTLOGPLAINTEXT* ]]
+expect "[REQ-OPS-054] migrate round trip: client files arrive without half-written uploads, and what they replace is kept aside" $?
 ls "$L"/auth/auth.db.before-migrate-* >/dev/null 2>&1 && ls "$L"/mesh/devices.json.before-migrate-* >/dev/null 2>&1 \
   && [ "$(cat "$L"/auth/auth.db.before-migrate-*)" = old-auth ]
 expect "migrate restore moves what it replaces aside as .before-migrate-<UTC>, never deletes" $?
