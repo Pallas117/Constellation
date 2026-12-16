@@ -4,6 +4,7 @@
 # and scripts are checked as text.
 #   bash scripts/ops/vps/vps-kit.test.sh      (part of the ops tests)
 #   GAUSS_OPS_JUNIT=<file> also writes a JUnit report, one case per expect, named as the expect.
+# shellcheck disable=SC2319 # "[ condition ]; expect <name> $?" is this file's pattern: $? is the condition's result, read at once.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 JUNIT="${GAUSS_OPS_JUNIT:-}"; [ -z "$JUNIT" ] || . "$D/../junit.sh"
@@ -199,7 +200,7 @@ expect "migrate restore moves what it replaces aside as .before-migrate-<UTC>, n
 node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(a.map(d=>d.name).join(",")==="judith,vps"?0:1)' "$L/mesh/devices.json" \
   && [[ "$out" == *'kept this VPS'* ]]
 expect "migrate restore keeps the VPS's own device vps (only that entry) when the incoming store lacks it" $?
-[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(ls -A "$L" | grep '^\.migrate\.')" ] \
+[ "$(tr '\n' '|' <"$MT/systemctl.log")" = "is-active --quiet argo-relay|stop gauss-hub|start gauss-hub|start argo-relay|" ] && [ -z "$(find "$L" -mindepth 1 -maxdepth 1 -name '.migrate.*')" ] \
   && [ -z "$(find "$L" -mindepth 1 -type f -perm +077 2>/dev/null || find "$L" -mindepth 1 -type f -perm /077)" ] && [ -z "$(find "$L" -mindepth 1 -type d -perm +077 2>/dev/null || find "$L" -mindepth 1 -type d -perm /077)" ]
 expect "migrate restore stops and starts the hub (and the relay it stopped), wipes scratch, files 0600 and dirs 0700" $?
 [[ "$out" != *NOTPRINTEDSECRET* && "$out" != *a@example.invalid* ]]; expect "migrate restore never prints hub.env secrets or store contents" $?
@@ -212,7 +213,7 @@ out=$(PATH="$SB:$PATH" GAUSS_MIGRATE_ROOT="$R2" GAUSS_MIGRATE_HEALTH_URL="http:/
 L2="$R2/var/lib/gauss"
 [ $rc = 0 ] && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM passkey;')" = 0 ] && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM user;')" = 2 ] \
   && [ "$(sqlite3 "$L2/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] && [[ "$out" == *"dropped 2 passkey(s)"* ]] \
-  && ! grep -aq 'PASSKEYCREDID\|PASSKEYPUBLICKEY' "$L2/auth/auth.db" && [ -z "$(ls -A "$L2" | grep '^\.migrate\.')" ]
+  && ! grep -aq 'PASSKEYCREDID\|PASSKEYPUBLICKEY' "$L2/auth/auth.db" && [ -z "$(find "$L2" -mindepth 1 -maxdepth 1 -name '.migrate.*')" ]
 expect "migrate restore --drop-passkeys deletes every passkey row from the restored sign-in db and keeps the accounts" $?
 [ $REAL_AGE = 1 ] || echo "    (age not installed here: round trip used a pass-through stand-in; real encryption UNVERIFIED)"
 { kill "$HPID"; wait "$HPID"; } 2>/dev/null
