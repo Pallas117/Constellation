@@ -221,6 +221,41 @@ interface Index {
   taken: Tombstone[];
 }
 
+const SAFE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const isDate = (v: unknown) => typeof v === "string" && Number.isFinite(Date.parse(v));
+const isEntry = (v: unknown): v is Record<string, unknown> => {
+  const e = v as Record<string, unknown> | null;
+  return typeof e === "object" && e !== null && typeof e.id === "string" && SAFE_NAME_RE.test(e.id)
+    && typeof e.from === "string" && SAFE_NAME_RE.test(e.from) && isDate(e.expiresAt);
+};
+
+/** dest and id become file paths, so both must be plain names (no dots or slashes). */
+function isIndex(v: unknown): v is Index {
+  const x = v as Record<string, unknown> | null;
+  return typeof x === "object" && x !== null && Array.isArray(x.queued) && Array.isArray(x.taken)
+    && x.queued.every((b) => isEntry(b) && typeof b.dest === "string" && SAFE_NAME_RE.test(b.dest)
+      && Number.isSafeInteger(b.size) && (b.size as number) >= 0 && isDate(b.receivedAt))
+    && x.taken.every((t) => isEntry(t) && isDate(t.takenAt));
+}
+
+/**
+ * Reads the index. A corrupt one is set aside as index.json.corrupt-<time> and the store starts empty:
+ * senders resend until they get a receipt, so the relay must not stop the backend from starting (GAU-335).
+ * A file we can't read (permissions, disk) still throws: starting empty would overwrite a good index.
+ */
+function loadIndex(file: string, now: Date): Index {
+  if (!fs.existsSync(file)) return { queued: [], taken: [] };
+  const text = fs.readFileSync(file, "utf8");
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isIndex(parsed)) return parsed;
+  } catch { /* not JSON: set aside below */ }
+  const aside = `${file}.corrupt-${now.toISOString().replace(/[:.]/g, "-")}`;
+  fs.renameSync(file, aside);
+  console.error(`[relay] corrupt index set aside as ${path.basename(aside)}; starting with an empty queue`);
+  return { queued: [], taken: [] };
+}
+
 export type PutResult =
   | { ok: true; status: 201 | 200; id: string; duplicate: boolean }
   | { ok: false; status: 403 | 404 | 422 | 429; error: string };
@@ -250,9 +285,7 @@ export class BundleStore {
     limits: Partial<RelayLimits> = {},
   ) {
     this.limits = { uploaderBytes: limits.uploaderBytes ?? MAX_UPLOADER_BYTES, totalBytes: limits.totalBytes ?? MAX_STORE_BYTES };
-    if (dir && fs.existsSync(path.join(dir, "index.json"))) {
-      this.index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")) as Index;
-    }
+    if (dir) this.index = loadIndex(path.join(dir, "index.json"), clock());
   }
 
   private file(dest: string, id: string) {
