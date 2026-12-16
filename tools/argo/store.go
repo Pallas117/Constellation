@@ -43,6 +43,8 @@ type State struct {
 	IncidentAt         time.Time `json:"incident_at,omitempty"`
 	OfflineTold        bool      `json:"offline_told,omitempty"` // this outage was texted through the iPhone relay (GAU-233)
 	WiFiSteps          int       `json:"wifi_steps,omitempty"`   // Wi-Fi join/restart steps tried in this outage (GAU-234)
+	JoinTried          []string  `json:"join_tried,omitempty"`   // networks joined in this outage, oldest first: hashes, never names
+	EarlyJoins         int       `json:"early_joins,omitempty"`  // joins made ahead of the back-off in this outage (joinnext.go)
 	Attempts           int       `json:"attempts"`
 	LastFixAt          time.Time `json:"last_fix_at,omitempty"`
 	LastFix            string    `json:"last_fix,omitempty"`
