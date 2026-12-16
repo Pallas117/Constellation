@@ -225,6 +225,8 @@ section.tight{padding-block:48px}
 .ticks li,.crosses li{padding-left:28px;position:relative;color:var(--muted)}
 .ticks li::before,.crosses li::before{position:absolute;left:0;font:700 14px/1.55 var(--mono)}
 .ticks li::before{content:"+";color:var(--warm)}
+.ticks.todo li::before{content:"\25CB";color:var(--muted)}
+.log-needs+.two{margin-top:32px}
 .crosses li::before{content:"\00D7";color:var(--amber)}
 .two h3{margin-bottom:12px}
 .stages{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}

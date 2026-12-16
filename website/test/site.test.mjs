@@ -527,10 +527,10 @@ test("GAU-12: leads with Fleet Integration; the replay demo and evidence link ar
   assert.match(text(hero), /ground-first mission-data assurance and protection layer/, "product statement from the sales plan");
   assert.match(hero, /href="#replay"/);
   const replay = gauss.match(/<section id="replay"[\s\S]*?<\/section>/)[0];
-  assert.match(text(replay), /Synthetic · screening evidence/);
-  assert.match(text(replay), /Illustrative data, not a mission record/);
-  for (const state of ["nominal", "degraded", "abstain", "unknown", "blocked"]) assert.match(replay, new RegExp(`class="st ${state}"`), state);
-  assert.match(replay, /Deterministic fallback/);
+  assert.match(text(replay), /Made-up log · measured storm/, "what is made up and what is measured, at the top");
+  assert.match(text(replay), /not at the spacecraft/, "where the protons were measured");
+  assert.match(replay, /href="\/gauss\/replay\/"/, "the full run is one click away");
+  assert.doesNotMatch(replay, /class="replay-chart"/, "no invented storm beside the real one");
   assert.match(replay, /href="\/gauss\/evidence\/"/, "evidence link");
   const evidence = read("gauss/evidence/index.html");
   assert.match(text(evidence), /Synthetic · screening evidence/);
@@ -539,6 +539,22 @@ test("GAU-12: leads with Fleet Integration; the replay demo and evidence link ar
   // The landing's first screen is the slogan alone (Josh, 5 Nov 2026); the wedge is the descent's last caption and the Gauss page's hero.
   assert.equal(text(html["/"].match(/<section class="hero"[\s\S]*?<\/section>/)[0]).trim(), "Carry hope, go beyond.", "the first screen is the slogan alone");
   assert.match(text(html["/"]), /Satellites fly through all of it\. Gauss tells their teams which data to trust\./, "the wedge, once, where the descent ends");
+});
+
+test("show, not tell: /gauss/ draws the same real run as the replay page, has a live sky strip, and stays short", async () => {
+  const { load, blocks } = await import("../tools/make_replay.mjs");
+  assert.ok(gauss.includes(`<!--replay:chart-->${blocks(load()).chart}<!--/replay:chart-->`) || gauss.includes(blocks(load()).chart), "run website/tools/make_replay.mjs after changing the run");
+  assert.match(gauss, /<!--live:gauss-now--><!--\/live:gauss-now-->/, "empty until the Worker has real data");
+  const words = text(gauss.match(/<main[\s\S]*<\/main>/)[0].replace(/<svg[\s\S]*?<\/svg>|<details[\s\S]*?<\/details>/g, " ")).split(/\s+/).filter(Boolean).length;
+  assert.ok(words < 700, `${words} words`);
+  const { renderGaussNow } = await import("../worker/render.js");
+  const now = Date.parse("2026-12-16T00:00:00Z"), at = new Date(now - 60_000).toISOString();
+  const data = { G: { level: 0 }, S: { level: 2 }, R: { level: null }, kp: { value: 1.3 }, wind: { speed: 431, bz: -2 }, at };
+  const live = renderGaussNow({ data, fetchedAt: at }, now);
+  assert.match(live, /G0<\/span> · <span class="lvl-1">S2<\/span> · <span>R\?<\/span>/, "an unknown level is R?, never R0");
+  assert.match(live, /chip live">Live/);
+  assert.match(renderGaussNow({ data, fetchedAt: new Date(now - 6 * 3_600_000).toISOString() }, now), /chip stale">Stale/, "old data says so");
+  assert.equal(renderGaussNow(null, now), "", "no data, no strip");
 });
 
 test("sales-plan entry points: /pilot and /sales redirect into the Gauss flow", () => {
@@ -755,7 +771,7 @@ test("brand: shared status colours and no shadows outside marks and photos", () 
   const css = read("assets/site.css");
   assert.match(css, /--live:#4E972F;--sim:#318ADA;--danger:#D4673B;/);
   assert.match(css, /\.chip\.live\{color:var\(--live\)\}/, "LIVE is the status green, always with its word");
-  assert.match(gauss, /<span class="chip sim">Synthetic · screening evidence<\/span>/, "synthetic = SIMULATED blue");
+  assert.match(gauss, /<span class="chip sim">Made-up log · measured storm<\/span>/, "made-up = SIMULATED blue");
   // Brand Book amendment (Josh, 4 Nov 2026): "accretion light". Glows only in the black hole's own disk colours, only on
   // hover and focus (the live-view card is the one glow at rest); never text shadows or drop shadows.
   assert.doesNotMatch(css, /text-shadow|drop-shadow/, "no text or drop shadows");
@@ -771,16 +787,16 @@ test("brand: shared status colours and no shadows outside marks and photos", () 
 // ---- GAU-137 accuracy (review of addfbe1 against Constellation main and the 17 Oct radiation study) ----
 test("GAU-137: bit errors follow the proton (S) level, link gaps the geomagnetic (G) level; built vs planned is explicit", () => {
   const replay = gauss.match(/<section id="replay"[\s\S]*?<\/section>/)[0];
-  for (const li of replay.match(/<li>[\s\S]*?<\/li>/g)) {
-    if (/bit errors/i.test(li)) assert.match(li, /S[1-5]/, "a bit-error step names the S level");
-    if (/link gap/i.test(li)) assert.match(li, /Geomagnetic/i);
-  }
+  assert.doesNotMatch(text(replay), /bit[- ]error|link gap/i, "the chart shows measured protons and row states, and infers no cause");
   const evidence = read("gauss/evidence/index.html");
   assert.doesNotMatch(text(evidence), /bit-error[^.]*\bG[1-5]\b/i, "bit errors never pinned on a G level");
   assert.match(text(evidence), /public NOAA space-weather data/);
   assert.doesNotMatch(text(evidence), /space-weather scales/);
   assert.match(text(gauss), /elevated space-weather conditions \(proton and geomagnetic levels\)/); // no electron level in the trust record on main
-  assert.match(text(gauss), /Being built for the first pilots: ingest of your own logs, output flagging and the evidence export/);
+  // Customer-log replay, per-row states and the evidence pack are on main; self-service upload, a live Yamcs link and the pilot sign-in are not.
+  const how = text(gauss.match(/<section id="how"[\s\S]*?<\/section>/)[0]);
+  assert.match(how, /Working today[\s\S]*Replay of your own logs, run with you[\s\S]*Next, not built yet[\s\S]*Uploading logs yourself[\s\S]*A live Yamcs link[\s\S]*One sign-in for pilot teams/);
+  assert.match(how, /worse during storms/, "the forecast's weak spot stays said");
   assert.match(text(gauss), /Yamcs \(pilot integration\)/);
   assert.match(text(gauss), /ONNX \(pilot integration\)/);
 });

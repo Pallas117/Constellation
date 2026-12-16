@@ -71,7 +71,7 @@
         <text x="40" y="42" fill="#E7B14A">S2 storm</text><text x="26" y="108.7" text-anchor="end" fill="#87938E">100</text><text x="26" y="266" text-anchor="end" fill="#87938E">10</text>
         <line x1="32" y1="266" x2="348" y2="266" stroke="#252A2A"/><text x="32.0" y="288" text-anchor="start" fill="#87938E">02:00</text><text x="111.0" y="288" text-anchor="middle" fill="#87938E">03:00</text><text x="190.0" y="288" text-anchor="middle" fill="#87938E">04:00</text><text x="269.0" y="288" text-anchor="middle" fill="#87938E">05:00</text><text x="348.0" y="288" text-anchor="end" fill="#87938E">06:00</text>
       </svg><!--/replay:chart-->
-      <figcaption>A real run of the tool, 19 January 2026, UTC. Amber: look again. ✕: sent back. Protons measured by GOES, not at the spacecraft. Source: NOAA Space Weather Prediction Center, via NASA CCMC iSWA.</figcaption>
+      <figcaption>A real run of the tool, 19 January 2026, UTC. Amber: look again. ✕: sent back. Line: protons above 10&nbsp;MeV (pfu), measured by GOES, not at the spacecraft. Source: NOAA Space Weather Prediction Center, via NASA CCMC iSWA.</figcaption>
     </figure>
     <p class="actions"><a class="btn" href="/gauss/replay/">See every row, then break the chain</a> <a class="btn ghost" href="/gauss/evidence/">A sample fleet report</a></p>
     <!--live:feedback--><!--/live:feedback-->
@@ -107,8 +107,8 @@
           <li>Live NOAA space weather, with each value&rsquo;s age</li>
           <li>A 3-hour Kp forecast: beats persistence on held-out 2022&ndash;24 data, but is worse during storms</li>
         </ul></div>
-      <div><h3>Being built</h3>
-        <ul class="plain">
+      <div><h3>Next, not built yet</h3>
+        <ul class="ticks todo">
           <li>Uploading logs yourself</li>
           <li>A live Yamcs link</li>
           <li>One sign-in for pilot teams</li>
@@ -164,7 +164,7 @@
     <ul class="facts">
       <li><strong>CCSDS and XTCE</strong> The boundary a pilot integrates at.</li>
       <li><strong>Yamcs (pilot integration)</strong> CSV exports read today; a live link comes with the first pilot.</li>
-      <li><strong>ONNX (pilot integration)</strong> Records which model file ran.</li>
+      <li><strong>ONNX (pilot integration)</strong> For teams whose models run in orbit: scoped in the pilot, not before.</li>
       <li><strong>Your operators decide</strong> Observe-only and advisory.</li>
     </ul>
     <p class="note">Design-partner paths: we are working towards validation pilots with <strong>JAOPS</strong> and <strong>xOrbita</strong>.</p>
