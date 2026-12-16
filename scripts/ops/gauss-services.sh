@@ -2426,7 +2426,7 @@ train_review_newest() { # train_review_newest <pr>: prints the PR's newest revie
 train_review_rec() { # train_review_rec <file>: prints its recommendation, lower case; 1 when unreadable
   [ -r "$1" ] || return 1
   # The last "Recommendation:" line decides (a "## Recommendation" heading: its next non-blank line).
-  awk 'match($0, /^[ \t]*(`{3,}|~{3,})/) { m = substr($0, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
+  awk 'match($0, /^[ \t]*(```+|~~~+)/) { m = substr($0, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
       if (fence == "") { fence = m; next } # a fence closes only with the same character, at least as long
       if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence)) { fence = ""; next } }
     fence != "" || /^[ \t]*>/ { next } # quoted or fenced text never decides
@@ -2467,7 +2467,7 @@ train_reviewed_lineage() { # train_reviewed_lineage <repo> <reviewed> <sha>: 0 w
     # No attribute sources (a merge=union attribute would make a conflict "clean"): empty cwd, no attributes file.
     [ ! -s "$1/info/attributes" ] || return 1 # attributes in the mirror itself: never trust a merge they shape
     local e; e=$(mktemp -d "${TMPDIR:-/tmp}/gauss-mt.XXXXXX") || return 1
-    t=$(cd "$e" && GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
+    t=$(cd "$e" && env -u GIT_ATTR_SOURCE GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 --git-dir="$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || { rmdir "$e"; return 1; }
     rmdir "$e"
     [ "${t%%$'\n'*}" = "$("${g[@]}" rev-parse "$c^{tree}")" ] || return 1
     ok="$ok$c "
