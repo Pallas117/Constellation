@@ -288,6 +288,7 @@ func (l Loop) Tick(ctx context.Context) State {
 		if !flip {
 			st.IncidentAt, st.Attempts, st.LastFix, st.IncidentFP = now, 0, "", fp
 			st.OfflineTold, st.WiFiSteps = false, 0
+			st.JoinTried, st.EarlyJoins = nil, 0
 			st.Notified, st.NotifyDue = false, time.Time{}
 		}
 		switch quiet := st.Networks[fp].quietFor(class); {
@@ -322,12 +323,15 @@ func (l Loop) Tick(ctx context.Context) State {
 		l.say("offline alert: %s", detail)
 	}
 
-	if now.Before(st.BreakerUntil) {
+	// The best network not tried yet goes first; one that is new in range doesn't wait for the back-off.
+	snap.JoinCandidates = orderJoins(snap.JoinCandidates, st.JoinTried)
+	early := class == Offline && earlyJoin(st, snap, now)
+	if !early && now.Before(st.BreakerUntil) {
 		l.say("circuit breaker open until %s; not remediating", st.BreakerUntil.Format(time.Kitchen))
 		l.finish(st)
 		return st
 	}
-	if wait := retryWait(class, st.Attempts); !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) < wait {
+	if wait := retryWait(class, st.Attempts); !early && !st.LastFixAt.IsZero() && now.Sub(st.LastFixAt) < wait {
 		l.say("backing off; next attempt in %s", (wait - now.Sub(st.LastFixAt)).Round(time.Second))
 		l.finish(st)
 		return st
@@ -343,6 +347,9 @@ func (l Loop) Tick(ctx context.Context) State {
 	}
 	var ran []string
 	wifiTurn := st.WiFiSteps // fixed for this tick: one Wi-Fi step per attempt
+	if early {
+		wifiTurn = 0 // the join's turn, whatever the rotation says
+	}
 	for _, a := range plan {
 		line := a.Say
 		if a.Command != "" {
@@ -362,15 +369,22 @@ func (l Loop) Tick(ctx context.Context) State {
 			continue
 		}
 		if a.Auto {
-			if strings.HasPrefix(a.ID, "wifi-") {
-				st.WiFiSteps++ // counted when tried, so join and restart alternate even when one fails
+			if strings.HasPrefix(a.ID, "wifi-") && (!early || st.WiFiSteps%2 == 0) {
+				st.WiFiSteps++ // counted when tried, so a restart follows any join, even one that failed or came early
+			}
+			if a.ID == "wifi-join" {
+				st.JoinTried = markJoined(st.JoinTried, a.Arg) // also when it fails: the next one gets its turn
 			}
 			if err := l.runAuto(a); err == nil {
 				ran = append(ran, a.ID)
 			}
 		}
 	}
-	st.Attempts++
+	if early {
+		st.EarlyJoins++ // extra to the attempts, so the back-off and the breaker keep their pace
+	} else {
+		st.Attempts++
+	}
 	st.LastFixAt = now
 	if len(ran) > 0 {
 		st.LastFix = ran[0]
@@ -396,7 +410,7 @@ func (l Loop) Tick(ctx context.Context) State {
 			return st
 		}
 	}
-	if st.Attempts >= maxAttempts && now.Sub(st.IncidentAt) >= st.Networks[st.IncidentFP].quietFor(class) {
+	if !early && st.Attempts >= maxAttempts && now.Sub(st.IncidentAt) >= st.Networks[st.IncidentFP].quietFor(class) {
 		st.BreakerUntil = now.Add(breakerFor(class))
 		msg := fmt.Sprintf("%s persists after %d attempts. %s", class, st.Attempts, firstSay(plan))
 		// One text when the breaker first opens, then at most every escalateEvery: the breaker
@@ -451,6 +465,9 @@ func (l Loop) resolve(st *State, c Class, now time.Time, fix, fpNow string) {
 			fix = st.LastFix
 		}
 	}
+	if !fixFits(c, fix) { // a flip keeps LastFix: OFFLINE's Wi-Fi step must not become the DNS lesson (15 Dec 2026)
+		fix = ""
+	}
 	if netFP != "" {
 		n := st.Networks[netFP]
 		if fix != "" {
@@ -479,6 +496,7 @@ func (l Loop) resolve(st *State, c Class, now time.Time, fix, fpNow string) {
 	}
 	st.Attempts, st.BreakerUntil, st.LastFixAt, st.LastFix = 0, time.Time{}, time.Time{}, ""
 	st.IncidentFP, st.Notified, st.NotifyDue = "", false, time.Time{}
+	st.JoinTried, st.EarlyJoins = nil, 0
 }
 
 func (l Loop) finish(st State) {
@@ -506,4 +524,14 @@ func firstSay(a []Action) string {
 		return strings.TrimSuffix(say, ":") + " (the command is in argo doctor)."
 	}
 	return a[0].Say
+}
+
+// fixFits says whether a plan for class c can contain the step fix: the Wi-Fi steps and "wait" are the
+// OFFLINE ladder only. A step from another class's plan is never that class's lesson.
+func fixFits(c Class, fix string) bool {
+	switch fix {
+	case "wifi-on", "wifi-join", "wifi-rejoin", "wait":
+		return c == Offline
+	}
+	return true
 }
