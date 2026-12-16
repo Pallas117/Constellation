@@ -102,7 +102,7 @@ test("openapi: each operation states the access the code enforces, and its error
       assert.equal(op["x-gauss-scope"], scopeFor(method.toUpperCase(), path.slice("/api/v1".length)), `${name} states the scope the code enforces`);
       assert.equal(op.security, undefined, `${name} must not override the API-key requirement`);
       assert.equal(accessFor(method, path.slice("/api".length)), undefined, `${name} is not a session route in backend/rbac.ts`);
-      for (const status of ["200", "400", "401", "403", "429"]) assert.ok(op.responses[status], `${name} documents ${status}`);
+      for (const status of ["200", "400", "401", "403", "429", "503"]) assert.ok(op.responses[status], `${name} documents ${status}`);
     } else if (access === "public") {
       assert.deepEqual(op.security, [], `${name} needs no credentials`);
       assert.ok(String(op["x-public-reason"] ?? "").length > 20, `${name} says why it is public`);
