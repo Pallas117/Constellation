@@ -9,15 +9,22 @@
 //   npm run org -- usage <org-id> [YYYY-MM]          (for invoicing / pilot evidence)
 //   npm run org -- usage-csv <org-id> <from YYYY-MM> [to YYYY-MM] > usage.csv
 //                                                    (trust records per spacecraft-month, GAU-70)
+//   npm run org -- end-date <org-id> <YYYY-MM-DD>    (last day; needed before any log is stored, data deleted 30 days after)
+//   npm run org -- export-data <org-id> <new folder> (every stored log and result, for the customer)
+//   npm run org -- delete-data <org-id> "<name>"     (deletes every stored log and result now; billing records stay)
 //   npm run org -- leads                             ("Request a pilot" submissions)
 import Database from "better-sqlite3";
+import fs from "node:fs";
 import path from "node:path";
 import { authDbPath } from "../auth-db.js";
 import { isPlan, PLANS } from "../commerce/plans.js";
+import { OrgStorage, orgDataRoot, RETENTION_DAYS } from "../commerce/org-storage.js";
 import { CommerceStore } from "../commerce/store.js";
 import { summarise, trustUsageCsv } from "../commerce/usage-export.js";
 
-const store = new CommerceStore(path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db"));
+const commerceDb = path.resolve(process.env.COMMERCE_DB_PATH ?? "data/commerce/commerce.db");
+const store = new CommerceStore(commerceDb);
+const storage = new OrgStorage(orgDataRoot(commerceDb));
 const [cmd, ...args] = process.argv.slice(2);
 
 function userIdFor(email: string): string {
@@ -44,7 +51,7 @@ function org(id: string) {
 
 switch (cmd) {
   case "list":
-    for (const o of store.listOrgs()) console.log(`${o.id}  ${o.plan.padEnd(10)}  ${o.name}`);
+    for (const o of store.listOrgs()) console.log(`${o.id}  ${o.plan.padEnd(10)}  ${o.endsOn ? `ends ${o.endsOn}` : "no end date    "}  ${o.name}`);
     break;
   case "create": {
     const [name, plan] = args;
@@ -96,6 +103,35 @@ switch (cmd) {
     console.error(`${o.name}: ${s.records} trust records, ${s.spacecraftMonths} spacecraft-months, ${from} to ${to}`);
     break;
   }
+  case "end-date": {
+    const [id, day] = args;
+    const o = org(id);
+    try {
+      store.setEndDate(o.id, day ?? "");
+    } catch {
+      fail("Usage: npm run org -- end-date <org-id> <YYYY-MM-DD>");
+    }
+    console.log(`${o.name}: last day ${day}; stored data is deleted ${RETENTION_DAYS} days after it`);
+    break;
+  }
+  case "export-data": {
+    const [id, folder] = args;
+    const o = org(id);
+    if (!folder || fs.existsSync(folder)) fail("Usage: npm run org -- export-data <org-id> <new folder>   (the folder must not exist yet)");
+    const { files, bytes } = storage.exportOrg(o, path.resolve(folder));
+    store.recordDataEvent(o.id, "export", files, bytes, "admin command");
+    console.log(`${o.name}: exported ${files} files (${bytes} bytes)`);
+    break;
+  }
+  case "delete-data": {
+    const [id, name] = args;
+    const o = org(id);
+    if (name !== o.name) fail(`This deletes every stored log and result of ${o.name} for good. To go ahead: npm run org -- delete-data ${o.id} "${o.name}"`);
+    const { files, bytes } = storage.deleteOrg(o);
+    store.recordDataEvent(o.id, "delete", files, bytes, "admin command");
+    console.log(`${o.name}: deleted ${files} files (${bytes} bytes). Billing records are kept.`);
+    break;
+  }
   case "leads": {
     const leads = store.listPilotRequests();
     if (leads.length === 0) console.log("No pilot requests yet.");
@@ -106,5 +142,5 @@ switch (cmd) {
     break;
   }
   default:
-    fail("Usage: npm run org -- <list|create|plan|add-member|remove-member|usage|usage-csv|leads> …");
+    fail("Usage: npm run org -- <list|create|plan|add-member|remove-member|usage|usage-csv|end-date|export-data|delete-data|leads> …");
 }
