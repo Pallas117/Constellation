@@ -10,6 +10,17 @@ export interface Org {
   name: string;
   plan: Plan;
   createdAt: string;
+  /** Last day (UTC, YYYY-MM-DD) of the pilot or contract; null until an admin sets it. No customer data is stored without it (org-storage.ts). */
+  endsOn: string | null;
+}
+
+/** One export or deletion of an organisation's stored data: counts, never contents. */
+export interface DataEvent {
+  at: string;
+  action: "export" | "delete";
+  files: number;
+  bytes: number;
+  reason: string;
 }
 
 export interface ApiKeyInfo {
@@ -54,6 +65,7 @@ export interface TrustUsageRow {
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const MINUTE_MS = 60_000;
 const nowIso = () => new Date().toISOString();
 
 /**
@@ -74,7 +86,11 @@ export class CommerceStore {
       CREATE TABLE IF NOT EXISTS orgs (
         id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
         plan TEXT NOT NULL CHECK (plan IN ('free','pilot','enterprise')),
-        created_at TEXT NOT NULL);
+        created_at TEXT NOT NULL, ends_on TEXT);
+      -- Exports and deletions of stored customer data (GAU-297): counts only.
+      CREATE TABLE IF NOT EXISTS org_data_events (
+        at TEXT NOT NULL, org_id TEXT NOT NULL REFERENCES orgs(id), action TEXT NOT NULL,
+        files INTEGER NOT NULL, bytes INTEGER NOT NULL, reason TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS org_members (
         org_id TEXT NOT NULL REFERENCES orgs(id), user_id TEXT NOT NULL,
         PRIMARY KEY (org_id, user_id));
@@ -88,6 +104,9 @@ export class CommerceStore {
       CREATE TABLE IF NOT EXISTS usage (
         day TEXT NOT NULL, key_id TEXT NOT NULL REFERENCES api_keys(id), endpoint TEXT NOT NULL,
         count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, key_id, endpoint));
+      -- Each key's current minute (GAU-296): one row per key, so it can't grow with traffic.
+      CREATE TABLE IF NOT EXISTS rate_windows (
+        key_id TEXT PRIMARY KEY REFERENCES api_keys(id), start_ms INTEGER NOT NULL, count INTEGER NOT NULL);
       -- Data points returned per key per UTC day: the daily data budget (plans.ts pointsPerDay).
       CREATE TABLE IF NOT EXISTS usage_points (
         day TEXT NOT NULL, key_id TEXT NOT NULL REFERENCES api_keys(id),
@@ -107,15 +126,17 @@ export class CommerceStore {
   }
 
   /**
-   * Adds expiry and scopes to an api_keys table made before GAU-296. Old rows keep NULL in both:
+   * Adds an end date to orgs (GAU-297), and expiry and scopes to an api_keys table made before GAU-296. Old keys keep NULL in both:
    * no cut-off (Josh, 15 Dec 2026) and the read scopes they already had (readScopes). Only added
    * columns, so the previous release still runs on the same file after a rollback (it ignores them).
    */
   private migrate(): void {
     this.db
       .transaction(() => {
-        const have = new Set((this.db.pragma("table_info(api_keys)") as Array<{ name: string }>).map((c) => c.name));
-        for (const column of ["expires_at", "scopes"]) if (!have.has(column)) this.db.exec(`ALTER TABLE api_keys ADD COLUMN ${column} TEXT`);
+        for (const [table, columns] of [["api_keys", ["expires_at", "scopes"]], ["orgs", ["ends_on"]]] as const) {
+          const have = new Set((this.db.pragma(`table_info(${table})`) as Array<{ name: string }>).map((c) => c.name));
+          for (const column of columns) if (!have.has(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+        }
       })
       .immediate();
   }
@@ -123,16 +144,16 @@ export class CommerceStore {
   // ---- organisations ----
 
   createOrg(name: string, plan: Plan): Org {
-    const org = { id: randomUUID(), name: name.trim(), plan, createdAt: nowIso() };
+    const org: Org = { id: randomUUID(), name: name.trim(), plan, createdAt: nowIso(), endsOn: null };
     this.db.prepare("INSERT INTO orgs (id, name, plan, created_at) VALUES (?, ?, ?, ?)").run(org.id, org.name, org.plan, org.createdAt);
     return org;
   }
 
   getOrg(id: string): Org | undefined {
-    const row = this.db.prepare("SELECT id, name, plan, created_at FROM orgs WHERE id = ?").get(id) as
-      | { id: string; name: string; plan: string; created_at: string }
+    const row = this.db.prepare("SELECT id, name, plan, created_at, ends_on FROM orgs WHERE id = ?").get(id) as
+      | { id: string; name: string; plan: string; created_at: string; ends_on: string | null }
       | undefined;
-    return row && isPlan(row.plan) ? { id: row.id, name: row.name, plan: row.plan, createdAt: row.created_at } : undefined;
+    return row && isPlan(row.plan) ? { id: row.id, name: row.name, plan: row.plan, createdAt: row.created_at, endsOn: row.ends_on } : undefined;
   }
 
   listOrgs(): Org[] {
@@ -143,6 +164,21 @@ export class CommerceStore {
 
   setPlan(orgId: string, plan: Plan): boolean {
     return this.db.prepare("UPDATE orgs SET plan = ? WHERE id = ?").run(plan, orgId).changes === 1;
+  }
+
+  /** Sets the last day (UTC). Stored data is deleted RETENTION_DAYS after it. False when there is no such organisation. */
+  setEndDate(orgId: string, day: string): boolean {
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
+    if (!valid) throw new Error("The end date must be a real day, YYYY-MM-DD");
+    return this.db.prepare("UPDATE orgs SET ends_on = ? WHERE id = ?").run(day, orgId).changes === 1;
+  }
+
+  recordDataEvent(orgId: string, action: DataEvent["action"], files: number, bytes: number, reason: string, at = new Date()): void {
+    this.db.prepare("INSERT INTO org_data_events (at, org_id, action, files, bytes, reason) VALUES (?, ?, ?, ?, ?, ?)").run(at.toISOString(), orgId, action, files, bytes, reason);
+  }
+
+  dataEvents(orgId: string): DataEvent[] {
+    return this.db.prepare("SELECT at, action, files, bytes, reason FROM org_data_events WHERE org_id = ? ORDER BY rowid").all(orgId) as DataEvent[];
   }
 
   addMember(orgId: string, userId: string): void {
@@ -251,6 +287,27 @@ export class CommerceStore {
       useCase: r.use_case,
       createdAt: r.created_at,
     }));
+  }
+
+  // ---- per-minute limit ----
+
+  /**
+   * Counts a request against a key's current minute and returns the count so far. One atomic
+   * statement on commerce.db, so it holds across restarts and processes. The minute starts at the
+   * key's first request; a clock up to a minute behind (another process) still counts in it.
+   */
+  countMinute(keyId: string, at: Date): { count: number; resetsInMs: number } {
+    const t = at.getTime();
+    const row = this.db
+      .prepare(
+        `INSERT INTO rate_windows (key_id, start_ms, count) VALUES (@keyId, @t, 1)
+         ON CONFLICT(key_id) DO UPDATE SET
+           count = CASE WHEN abs(@t - start_ms) >= ${MINUTE_MS} THEN 1 ELSE count + 1 END,
+           start_ms = CASE WHEN abs(@t - start_ms) >= ${MINUTE_MS} THEN @t ELSE start_ms END
+         RETURNING start_ms, count`,
+      )
+      .get({ keyId, t }) as { start_ms: number; count: number };
+    return { count: row.count, resetsInMs: row.start_ms + MINUTE_MS - t };
   }
 
   // ---- usage metering ----

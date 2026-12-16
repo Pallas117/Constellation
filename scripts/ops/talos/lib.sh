@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers for the Talos profile scripts (desktop, models, agents, claws). Sourced, never run.
 # The caller sets APPLY (0/1) and DRY (0/1) first. Nothing changes unless APPLY=1; DRY only prints.
 say() { printf '==> %s\n' "$*"; }

@@ -142,6 +142,7 @@ ssh_opts() { # ssh_opts [key]: the one ssh command line: pinned host key, no pro
 }
 
 # --- helpers over the backup dir -----------------------------------------------------------------
+# shellcheck disable=SC2010 # the names are filtered by the strict pattern on this line
 archives() { ls -1 "$DIR" 2>/dev/null | grep -E "$NAME_RE" | LC_ALL=C sort || true; } # oldest first
 manifest_of() { printf '%s/%s.manifest' "$DIR" "${1%.tar.age}"; }
 newest_manifest() { local a; a=$(archives | tail -n 1); [ -z "$a" ] || manifest_of "$a"; }
@@ -149,6 +150,7 @@ newest_manifest() { local a; a=$(archives | tail -n 1); [ -z "$a" ] || manifest_
 # archive the oldest kept one builds on. Ours only (gauss-*-full|incr.tar.age and their .manifest).
 prune() {
   local d=$1 keep=$2 i=0 based=0 n
+  # shellcheck disable=SC2010 # the names are filtered by the strict pattern on this line
   for n in $(ls -1 "$d" | grep -E "$NAME_RE" | LC_ALL=C sort -r); do
     i=$((i + 1))
     if [ "$i" -le "$keep" ]; then
