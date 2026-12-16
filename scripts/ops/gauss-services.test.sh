@@ -1271,6 +1271,13 @@ grep -q "^[^ ]* $Of [^ ]* FAILED test:ops on gatebox gatebox: ops rc=1 in 60 s o
   && ! grep -q '^heavy ' "$T/actions" && [ ! -f "$WD/gates/runs/$Of.ops.log" ] && ! grep -q "run-one" "$T/actions" && ! grep -q "gh merge 72" "$T/actions" \
   && [ ! -f "$WD/gates/$(tree_of "$Of").json" ] && [ -z "$(ls "$GQ")" ] && [[ "$out" != *"; ops tests here"* ]]
 expect "gatebox ops: a failure there is FAILED with the gatebox log, and the PR's code never runs here (VS-001)" $?
+# The ops step is seven suites: a failure names the suite that failed, not only the first suite's count.
+eval "$(sed -n '/^gatebox_ops_failed() {/,/^}/p' "$SCRIPT")"
+sh40=$(printf 'a%.0s' {1..40})
+printf '%s\n' "gauss-services: 465 passed, 0 failed" "auth-backup tests: 56 passed, 0 failed" "backup-all: 59 passed, 1 failed" "ops rc=1 in 265 s on $sh40" >"$T/ops-late.log"
+[ "$(gatebox_ops_failed "$sh40" "$T/ops-late.log")" = "ops rc=1 in 265 s on $sh40 (backup-all: 59 passed, 1 failed)" ]; expect "gatebox ops: a later suite's failure is named" $?
+printf '%s\n' "gauss-services: 465 passed, 0 failed" "auth-backup tests: 56 passed, 0 failed" "ops rc=1 in 265 s on $sh40" >"$T/ops-late.log"
+[ "$(gatebox_ops_failed "$sh40" "$T/ops-late.log")" = "ops rc=1 in 265 s on $sh40 (failed after auth-backup tests: 56 passed, 0 failed)" ]; expect "gatebox ops: a suite that died without a count is placed after the last one that finished" $?
 Ofb=$(tc "$M2" ox-fb.txt ox-fb); mo "$Ofb" gbo-fb 72
 out=$(GAUSS_OPS_MAC_FALLBACK=1 GBRC=say0 GBOPS=fail gbo run gates run 2>&1)
 grep -q "^heavy --wait [0-9]* --max-level 2 --name gates-ops .* --gatebox-passed $Ofb\$" "$T/actions" && [[ "$out" == *"GAUSS_OPS_MAC_FALLBACK=1: ops tests here"* ]] \
@@ -2008,7 +2015,9 @@ out=$(run events --json --since 1d); [ "$(printf '%s\n' "$out" | wc -l | tr -d '
 
 # Backups (GAU-301 L4): check and the guard read backup-all.sh age (the real script, on a test config).
 bk() { run check | plain | grep -E 'backup'; }
-out=$(bk); [[ "$out" == *"✓ off-host backups not set up yet"* ]]; expect "backup check: not set up yet is named, not failed" $?
+out=$(bk); [[ "$out" == *"! off-host backups not set up yet"* && "$out" != *"✓ off-host"* ]]; expect "backup check: not set up yet is a warning, never a ✓" $?
+eval "$(sed -n '/^item() {/,/^}/p' "$SCRIPT")"; fail=0; warns=0
+out=$(item warn "x" | plain); item warn "x" >/dev/null; [ "$out" = "  ! x" ] && [ "$fail" = 0 ] && [ "$warns" = 1 ]; expect "check: a warning is counted and does not fail the check" $?
 mkdir -p "$T/backups/.state" "$T/bkconf"
 printf 'recipient=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\nship_target=backup@talos.example\n' >"$T/bkconf/backup.conf"
 now=$(date +%s); echo "$now" >"$T/backups/.state/last-run"; echo "$now" >"$T/backups/.state/last-ship"; echo 0 >"$T/backups/.state/ship-failures"
@@ -2100,6 +2109,20 @@ expect "check: learning line reads data/ml and shows the last run, not only the 
 mkdir -p "$T/learn-env"; printf '{"models":[{"version":"kp-env","trained_at":"2026-12-11T01:00:00+00:00","gate":{"passed":false}}]}' >"$T/learn-env/registry.json"
 out=$(GAUSS_ML_MODELS_DIR="$T/learn-env" learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-11 01:00 UTC (kp-env, gate FAILED, ?)" ]]
 expect "check: learning line follows GAUSS_ML_MODELS_DIR (GAU-302)" $?
+# A failed night must not hide behind the last good one (16 Dec 2026: 8 of 20 nights failed, check showed ✓).
+LOGS="$T/learn-logs"; mkdir -p "$LOGS"
+printf '%s\n' 'not json' '{"run": "2026-12-11T19:00:05+00:00", "status": "failed", "error": "Traceback\n  File x\nModuleNotFoundError: No module named numpy"}' >"$LOGS/learning.log"
+out=$(learning_line "$LC"); [[ "$out" == "warn last nightly learning run FAILED 2026-12-11 19:00 UTC (ModuleNotFoundError: No module named numpy); last good run 2026-12-10 19:00 UTC (kp-new,"* ]]
+expect "check: a nightly learning failure after the last good run is a warning" $?
+printf '%s\n' '{"run": "2026-12-09T19:00:05+00:00", "status": "failed", "error": "old"}' '{"run": "2026-12-10T19:00:05+00:00", "status": "unchanged"}' >"$LOGS/learning.log"
+out=$(learning_line "$LC"); [[ "$out" == "ok last learning run 2026-12-10 19:00 UTC"* ]]; expect "check: an older learning failure followed by a good run is fine" $?
+unset LOGS
+# The trainer's Python must have numpy, whatever python3 is first on the deployer's PATH.
+eval "$(sed -n '/^gates_python_dir() {/,/^}/p; /^learning_python() {/,/^}/p' "$SCRIPT")"
+mkdir -p "$T/pynp"; printf '#!/bin/sh\nexit 0\n' >"$T/pynp/python3"; chmod +x "$T/pynp/python3"
+[ "$(GATES_PYTHON="$T/pynp/python3" learning_python)" = "$T/pynp/python3" ]; expect "nightly learning runs a python3 that has numpy" $?
+out=$(gates_python_dir() { return 1; }; learning_python 2>&1); [[ "$out" == *"no python3 with numpy"*"$(command -v python3)" ]]; expect "nightly learning: no numpy anywhere is said at install" $?
+grep -q '^    "$learnpy" -I ml/train/nightly.py' "$SCRIPT"; expect "the learning agent is written with that python3" $?
 out=$(learning_line "$T/learn-none"); [[ "$out" == "no no learning run recorded yet"* ]]; expect "check: learning line says no run when no registry exists" $?
 
 # GAU-309 (REQ-OPS-050): check shows one line per device from the device-needs records

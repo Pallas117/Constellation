@@ -644,7 +644,7 @@ test("Constellation: events from its Luma calendar, then workshops on ethics, re
   }
   assert.match(workshops, /href="\/constellation\/workshops\/">Bring a workshop to your team/);
   const labels = [...page.matchAll(/<p class="label">(\d\d)_/g)].map((m) => Number(m[1]));
-  assert.deepEqual(labels, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "section numbers run in order");
+  assert.deepEqual(labels, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "section numbers run in order");
   assert.match(html["/constellation/workshops/"], /<input type="hidden" name="kind" value="workshop">/);
   assert.match(html["/constellation/workshops/"], /<body class="page brand-constellation">/);
   assert.match(html["/privacy/"], /a workshop for your team/);

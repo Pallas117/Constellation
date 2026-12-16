@@ -420,7 +420,14 @@ to `/app/`.
   `unverified` with a note. A test fails if a cached feed has no row. Re-read the terms pages when adding a source
   or once a year, and update the dates.
 
-## Members' opportunities and the staff link
+## Funding list, members' opportunities and the staff link
+
+**Funding (public, on `/constellation/#funding`).** `renderFunding` in `worker/opportunities.js` lists the checked
+programmes from the tracker (nearest deadline first) and new UKRI and UK Space Agency calls, in both releases. UKRI
+items show title, funder, date and link only, because of its licence (`worker/sources.js`). The Claude scheduled task
+"Funding weekly scan" adds new programmes to the tracker every Tuesday, with a Friday catch-up, always with column
+V = N. A person reads columns B, F, L-Q and Y, then sets V to `Y`; the row is on the site within about 3 hours, and
+setting V back to `N` removes it just as fast. Unsetting `PROGRAMMES_CSV_URL` takes all programmes down.
 
 **Opportunities (Constellation members only, in `/app/`).** `worker/opportunities.js` lists accelerators
 (such as CDL), ESA BIC-style incubators, hackathons, grants and calls, and ranks them for each member:
@@ -439,16 +446,17 @@ to `/app/`.
      only the public columns, and only rows a person has checked (column V = Y):
      ```
      ={"Programme","Type","Organiser","Deadline","Indicative value","Who can apply","Region","What you get","Official URL";
-     FILTER({Programmes!B2:B,Programmes!O2:O,Programmes!Q2:Q,ARRAYFORMULA(TEXT(Programmes!F2:F,"yyyy-mm-dd")),Programmes!M2:M,Programmes!N2:N,Programmes!P2:P,Programmes!L2:L,Programmes!Y2:Y},Programmes!B2:B<>"",Programmes!V2:V="Y")}
+     IFERROR(FILTER({Programmes!B2:B,Programmes!O2:O,Programmes!Q2:Q,ARRAYFORMULA(IF(Programmes!F2:F="","",TEXT(Programmes!F2:F,"yyyy-mm-dd"))),Programmes!M2:M,Programmes!N2:N,Programmes!P2:P,Programmes!L2:L,Programmes!Y2:Y},Programmes!B2:B<>"",Programmes!V2:V="Y"),{"","","","","","","","",""})}
      ```
+     The `IF` matters: without it a blank deadline becomes 1899-12-30 and the site hides the row as closed.
      Deadlines must come out as `2026-11-01`, `1 Nov 2026` or `Rolling`. Slashed dates are skipped, because 04/11
      means different days in the UK and the US.
   2. File → Share → Publish to web → choose **that tab only** → Comma-separated values (.csv) → Publish. Leave
      "Automatically republish" on.
   3. `npx wrangler@4 secret put PROGRAMMES_CSV_URL` and paste the link. Only a Google "Publish to web" CSV link is
      accepted. It is a secret, so the address isn't in this public repo.
-- **Before you publish, check the tab** for anything you wouldn't want members to read: it is reachable by
-  anyone who has its link. `/api/health` shows `programmes: not configured` until the secret is set.
+- **Before you publish, check the tab** for anything you wouldn't want the public to read: checked rows are
+  shown on the public Constellation page. `/api/health` shows `programmes: not configured` until the secret is set.
 
 **Staff link.** People in `STAFF_EMAILS` (and admins) see an "Operations and training" card in `/app/` that
 links to `OPS_URL`: the staff site, built from the private UI-UX-Gauss repo, with its own Worker and its own
@@ -549,7 +557,7 @@ preview check and rollback, is the flip-day runbook in `~/Documents/Claude outpu
    malformed ids, a non-Access team domain, a console or staff address that isn't plain https (lower-case host, no
    sign-in details, query or fragment: nothing secret belongs in the config, and the workspace hides such a console
    link), a flag with no value, and any support link that isn't a Stripe Payment Link. `node website/tools/release.mjs public` undoes all of it exactly; `... check` says whether they agree.
-2. Set up Stripe and sign-in as below, plus the secrets in "Members' opportunities and the staff link".
+2. Set up Stripe and sign-in as below, plus the secrets in "Funding list, members' opportunities and the staff link".
 3. Worker-run pages bring back their own `<!--full-->` parts by themselves. If `RELEASE` says `"full"` but DATA isn't
    bound, the Worker stays public and puts Contact back in the headers it serves.
 4. Work through "Before going live, in dashboards" under "Plans, payment and sign-in".
