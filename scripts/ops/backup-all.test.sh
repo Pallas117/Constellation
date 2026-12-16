@@ -95,6 +95,12 @@ run() { # run <args>: backup-all.sh against the throwaway stores; output in $T/o
     MESH_BUNDLE_PATH="$L/data/mesh/bundles" GAUSS_BEDROCK_DIR="$L/data/bedrock" \
     bash "$S" "$@" >"$T/out" 2>&1
 }
+# flip <file> <offset>: change one byte for certain. A fixed letter can equal the byte already there (about
+# 1 run in 64 in age's base64 header, 1 in 256 in ciphertext), which leaves the "corrupted" archive intact.
+flip() {
+  local b; b=$(dd if="$1" bs=1 skip="$2" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  printf "\\$(printf '%03o' $((b ^ 1)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
 archives() { ls -1 "$B" 2>/dev/null | grep -E '^gauss-[0-9]{8}T[0-9]{6}Z-(full|incr)\.tar\.age$'; }
 
 # --- config refusals ---
@@ -153,7 +159,7 @@ run verify; [ $? = 0 ] && grep -q 'sha256 ok' "$T/out"; expect "verify: the newe
 run verify --identity "$T/keys/id.txt" --name "$a1"; rc=$?
 [ "$rc" = 0 ] && grep -q 'restore drill ok' "$T/out" && grep -q 'auth-backup: restore test ok' "$T/out" && [ -z "$(ls -A "$T/tmp")" ]
 expect "verify: the restore drill decrypts, checks every file, integrity and counts, then cleans up" $?
-cp "$B/$a1" "$T/a1.bak"; printf 'X' | dd of="$B/$a1" bs=1 seek=40 conv=notrunc 2>/dev/null
+cp "$B/$a1" "$T/a1.bak"; flip "$B/$a1" 40
 run verify --name "$a1"; [ $? = 1 ] && grep -q 'sha256 mismatch' "$T/out"; expect "verify: an archive that does not match its manifest fails" $?
 cp "$T/a1.bak" "$B/$a1"
 run verify --identity "$T/missing-id.txt"; [ $? != 0 ]; expect "verify: a missing identity file is refused" $?
@@ -249,8 +255,7 @@ done
 printf 'plain text, not age\n' >"$T/plain"
 recv "put gauss-20261211T010000Z-full.tar.age" "" "$T/plain"; [ $? = 1 ] && [ ! -e "$T/remote/gauss-20261211T010000Z-full.tar.age" ] && [ -z "$(ls -A "$T/remote" | grep part)" ]
 expect "receiver: refuses anything that is not age ciphertext and leaves no partial file" $?
-cp "$T/a1.bak" "$T/a1.other"; # Flip bits of the byte at 200 (a fixed 'Y' equals the random ciphertext byte 1 run in 256, and the "different" archive was then identical).
-b=$(dd if="$T/a1.bak" bs=1 skip=200 count=1 2>/dev/null | od -An -tu1 | tr -d ' '); printf "\\$(printf '%03o' $(( (b ^ 255) )))" | dd of="$T/a1.other" bs=1 seek=200 conv=notrunc 2>/dev/null
+cp "$T/a1.bak" "$T/a1.other"; flip "$T/a1.other" 200
 recv "put $a1" "" "$T/a1.other"; [ $? = 1 ] && cmp -s "$T/a1.bak" "$T/remote/$a1"; expect "receiver: never overwrites an archive it already holds" $?
 # A put cut off before "ok" arrived is sent again by the next ship: the same bytes answer ok, nothing changes.
 recv "put $a1" "" "$T/a1.bak"; [ $? = 0 ] && grep -qx "ok $a1 $(sha "$T/a1.bak")" "$T/out" && cmp -s "$T/a1.bak" "$T/remote/$a1"
@@ -305,7 +310,7 @@ if [ "$REAL_AGE" = 1 ]; then
     && [ "$(sqlite3 "$T/restore/auth/auth.db" 'SELECT count(*) FROM session;')" = 0 ] \
     && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d[0]["name"]=="judith" else 1)' "$T/restore/mesh/devices.json"
   expect "[REQ-OPS-021] restore: a full + incremental chain decrypts with real age and rebuilds the stores as they were" $?
-  cp "$B/gauss-20261210T120000Z-incr.tar.age" "$T/bad.age"; sz=$(wc -c <"$T/bad.age"); printf 'Z' | dd of="$T/bad.age" bs=1 seek=$((sz - 40)) conv=notrunc 2>/dev/null
+  cp "$B/gauss-20261210T120000Z-incr.tar.age" "$T/bad.age"; sz=$(wc -c <"$T/bad.age"); flip "$T/bad.age" $((sz - 40))
   age-keygen -o "$T/keys/other.txt" 2>/dev/null
   ! age -d -i "$T/keys/id.txt" -o "$T/x.tar" "$T/bad.age" 2>/dev/null && ! age -d -i "$T/keys/other.txt" -o "$T/x2.tar" "$B/gauss-20261210T120000Z-incr.tar.age" 2>/dev/null
   expect "[REQ-OPS-021] restore: real age refuses a corrupted archive and the wrong identity" $?
