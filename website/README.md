@@ -49,11 +49,10 @@ visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──�
                                                                    └─ landing /api/space-weather/view refreshes SVG async
 ```
 
-- **No visitor ever triggers an upstream call.** Pages only read KV. Launch Library 2 allows 15
-  anonymous calls an hour ([thespacedevs.com/llapi](https://thespacedevs.com/llapi)); the cron makes 2.
-- **Failures are safe.** If a feed fails, the last good data stays up. After 45 minutes (weather) or
-  2 hours (launches), the page labels it "Stale · as of …". With no data at all, the section says
-  so plainly. Nothing is ever invented.
+- The landing page starts from KV. The live view refreshes through the same bounded edge cache as
+  the weather API. Launch Library 2 stays on cron. A failed weather fetch can use the last KV record.
+- The weather feed uses a 20-minute cache/scales window. Check each observation separately against
+  `shared/policy/freshness.json`. The scene stops on stale, missing or future data and on loss of contact.
 - **One URL to watch:** `https://lightbound.space/api/health` returns 200 when both feeds are fresh and
   503 otherwise, with each feed's age and last error. Point any uptime monitor at it. Worker logs are
   in the Cloudflare dashboard (observability is on).
@@ -354,16 +353,11 @@ animations, and anyone with reduced motion, get the final frame beside all five 
 calls it a sketch, not a model. Belt facts follow NASA Earth Observatory ("Probing the Electric Space
 Around Earth", image 78985).
 
-**Scrolling into Gauss** (landing, after the descent, `#enter`): the screen pins and a captured frame of
-the Gauss live view opens between two pairs of dark planes (a sliver first, then the whole scene). Then
-three things arrive in order: a plate naming what the live view reads before sign-in (magnetopause,
-solar wind, IMF Bz, Kp; names only, because a still has no numbers), three veiled panels for what is
-past the sign-in (Field model, Operator console, Mesh: a name and "Members only", never blurred or
-invented data), and the one door, "Sign in with Argo". Scroll-driven CSS (`view-timeline: --gate`),
-no script, no new downloads (the frame was already on the page). Without scroll-driven animations, with
-reduced motion, or on a screen under 660 px tall, all three are simply there. Copy rules, enforced by
-a test: nothing about how sign-in works, no security or cryptography claims, no readings from a still.
-The panel names must match routes that really need an account in the app (`frontend/src/Cybertiger.tsx`).
+**Scrolling into Gauss** (landing, after the descent, `#enter`). The Worker draws a single illustrative
+SVG and per-source readings. Wind speed selects the flow rate, Bz tilts the tail, Kp widens the polar
+bands. The client updates measurements in place. Reduced motion keeps a static diagram. A missing feed
+gets a labelled still with a retry button. The public action opens a recorded storm. Only the original
+static asset fallback retains the scroll-driven member preview.
 
 ## Change things
 
@@ -388,7 +382,11 @@ The panel names must match routes that really need an account in the app (`front
 ```bash
 npm run site:dev            # http://127.0.0.1:8788, live feeds, the real Worker code
 npm run site:dev:offline    # same, with recorded feed data (no network)
-npm run test:website        # pages, claims, Turnstone secrecy, headers, budgets, feeds, routes
+npm run test:website        # includes source-age and incident replay tests
+npm run check:website       # public fixture preview, no external analytics or model calls
+npm run check:website -- --production   # read-only lightbound.space check against clean HEAD
+node website/tools/objectives.mjs fixture  # replay latest saved source checks, optional run UUID
+node website/tools/objectives.mjs production
 RELEASE=public npm run site:dev:offline      # the launch: no sign-in, email routes, closed pages answer 404
 RELEASE=public npm run audit:website         # contrast, tap targets, overflow, headings on the launch pages
 npm run smoke:website -- http://127.0.0.1:8788   # the deployed-site smoke check, against a public preview
@@ -540,7 +538,32 @@ Settings > Domains & Routes.
 - lightbound.space has no SPF and no DKIM (GAU-177), so replies from jzwnathan@lightbound.uk may land in spam. Add
   them before sharing the link widely.
 
-After launch, every change is `npm run test:website`, then the deploy and smoke check above.
+### Website evidence for the next operator or local reviewer
+
+Use the existing Playwright installation and Chromium. Run one check per checkout at a time.
+The harness fails if any objective fails. It keeps the last 30 runs per mode in ignored
+`website/logs/{fixture,production}-objectives.json`. Each run includes a UUID, revision, dirty flag,
+observation times, transport, input hash, failures and recoveries. Fixture timestamps are shifted.
+Screenshots go to the audit output directory. Peak RSS covers the Node runner only.
+
+| Check | Evidence | Still needs separate evidence |
+| --- | --- | --- |
+| GAU-212, GAU-293, GAU-301 | Health, deployed revision, source ages, API labels and fallback | GAU-295 hub status and paired hub/edge timing |
+| GAU-12, GAU-137, GAU-353 | Mobile and desktop refresh, motion continuity, reduced motion, forced request failure and recovery | Real-device performance and sustained uptime |
+| P-GAU-18, GAU-73 | Sitemap, robots, canonical URLs, pilot link and public email route | Search impressions, qualified enquiries and GAU-72 signed paid pilot |
+
+For GAU-353, replay the run at its original time before proposing a fix. Separate source expiry,
+transport errors, deployment differences and rendering errors. Use only the allowlisted snapshot,
+record expected vs observed states and propose a minimal regression fixture. Abstain when evidence
+is incomplete. Keep model review advisory and local. No automatic memory promotion or production
+changes. ASEP remains unconfirmed. The replay checks the recorded input hash and source decisions,
+without re-running the browser or asserting that an upstream issue has recovered.
+
+The synthetic PostHog funnel in the audit ends at contact availability. The site sends no events.
+Before enabling collection, confirm project ownership and review the no-tracking notice and consent.
+A pilot contact click would indicate intent only. Verify enquiries and paid agreements separately.
+
+After launch, run the fixture check before deployment and the production check and smoke suite afterwards.
 
 ## Opening accounts later (`RELEASE: "full"`)
 

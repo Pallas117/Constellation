@@ -62,7 +62,7 @@ test("space weather: NOAA scales, Kp and solar wind; NOAA times are UTC whatever
   assert.deepEqual(w.G, { level: 0, text: "none" });
   assert.equal(w.at, "2026-10-17T12:52:00.000Z");
   assert.deepEqual(w.kp, { value: 0.67, at: "2026-10-17T09:00:00.000Z", kind: "planetary-3h", asOf: null }, "no running estimate: no asOf");
-  assert.deepEqual(w.wind, { speed: 431, bz: 2, bt: 6, at: "2026-10-17T12:45:00.000Z" });
+  assert.deepEqual(w.wind, { speed: 431, bz: 2, bt: 6, at: "2026-10-17T12:45:00.000Z", bzAt: "2026-10-17T12:45:00.000Z" });
   // Older array-of-arrays Kp format, and missing extras.
   const old = normaliseWeather({ scales: fixture("scales"), kp: [["time_tag", "Kp"], ["2026-10-17 09:00:00.000", "3.33"]], wind: null, mag: null });
   assert.equal(old.kp.value, 3.33);
@@ -290,7 +290,7 @@ test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and n
 });
 
 test("feed state: live, then stale (still shown, labelled), offline when there is nothing", () => {
-  const rec = { data: [1], fetchedAt: new Date(RECORDED_AT).toISOString() };
+  const rec = { data: { at: new Date(RECORDED_AT).toISOString() }, fetchedAt: new Date(RECORDED_AT).toISOString() };
   assert.equal(feedState("weather", rec, RECORDED_AT + 10 * MIN).state, "live");
   assert.equal(feedState("weather", rec, RECORDED_AT + (FEEDS.weather.staleMin + 1) * MIN).state, "stale");
   assert.equal(feedState("launches", rec, RECORDED_AT + 100 * MIN).state, "live");
@@ -299,7 +299,7 @@ test("feed state: live, then stale (still shown, labelled), offline when there i
 
 test("feed state: a recent write cannot make an old weather observation look live", () => {
   const old = { data: { at: new Date(RECORDED_AT - 2 * 3_600_000).toISOString() }, fetchedAt: new Date(RECORDED_AT).toISOString() };
-  const state = feedState("weather", old, RECORDED_AT + 2 * 3_600_000);
+  const state = feedState("weather", old, RECORDED_AT);
   assert.equal(state.state, "stale");
   assert.equal(state.effectiveAt, new Date(RECORDED_AT - 2 * 3_600_000).toISOString());
 });
@@ -344,7 +344,7 @@ test("doors show live readouts, nothing when data is missing, and say when data 
 
 test("landing live view: live, stale and offline states are explicit", () => {
   const now = RECORDED_AT;
-  const weather = { data: normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag") }), fetchedAt: new Date(now).toISOString() };
+  const weather = { data: normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag"), kyoto: fixture("kyoto") }, now), fetchedAt: new Date(now).toISOString() };
   assert.match(renderLiveView(weather, now), /<svg class="live-svg"[\s\S]*GAUSS LIVE VIEW · NOAA[\s\S]*class="chip live">Live/);
   assert.match(renderLiveView(weather, now), /class="live-telemetry"[\s\S]*Kp[\s\S]*Solar wind[\s\S]*Dst[\s\S]*Feed age/);
   assert.match(renderLiveView(weather, now), /data-live-refresh>Refresh/);
@@ -472,7 +472,8 @@ test("routes: API, calendar, health, errors", async () => {
   const viewBody = await view.json();
   assert.equal(view.headers.get("cache-control"), "no-store");
   assert.equal(viewBody.data.dst.method, "measured");
-  assert.match(viewBody.html, /data-live-view[\s\S]*DST[\s\S]*live-telemetry[\s\S]*data-live-refresh/);
+  assert.equal(viewBody.sources.dst.state, "live");
+  assert.match(viewBody.html, /data-live-view[\s\S]*live-telemetry[\s\S]*Dst<\/span><strong>−8 nT[\s\S]*data-live-refresh/);
   const ics = await call("/api/launches.ics");
   assert.match(ics.headers.get("content-type"), /^text\/calendar/);
   const health = await call("/api/health");

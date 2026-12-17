@@ -19,6 +19,28 @@ if (root) {
     });
   };
 
+  // Keep the wind animation timeline and keyboard focus through successive measurements.
+  function show(payload) {
+    const template = document.createElement("template");
+    template.innerHTML = payload.html;
+    const next = template.content.querySelector("[data-live-view]");
+    if (!next?.querySelector("[data-live-refresh]")) throw new Error("Invalid view");
+    if (root.dataset.flow && next.dataset.flow) {
+      for (const [selector, attr] of [[".field-tail", "transform"], [".polar-band", "stroke-width"]]) {
+        root.querySelector(selector).setAttribute(attr, next.querySelector(selector).getAttribute(attr));
+      }
+      root.dataset.flow = next.dataset.flow;
+      for (const selector of [".live-telemetry", ".chip", ".live-frame-status .src"]) {
+        const node = root.querySelector(selector);
+        const update = next.querySelector(selector);
+        if (!node.isEqualNode(update)) node.replaceWith(update);
+      }
+    } else {
+      root.replaceWith(next);
+      root = next;
+    }
+  }
+
   const poll = async () => {
     if (busy) return;
     busy = true;
@@ -28,19 +50,24 @@ if (root) {
       refresh.textContent = "Refreshing…";
     }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2_500);
+    const timeout = setTimeout(() => controller.abort(), 5_500); // allow the Worker's 4 s timeout and KV fallback
     try {
       // The timestamp prevents an intermediary from replaying a prior HTML envelope. liveWeather still deduplicates
       // NOAA requests behind the Worker cache, so this is not an upstream request per browser poll.
       const response = await fetch(`/api/space-weather/view?live=${Date.now()}`, { cache: "no-store", headers: { accept: "application/json", "cache-control": "no-cache" }, signal: controller.signal });
       if (!response.ok) throw new Error(`view ${response.status}`);
       const payload = await response.json();
-      if (typeof payload.html === "string" && payload.html) {
-        root.outerHTML = payload.html;
-        root = document.querySelector("[data-live-view]");
-      }
+      show(payload);
       failures = 0;
     } catch {
+      const chip = root.querySelector(".chip");
+      if (chip && root.dataset.flow) {
+        root.dataset.flow = "still";
+        chip.className = "chip stale";
+        chip.textContent = "Offline · retrying";
+        root.querySelector(".live-telemetry").hidden = true;
+        root.querySelector(".live-frame-status .src").textContent = "Last frame · readings unverified";
+      }
       failures = Math.min(failures + 1, 3);
     } finally {
       clearTimeout(timeout);
@@ -48,7 +75,7 @@ if (root) {
       const currentRefresh = root?.querySelector("[data-live-refresh]");
       if (currentRefresh) {
         currentRefresh.disabled = false;
-        currentRefresh.textContent = "Refresh";
+        currentRefresh.textContent = failures || !root.dataset.flow ? "Try again" : "Refresh";
       }
       bind();
       timer = setTimeout(poll, Math.min(60_000, 30_000 * 2 ** failures));

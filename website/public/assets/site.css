@@ -622,52 +622,26 @@ footer p{margin:0 0 8px;max-width:72ch}
 .live-frame,.gate-stage::before{position:absolute;inset:0 0 auto;height:100svh}
 .live-frame{z-index:-2}
 .live-frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.live-frame-data{overflow:hidden;background:var(--black)}
-.live-svg{display:block;width:100%;height:100%;background:var(--black)}
-.live-svg .live-sky{fill:var(--black)}
-.live-svg .live-stars{fill:var(--warm);opacity:.42}
-.live-svg .live-wind{fill:none;stroke:var(--lime);stroke-width:2;opacity:.72}
-.live-svg .live-wind text,.live-svg .live-kicker,.live-svg .live-note{fill:var(--muted);font:700 14px/1 var(--mono);letter-spacing:.12em}
-.live-svg .live-field{fill:none;stroke:url(#live-field-line);stroke-width:2;opacity:.8}
-.live-svg .live-belt{fill:none;stroke-width:22;opacity:.35}
-.live-svg .live-belt-outer{stroke:var(--sim)}
-.live-svg .live-belt-inner{stroke:#D4673B}
-.live-svg .live-earth{fill:url(#live-earth-glow);stroke:var(--warm);stroke-width:2}
-.live-svg .live-aurora{fill:none;stroke:var(--lime);stroke-width:5;opacity:.8}
-.live-svg .live-particle{stroke:var(--warm);stroke-width:1}
-.live-svg .live-particle-p{fill:var(--danger)}
-.live-svg .live-particle-e{fill:var(--sim)}
-.live-svg .live-state,.live-svg .live-value{fill:var(--warm);font:700 30px/1 var(--mono);letter-spacing:.05em}
-.live-svg .live-value{font-size:24px}
-.live-flatpack{display:none;position:absolute;inset:0;overflow:hidden;background:linear-gradient(180deg,var(--panel) 0,#050505 72%);isolation:isolate;--flatpack-storm:0;--flatpack-flow:1;--flatpack-tilt:0deg}
-.live-flatpack::before{content:"";position:absolute;inset:14% 0 24%;background:repeating-linear-gradient(0deg,transparent 0 29px,rgba(204,255,0,.08) 30px),linear-gradient(90deg,transparent 0 15%,rgba(243,240,232,.08) 15.1% 15.2%,transparent 15.3% 84.7%,rgba(243,240,232,.08) 84.8% 84.9%,transparent 85%);opacity:.8}
-.live-flatpack::after{content:"";position:absolute;inset:20% 0 28%;background:linear-gradient(90deg,rgba(204,255,0,.08),transparent 28% 72%,rgba(204,255,0,.03));opacity:calc(.18 + var(--flatpack-storm) * .22);pointer-events:none}
-.flatpack-label{position:absolute;left:clamp(20px,5vw,64px);top:clamp(22px,5vw,64px);font:700 clamp(11px,1.4vw,15px)/1 var(--mono);letter-spacing:.16em;color:var(--muted)}
-.flatpack-earth{position:absolute;left:50%;top:53%;width:min(19vw,170px);aspect-ratio:1;border:2px solid var(--warm);border-radius:50%;background:radial-gradient(circle at 38% 32%,var(--char) 0 8%,var(--panel) 54%,var(--black) 72%);transform:translate(-50%,-50%);z-index:2}
-.flatpack-earth::before,.flatpack-earth::after{content:"";position:absolute;left:14%;right:14%;height:1px;background:var(--warm);opacity:.42;transform:rotate(22deg)}
-.flatpack-earth::before{top:38%}.flatpack-earth::after{top:60%;transform:rotate(-18deg)}
-.flatpack-stream{position:absolute;left:5%;width:36%;height:18%;border-top:1px solid rgba(204,255,0,.7);border-bottom:1px solid rgba(204,255,0,.28);background:repeating-linear-gradient(90deg,transparent 0 18px,rgba(204,255,0,.42) 19px 20px,transparent 21px 38px);transform:skewX(-18deg);opacity:.72}
-.flatpack-stream::after{content:"";position:absolute;right:-7px;top:calc(50% - 4px);border:4px solid transparent;border-right:0;border-left-color:var(--lime)}
-.flatpack-stream-a{top:39%}.flatpack-stream-b{top:57%;width:29%;opacity:.42}
-.flatpack-shell{position:absolute;left:50%;top:53%;width:min(58vw,560px);height:min(28vw,270px);border:2px solid rgb(49 138 218 / calc(.42 + var(--flatpack-storm) * .22));border-radius:50%;transform:translate(-50%,-50%) rotate(var(--flatpack-tilt));z-index:1}
-.flatpack-shell-b{width:min(45vw,430px);height:min(21vw,200px);border-color:rgb(204 255 0 / calc(.34 + var(--flatpack-storm) * .26))}
-.flatpack-scan{position:absolute;top:24%;bottom:30%;left:18%;width:1px;background:linear-gradient(180deg,transparent,var(--lime),transparent);opacity:.4;z-index:3}
-.flatpack-dot{position:absolute;width:9px;height:9px;border:1px solid var(--warm);background:var(--lime);transform:rotate(45deg);z-index:4}
-.flatpack-dot-a{left:calc(50% - min(26vw,250px));top:53%;}.flatpack-dot-b{left:calc(50% + min(24vw,230px));top:43%;background:var(--danger);}
-.live-frame-status{position:absolute;left:clamp(16px,4vw,40px);bottom:clamp(24px,5vw,56px);display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;z-index:1}
+.live-frame-data{background:var(--black);overflow:hidden}
+.live-svg{display:block;width:100%;max-height:50svh;color:var(--warm)}
+.live-flatpack{color:var(--lime)}
+.live-flatpack .field-tail{color:var(--warm)}
+.live-flatpack .trace{opacity:.38}
+.live-frame-data[data-flow="still"] .wind-stream,.live-frame-data[data-flow="still"] .polar-band{visibility:hidden}
+.live-frame-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding-block:14px}
 .live-frame-status .src{color:var(--muted);font-size:13px}
-.live-telemetry{position:absolute;top:clamp(22px,4vw,48px);right:clamp(16px,4vw,40px);display:grid;grid-template-columns:repeat(2,minmax(128px,1fr));gap:8px;width:min(360px,calc(100% - 32px));z-index:1}
-.live-metric{display:grid;gap:3px;padding:10px 12px;border:1px solid rgba(243,240,232,.16);border-radius:10px;background:rgba(5,5,5,.78);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
-.live-metric .label{font:700 10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.live-frame-status .chip.partial{color:var(--amber)}
+.live-frame-status .chip.live{color:var(--lime)}
+.live-telemetry{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.live-telemetry[hidden]{display:none}
+.live-metric{display:grid;gap:6px;align-content:start;padding:12px;border-top:1px solid var(--char)}
+.live-metric .label{font:700 11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .live-metric strong{font:700 clamp(16px,2vw,21px)/1.1 var(--mono);color:var(--warm);font-variant-numeric:tabular-nums}
-.live-metric small{color:var(--muted);font-size:11px;line-height:1.25}
-.live-refresh{min-height:44px;padding:0 13px;border:1px solid rgba(243,240,232,.28);border-radius:999px;background:rgba(5,5,5,.72);color:var(--warm);font:600 12px/1 "Inter","Avenir Next",var(--sans);letter-spacing:.02em;cursor:pointer;transition:border-color .2s,color .2s,transform .2s}
+.live-metric small{color:var(--muted);font-size:12px;line-height:1.25}
+.live-refresh{margin-left:auto;min-height:44px;padding:0 16px;border:1px solid var(--muted);border-radius:999px;background:var(--black);color:var(--warm);font:600 13px/1 var(--sans);cursor:pointer}
 .live-refresh:hover,.live-refresh:focus-visible{border-color:var(--accent);color:var(--accent)}
 .live-refresh:active{transform:translateY(1px)}
 .live-refresh:disabled{cursor:wait;opacity:.68}
-@media (prefers-reduced-motion:reduce){.live-svg .live-particle{display:none}}
-@media (prefers-reduced-motion:reduce),(update:slow),(max-width:640px),(max-height:640px){.live-frame-data .live-svg{display:none}.live-frame-data .live-flatpack{display:block}}
-html.low-capacity .live-frame-data .live-svg{display:none}html.low-capacity .live-frame-data .live-flatpack{display:block}
 .gate-stage::before{content:"";z-index:-1;background:linear-gradient(180deg,var(--black) 0,rgba(5,5,5,.12) 24%,rgba(5,5,5,.12) 76%,var(--black) 100%)}
 .gate-veils{display:none}
 .live-card,.gate-open,.gate-held li{border:1px solid rgba(243,240,232,.16);border-radius:10px;background-color:rgba(5,5,5,.8);
@@ -764,19 +738,21 @@ html.low-capacity .live-frame-data .live-svg{display:none}html.low-capacity .liv
 }
 @keyframes far-drift{to{background-position:0 520px}}
 
-/* Flat-pack mode is a composed analogue instrument: flow, shell, scan and nodes use transforms/opacity only. */
-.flatpack-stream{animation:flatpack-flow calc(8s / var(--flatpack-flow)) linear infinite}
-.flatpack-stream-b{animation-delay:-2.2s}
-.flatpack-shell{animation:flatpack-shell-drift 16s ease-in-out infinite alternate}
-.flatpack-shell-b{animation-duration:21s;animation-delay:-4s}
-.flatpack-scan{animation:flatpack-scan 11s ease-in-out infinite}
-.flatpack-dot{animation:flatpack-node 9s linear infinite}
-.flatpack-dot-b{animation-delay:-4.5s}
-@keyframes flatpack-flow{to{background-position:76px 0}}
-@keyframes flatpack-shell-drift{to{transform:translate(-50%,-50%) rotate(calc(var(--flatpack-tilt) + 3deg)) scale(1.015)}}
-@keyframes flatpack-scan{0%,100%{transform:translateX(0);opacity:.12}50%{transform:translateX(64vw);opacity:.55}}
-@keyframes flatpack-node{to{transform:rotate(405deg) translateX(8px)}}
-@media (prefers-reduced-motion:reduce){.flatpack-stream,.flatpack-shell,.flatpack-scan,.flatpack-dot{animation:none}}
+/* Keep the instrument and controls clear of the scroll-driven member preview. */
+.live-gate:has(.live-frame-status){height:auto}
+.gate-stage:has(.live-frame-status){position:relative;height:auto;min-height:0;padding-block:80px;grid-template-columns:minmax(0,1fr);max-width:1200px;margin:auto}
+.gate-stage:has(.live-frame-status) :is(.gate-veils,.gate-held,.gate-open){display:none}
+.gate-stage:has(.live-frame-status) .live-card{grid-area:auto;animation:none}
+.gate-stage:has(.live-frame-status) .live-frame{position:relative;inset:auto;width:100%;height:auto;z-index:0}
+.live-frame-fallback picture{display:block;position:relative;height:42svh}
+@media (prefers-reduced-motion:no-preference){
+  [data-flow]:not([data-flow="still"]) .wind-stream{animation:wind-pass 3s linear infinite}
+  [data-flow="steady"]:not([data-flow="still"]) .wind-stream{animation-duration:2s}
+  [data-flow="fast"]:not([data-flow="still"]) .wind-stream{animation-duration:1.25s}
+}
+@keyframes wind-pass{to{transform:translateX(96px)}}
+@media (update:slow){.live-frame-data .live-svg .wind-stream{animation:none}}
+html.low-capacity .live-frame-data .trace{display:none}
 
 /* Landing: one quiet row of the three marks after the door. No readouts or copy here: those live on each
    project's own page, and the header and footer already carry the names. */
@@ -866,7 +842,7 @@ html.low-capacity .live-frame-data .live-svg{display:none}html.low-capacity .liv
 }
 @keyframes disk-turn{to{--disk:360deg}}
 @media (prefers-reduced-motion:reduce){.btn,.door,.tile,.friend,.subnav a,.live-card{transition:none}}
-@media (max-width:640px){.live-telemetry{top:clamp(86px,15vw,112px);left:16px;right:16px;width:auto}.live-frame-status{bottom:16px;gap:8px 10px}.live-frame-status .src{max-width:calc(100vw - 150px)}}
+@media (max-width:640px){.live-telemetry{grid-template-columns:repeat(2,minmax(0,1fr))}.live-frame-status .src{order:3;width:100%}.live-metric{padding:10px 4px}.live-svg{width:138%;margin-left:-18%}}
 
 /* Refreshed action language: pill-shaped mission controls, a crisp focus ring, and no decorative arrows. */
 .btn{border-radius:999px;min-height:48px;font-family:"Inter","Avenir Next",var(--sans);font-weight:600;letter-spacing:.02em}

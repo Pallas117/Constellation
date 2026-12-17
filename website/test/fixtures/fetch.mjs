@@ -73,7 +73,10 @@ export function makeFetch(failures = {}, { shiftTo } = {}) {
     if (name === "events") return new Response(shiftTo ? shiftEvents(fixture(name), shiftTo) : fixture(name), { headers: { "content-type": "text/calendar; charset=utf-8" } });
     let body = fixture(name);
     if (name === "launches" && shiftTo) body = shiftLaunches(body, shiftTo);
-    if (shiftTo && ["scales", "kp", "kp1m", "wind", "mag", "kyoto"].includes(name)) body = shiftWeather(name, body, shiftTo);
+    // The recorded wind is exactly at expiry. Give the running preview a fresh sample, with room for browser startup.
+    if (shiftTo && ["scales", "kp", "kp1m", "wind", "mag", "kyoto"].includes(name)) {
+      body = shiftWeather(name, body, shiftTo + (["wind", "mag"].includes(name) ? 12 * 60_000 : 0));
+    }
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   };
   f.calls = calls;

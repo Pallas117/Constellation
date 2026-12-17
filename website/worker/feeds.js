@@ -149,8 +149,8 @@ function latestKp1m(rows) {
  * newest running-estimate minute while that estimate is updating, so a current Kp isn't read as 3 h old (GAU-293).
  */
 export function pickKp(completed, estimate, now) {
-  const recent = completed && now - Date.parse(completed.at) <= KP_3H_MAX_AGE_MS ? completed : null;
-  const updating = estimate && now - Date.parse(estimate.at) <= KP_1M_MAX_AGE_MS ? estimate : null;
+  const recent = completed && Date.parse(completed.at) <= now && now - Date.parse(completed.at) <= KP_3H_MAX_AGE_MS ? completed : null;
+  const updating = estimate && Date.parse(estimate.at) <= now && now - Date.parse(estimate.at) <= KP_1M_MAX_AGE_MS ? estimate : null;
   const asOf = updating?.at ?? null;
   if (!estimate) return completed ? { ...completed, kind: "planetary-3h", asOf: null } : null;
   if (!recent) return { ...estimate, kind: "estimated-1m", asOf };
@@ -220,7 +220,7 @@ export function normaliseWeather({ scales, kp, kp1m = null, wind, mag, kyoto = n
   const m = Array.isArray(mag) ? mag[0] : null;
   const speed = num(w?.proton_speed);
   const bz = num(m?.bz_gsm);
-  if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag ?? m?.time_tag) };
+  if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag), bzAt: utc(m?.time_tag) };
   out.kpHistory = kpHistory(kp, now);
   out.outlook = outlook(scales);
   return out;
@@ -560,19 +560,46 @@ export async function refreshFeeds(env, { fetchImpl = fetch, now = Date.now(), f
 }
 
 /** live = fresh data; stale = older than staleMin (still shown, labelled); offline = nothing to show. */
+// GAU-212 / GAU-353. Re-evaluate each clock on every read, including memo and KV hits.
+// Kp.asOf dates the comparison with an estimate, not the selected observation.
+export function weatherSources(w, now = Date.now()) {
+  const measure = (value, at, policy) => {
+    const age = now - Date.parse(at ?? "");
+    const valid = Number.isFinite(value) && Number.isFinite(age) && age >= 0;
+    const maxAgeMin = FRESHNESS[policy].maxAgeMin;
+    return { observedAt: at ?? null, ageMin: valid ? Math.round(age / MIN) : null, maxAgeMin,
+      state: !valid ? "offline" : age > maxAgeMin * MIN ? "stale" : "live" };
+  };
+  return {
+    scales: measure(["G", "S", "R"].every(k => Number.isInteger(w?.[k]?.level)) ? 1 : null, w?.at, "noaa_scales"),
+    wind: measure(w?.wind?.speed > 0 ? w.wind.speed : null, w?.wind?.at, "l1_solar_wind"),
+    bz: measure(w?.wind?.bz, w?.wind?.bzAt, "l1_solar_wind"),
+    kp: measure(["estimated-1m", "planetary-3h"].includes(w?.kp?.kind) && w.kp.value >= 0 && w.kp.value <= 9 ? w.kp.value : null,
+      w?.kp?.at, w?.kp?.kind === "estimated-1m" ? "kp_estimated_1m" : "kp_planetary_3h"),
+    dst: measure(w?.dst?.method === "measured" ? w.dst.value : null, w?.dst?.at, "dst_kyoto"),
+  };
+}
+
+export function weatherAt(rec, now) {
+  const w = rec?.data;
+  if (!w) return rec;
+  const sources = weatherSources(w, now);
+  const dst = w.dst ? { ...w.dst, state: sources.dst.state, ageMin: sources.dst.ageMin } : null;
+  return { ...rec, data: { ...w, dst }, sources };
+}
+
 export function feedState(name, rec, now = Date.now()) {
   const fetched = rec?.fetchedAt ? Date.parse(rec.fetchedAt) : NaN;
   // A successful fetch can still contain an old upstream observation (for example a static NOAA file during an
   // outage). Weather must be judged by the observation timestamps inside the record, not only by when KV was written.
-  const observed = name === "weather" && rec?.data ? [rec.data.at, rec.data.wind?.at, rec.data.kp?.asOf, rec.data.kp?.at, rec.data.dst?.at]
-    .map((v) => Date.parse(v ?? "")).filter(Number.isFinite).sort((a, b) => b - a)[0] : NaN;
-  // The record cannot be newer than either its write time or its newest observation. Use the older boundary so a
-  // recently written copy of an old upstream file cannot masquerade as current, and an old record cannot hide behind
-  // a future-dated sample.
+  const weather = name === "weather" && rec?.data;
+  const observed = weather ? Date.parse(weather.at ?? "") : NaN;
+  // The required scales anchor the feed. Faster or optional readings cannot refresh that clock.
   const boundaries = [fetched, observed].filter(Number.isFinite);
   const basis = boundaries.length ? Math.min(...boundaries) : NaN;
   const ageMin = Number.isFinite(basis) ? Math.round((now - basis) / MIN) : null;
-  const state = !rec?.data ? "offline" : ageMin > FEEDS[name].staleMin ? "stale" : "live";
+  const invalid = !Number.isFinite(fetched) || fetched > now || (weather && (!Number.isFinite(observed) || observed > now));
+  const state = !rec?.data ? "offline" : invalid || ageMin > FEEDS[name].staleMin ? "stale" : "live";
   return { state, ageMin, fetchedAt: rec?.fetchedAt ?? null, observedAt: Number.isFinite(observed) ? iso(observed) : null, effectiveAt: Number.isFinite(basis) ? iso(basis) : null, attemptAt: rec?.attemptAt ?? null, error: rec?.error ?? null };
 }
 

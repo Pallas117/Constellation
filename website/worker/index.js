@@ -16,7 +16,7 @@
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
-import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
+import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds, weatherAt } from "./feeds.js";
 import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderLiveView, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
 import { renderFunding } from "./opportunities.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
@@ -71,7 +71,8 @@ let bootstrapping = false;
 async function readAll(env, ctx, request) {
   // The landing shell reads KV without waiting on NOAA; the client refreshes the bounded SVG asynchronously.
   const origin = new URL(request.url).origin;
-  const [launches, weather, events] = await Promise.all([readFeed(env, "launches"), new URL(request.url).pathname === "/" ? readFeed(env, "weather") : liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
+  const [launches, rawWeather, events] = await Promise.all([readFeed(env, "launches"), new URL(request.url).pathname === "/" ? readFeed(env, "weather") : liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
+  const weather = weatherAt(rawWeather, Date.now());
   // First request after a fresh deploy, before the cron has run: fetch once in the background.
   if ((!launches || !weather) && !bootstrapping) {
     bootstrapping = true;
@@ -175,16 +176,18 @@ async function api(request, url, env, ctx) {
     return handleFeedback(request, env, respond, pageFiller(request, env));
   }
   if (request.method === "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
-  const now = Date.now();
   if (url.pathname === "/api/space-weather/view") {
     // The live-view client is the public landing page's refresh path. Use the same bounded NOAA request as the
     // space-weather API, rather than reading KV directly; the Workers Cache API still limits upstream traffic and
     // the cron copy remains the honest fallback when NOAA is unavailable.
     const origin = new URL(request.url).origin;
-    const weather = await liveWeather(env, { origin, ctx });
-    return json({ ...feedState("weather", weather, now), via: weather?.via ?? "kv", attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
+    const raw = await liveWeather(env, { origin, ctx });
+    const now = Date.now();
+    const weather = weatherAt(raw, now);
+    return json({ ...feedState("weather", weather, now), sources: weather?.sources, via: weather?.via ?? "kv", attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
   }
   const feeds = await readAll(env, ctx, request);
+  const now = Date.now();
   const envelope = (name) => ({ ...feedState(name, feeds[name], now), attribution: ATTRIBUTION[name] });
   switch (url.pathname) {
     case "/api/launches":
@@ -212,7 +215,7 @@ async function api(request, url, env, ctx) {
     case "/api/space-weather":
       // via: "live" (NOAA through the edge cache) or "kv" (the cron's copy, when NOAA failed just now). max-age 30 s
       // keeps the browser hop inside GAU-293's ~90 s budget.
-      return json({ ...envelope("weather"), via: feeds.weather?.via ?? "kv", data: feeds.weather?.data ?? null }, 200, "public, max-age=30");
+      return json({ ...envelope("weather"), sources: feeds.weather?.sources, via: feeds.weather?.via ?? "kv", data: feeds.weather?.data ?? null }, 200, "public, max-age=30");
     case "/api/health": {
       // Pages read only the feeds they show; health reads the rest this release uses too, and says which wait on a
       // setting. source is the commit deployed (wrangler deploy --var SOURCE_SHA:...), so a URL can be matched to its code.
@@ -220,6 +223,7 @@ async function api(request, url, env, ctx) {
       const rest = await Promise.all(names.filter((n) => !(n in feeds)).map(async (n) => [n, await readFeed(env, n)]));
       const all = { ...feeds, ...Object.fromEntries(rest) };
       const status = Object.fromEntries(names.map((n) => [n, configured(env, n) ? feedState(n, all[n], now) : { state: "not configured" }]));
+      if (feeds.weather?.sources) status.weather.sources = feeds.weather.sources;
       const ok = Object.entries(status).every(([n, s]) => FEEDS[n].optional || s.state === "live");
       const source = /^[0-9a-f]{40}$/.test(env.SOURCE_SHA ?? "") ? env.SOURCE_SHA : null;
       return json({ ok, release: isFull(env) ? "full" : "public", source, feeds: status, checkedAt: new Date(now).toISOString() }, ok ? 200 : 503, "no-store");
