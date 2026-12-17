@@ -384,6 +384,7 @@ const call = async (path, init) => {
 test("routes: live pages are filled in and carry the security headers", async () => {
   const home = await call("/");
   assert.match(home.headers.get("cache-control"), /no-transform/);
+  assert.equal((await call("/gauss/apply/?plan=pilot")).headers.get("cache-control"), "no-store, no-transform");
   assert.equal(home.status, 200);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(home.headers.get(k), v, k);
   const body = await home.text();
@@ -1875,7 +1876,7 @@ test("feedback: a valid answer is stored with an expiry, redirected (post/redire
   assert.equal((await listFeedback(env)).filter((i) => i.email).length, 1);
   const thanks = await send(env, new Request("https://lightbound.space/gauss/evidence/?feedback=sent"));
   assert.match(await thanks.text(), /id="feedback" role="status"/);
-  assert.equal(thanks.headers.get("cache-control"), "no-store");
+  assert.equal(thanks.headers.get("cache-control"), "no-store, no-transform");
   const card = await (await send(env, new Request("https://lightbound.space/gauss/"))).text();
   assert.match(card, /<form class="form" id="feedback" method="post" action="\/api\/feedback">/);
   assert.match(card, /Does this solve a problem you have\?/);

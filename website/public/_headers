@@ -19,3 +19,15 @@
   Cache-Control: public, max-age=604800
 /assets/marks/*
   Cache-Control: public, max-age=604800
+
+# Public static HTML uses the same no-transform policy as the Worker pages.
+/privacy/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/terms/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/turnstone/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/gauss/storms/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+/gauss/replay/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

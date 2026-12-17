@@ -279,7 +279,7 @@ export default {
       const feeds = NEEDS_FEEDS.has(pathname) ? await readAll(env, ctx, request) : {};
       const now = Date.now();
       const renders = Object.fromEntries(Object.entries(LIVE_PAGES[pathname]()).map(([k, r]) => [k, () => r(feeds, now, url, env)]));
-      const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store" } : undefined;
+      const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store, no-transform" } : undefined;
       return pageFiller(request, env)(pathname, renders, 200, extra);
     }
     if (/^\/assets\/media\/storms\/[\w-]+\.mp4$/.test(pathname)) return film(request, env);
