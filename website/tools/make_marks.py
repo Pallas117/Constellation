@@ -4,7 +4,7 @@ Constellation (refined 4 Nov 2026, Josh: "more clean and professional"):
 - Constellation: navy disc; one gold ring broken by five stars spaced exactly 72 degrees apart; three gold key stars on
   an equilateral triangle, each with one white star off it. One stroke weight per colour, one size per kind of star.
   Below 32 px use the icon: solid ring and the bold triangle only.
-- Turnstone v11 (5 Nov 2026): one stroke weight, the bird implied inside its orbit ring; see turnstone_body.
+- Turnstone: a shorebird in profile rising above a tide, inside an open orbit; see turnstone_body.
 - Argo: a square sail in the wind, set by Canopus; see argo.
 
 Colours are the Brand Book tokens; the light variants use the "on light" tokens (gold-700, earth-700, signal-700).
@@ -67,77 +67,22 @@ def poly(points: list[tuple[float, float]], fill: str) -> str:
     return f'<polygon points="{" ".join(f"{num(x)} {num(y)}" for x, y in points)}" fill="{fill}"/>'
 
 
-MIRROR = '<g transform="matrix(-1 0 0 1 240 0)">'  # mirror about x = 120
-
-# Turnstone wing sweeps, right side: (shoulder, control, tip). The leading feather first; each starts lower and ends
-# shorter, so the three read as one wing caught mid-beat.
-TURNSTONE_WING = [((130, 108), (156, 52), (222, 20)), ((134, 122), (164, 76), (210, 48)), ((137, 136), (168, 102), (196, 76))]  # roots tuck behind the body
-
-
-def both(el: str) -> list[str]:
-    """An element and its mirror image: the bird is exactly symmetric."""
-    return [el, MIRROR + el + "</g>"]
-
-
-def taper(p0: tuple[float, float], q: tuple[float, float], p1: tuple[float, float], w0: float, w1: float = 0.6) -> str:
-    """A quadratic sweep drawn as a filled shape whose width runs from w0 at p0 to w1 at p1 (a feather, not a tube)."""
-    n = 24
-    left, right = [], []
-    for i in range(n + 1):
-        t = i / n
-        x = (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * q[0] + t ** 2 * p1[0]
-        y = (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * q[1] + t ** 2 * p1[1]
-        dx = 2 * (1 - t) * (q[0] - p0[0]) + 2 * t * (p1[0] - q[0])
-        dy = 2 * (1 - t) * (q[1] - p0[1]) + 2 * t * (p1[1] - q[1])
-        length = math.hypot(dx, dy) or 1
-        half = (w0 + (w1 - w0) * t ** 0.9) / 2
-        nx, ny = -dy / length * half, dx / length * half
-        left.append((x + nx, y + ny))
-        right.append((x - nx, y - ny))
-    pts = left + right[::-1]
-    return "M" + "L".join(f"{num(x)} {num(y)}" for x, y in pts) + "Z"
-
-
 def turnstone_body(c: dict[str, str], small: bool = False) -> list[str]:
-    """Turnstone v11 (5-6 Nov 2026, Josh: "We need a more uniform structure with motion, mystique that embodies the
-    lightbound brand"; approved 6 Nov).
-
-    Built from the Lightbound mark system instead of drawn as an illustration: one stroke weight throughout, like the
-    Gauss field lines and the Constellation ring. The orbit ring is the original Turning-tide mark's tide; its Moon point is
-    replaced by the bird's own head (Josh: "make it resemble the bird a little bit more"): round, with the short upturned
-    wedge bill and the dark eye of the harlequin mask; the breast band is a chevron across the body and the orange is
-    on the short legs, as on the bird. Three nested sweeps per wing are a wingbeat caught mid-stroke, and the wingtips
-    break out of the ring: carry hope, go beyond. The body is stocky like the bird's, and only its white belly is filled: the dark breast patch
-    is the ground inside the outline, so the bird is partly implied. Where a wing crosses the ring, the ring breaks (a ground-coloured underlay drawn first). `small` is the
-    same drawing with a heavier stroke, for 32 px and below.
-    """
-    w = 10 if small else 7
-
-    def stroke(d: str, colour: str, width: float = w) -> str:
-        return f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" stroke-linecap="round"/>'
-
-    wings = [f"M{sx} {sy}Q{qx} {qy} {tx} {ty}" for (sx, sy), (qx, qy), (tx, ty) in TURNSTONE_WING]
-    ring_w = 6 if small else 4  # lighter than the bird, like the Lightbound photon ring: the bird leads, the orbit recedes
-    out = [f'<circle cx="120" cy="120" r="96" fill="none" stroke="{c["blue"]}" stroke-width="{ring_w}"/>']  # the turning tide
-    for d in wings:
-        out += both(stroke(d, c["cut"], w + 16))  # one clean break in the ring across the whole wing
-    # Each sweep tapers from the shoulder to a sharp feather tip, in the bird's own colours (Josh: "Add some of the extra
-    # colours"): white leading feathers, the ruddy chestnut that names the bird (Turnstone signal orange), earth blue.
-    for (p0, q, p1), colour in zip(TURNSTONE_WING, ("warm", "orange", "blue")):
-        out += both(f'<path d="{taper(p0, q, p1, w * 1.6)}" fill="{c[colour]}"/>')
-    # The body, stocky and round-chested as on the bird. Only the white belly is filled; above the breast line the dark
-    # breast patch is left as the ground inside the outline, as the bird's black breast is.
-    out.append(f'<path d="M120 100C136 104 144 118 144 132C144 148 134 158 120 162C106 158 96 148 96 132C96 118 104 104 120 100Z" '
-               f'fill="{c["cut"]}" stroke="{c["warm"]}" stroke-width="{w - 1}"/>')  # filled with the ground: the wings tuck behind
-    out.append(f'<path d="M100 124L120 136L140 124C143 131 143 140 140 147C134 156 127 160 120 161C113 160 106 156 100 147C97 140 97 131 100 124Z" fill="{c["warm"]}"/>')
-    # The head: small and compact, sitting on the dark breast; the short bill; the dark eye of the harlequin mask.
-    out.append(f'<circle cx="120" cy="91" r="{12 if small else 11}" fill="{c["warm"]}"/>')
-    out.append(stroke("M111 92L100 89", c["warm"]))
+    """A rising wing breaks the orbit. Keep a broad cut between the wing and the tide at favicon size."""
+    blue, orange, warm, cut = c["blue"], c["orange"], c["warm"], c["cut"]
+    ring = 13 if small else 7
+    out = [
+        f'<path d="M39 70A94 94 0 0 0 193 179M74 37A94 94 0 0 1 203 75" fill="none" stroke="{blue}" stroke-width="{ring}" stroke-linecap="round"/>',
+        f'<path fill="{orange}" d="M37 99Q68 122 104 125L86 146Q54 132 37 99Z"/>',
+        f'<path fill="{warm}" d="M15 16Q94 38 137 106L151 94Q171 77 190 96L226 102L190 111Q182 113 170 129C147 160 118 166 80 156L48 165Q76 145 111 121Q79 104 55 69L93 84Q47 55 15 16Z"/>',
+        f'<path fill="{blue}" d="M48 173Q74 164 112 173Q161 184 207 136Q180 199 112 188Q76 176 48 173Z"/>',
+    ]
     if not small:
-        out.append(f'<circle cx="116.5" cy="87.5" r="2.8" fill="{c["cut"]}"/>')
-    # Short orange legs, feet spread.
-    out.append(stroke("M114 161L111 178M126 161L129 178M111 178L104 182M111 178L113 184M129 178L136 182M129 178L127 184",
-                      c["orange"], w - 2))
+        out.extend([
+            f'<path fill="{cut}" d="M139 123Q155 93 182 101Q168 102 159 117L150 134Z"/>',
+            f'<circle fill="{warm}" cx="164" cy="106" r="3"/>',
+            f'<path fill="{orange}" d="M190 96L226 102L190 111Z"/>',
+        ])
     return out
 
 
@@ -146,7 +91,7 @@ def turnstone(c: dict[str, str]) -> str:
 
 
 def turnstone_badge(c: dict[str, str]) -> str:
-    """The mark is already a ringed emblem; at 32 px and below it is drawn with a heavier stroke."""
+    """Thicken the orbit and omit facial detail below 32 px."""
     return svg("12 8 216 216", turnstone_body(DARK, small=True))
 
 

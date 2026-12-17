@@ -2,30 +2,53 @@ const connection = navigator.connection || navigator.mozConnection || navigator.
 const lowCapacity = Boolean(connection?.saveData || (Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2));
 if (lowCapacity) document.documentElement.classList.add("low-capacity");
 
-// Paint one cinematic layer. Stop decoding when the visitor enters the instrument.
+// Keep the last decoded frame during a scroll. CSS still moves the camera with the page.
+let scrolling = false;
+const resumeMotion = [];
+function settled() {
+  scrolling = false;
+  for (const sync of resumeMotion) sync();
+}
+let settleTimer;
+document.addEventListener("scroll", () => {
+  if (!scrolling) {
+    scrolling = true;
+    for (const sync of resumeMotion) sync();
+  }
+  // Trackpad bursts can dispatch a separate scrollend for every small movement.
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(settled, 140);
+}, { passive: true });
+window.addEventListener("pageshow", settled);
 const film = document.querySelector(".hero .film");
 if (film && typeof IntersectionObserver === "function") {
   const stage = film.closest(".hero-stage");
   const motion = matchMedia("(prefers-reduced-motion: no-preference)");
   let visible = false;
   const sync = () => {
-    if (visible && !document.hidden && motion.matches && film.offsetWidth && film.querySelector("source")) {
+    if (!motion.matches) stage.removeAttribute("data-playing");
+    if (visible && !scrolling && !document.hidden && motion.matches && film.offsetWidth && film.querySelector("source")) {
       film.play().catch(() => stage.removeAttribute("data-playing"));
     } else film.pause();
   };
   film.addEventListener("playing", () => stage.setAttribute("data-playing", ""));
   film.addEventListener("error", () => stage.removeAttribute("data-playing"));
-  film.addEventListener("pause", () => stage.removeAttribute("data-playing"));
+  // Swapping in the poster on pause would jump back to the opening frame.
+  resumeMotion.push(sync);
   new IntersectionObserver(entries => { visible = entries.at(-1).isIntersecting; sync(); }).observe(stage);
   motion.addEventListener?.("change", sync);
   document.addEventListener("visibilitychange", sync);
 }
 const intro = document.querySelector(".descent-art");
 if (intro?.pauseAnimations && typeof IntersectionObserver === "function") {
-  new IntersectionObserver(entries => {
-    if (entries.at(-1).isIntersecting) intro.unpauseAnimations();
+  let visible = false;
+  const sync = () => {
+    if (visible && !scrolling && !document.hidden) intro.unpauseAnimations();
     else intro.pauseAnimations();
-  }).observe(intro);
+  };
+  resumeMotion.push(sync);
+  document.addEventListener("visibilitychange", sync);
+  new IntersectionObserver(entries => { visible = entries.at(-1).isIntersecting; sync(); }).observe(intro);
 }
 
 // Consent is scoped to this document. No tracking cookie, persistent ID or URL parameters.
@@ -65,12 +88,13 @@ if (root) {
   let busy = false;
   let paused = false;
   let scene, pending, loading = false;
+  let near = typeof IntersectionObserver !== "function";
   async function project() {
-    if (!pending || root.hasAttribute("data-away") || loading || lowCapacity || !window.Worker) return;
+    if (!pending || !near || loading || lowCapacity || !window.Worker) return;
     loading = true;
     try {
       const { mountField } = await import("./field-scene.js");
-      if (!pending || root.hasAttribute("data-away")) return;
+      if (!pending || !near) return;
       scene ??= mountField(root);
       scene.update(pending.field, performance.now() - pending.start);
     } catch {
@@ -84,9 +108,14 @@ if (root) {
     scene = null;
   }
   const visibility = typeof IntersectionObserver === "function" && new IntersectionObserver(entries => {
-    root.toggleAttribute("data-away", !entries.at(-1).isIntersecting);
-    if (!root.hasAttribute("data-away")) project();
+    if (entries.at(-1).target === root) root.toggleAttribute("data-away", !entries.at(-1).isIntersecting);
   });
+  // Trace just ahead of entry, but keep the wind paused until the model is visible.
+  const approach = visibility && new IntersectionObserver(entries => {
+    if (entries.at(-1).target !== root) return;
+    near = entries.at(-1).isIntersecting;
+    if (near) project();
+  }, { rootMargin: "640px 0px" });
 
   // Adjust playback without resetting the phase. The SVG remains usable without this API.
   function tune() {
@@ -105,6 +134,8 @@ if (root) {
     if (visibility) {
       visibility.disconnect();
       visibility.observe(root);
+      approach.disconnect();
+      approach.observe(root);
     }
     const motion = root.querySelector("[data-live-motion]");
     if (motion) {

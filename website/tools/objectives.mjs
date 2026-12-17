@@ -228,13 +228,22 @@ async function auditScene(page, base, width, out) {
   await root.locator("[data-orbit]").waitFor();
   assert.equal(captured.length, 0, "analytics before opt-in");
   const consent = page.locator("[data-usage] button");
+  const storm = page.locator(".storm-link");
+  assert.equal(await storm.getAttribute("href"), "/gauss/storms/#pick");
+  for (const target of [storm, ...(await consent.count() ? [consent] : [])]) {
+    await target.click({ trial: true });
+    const style = await target.evaluate(el => ({ height: el.offsetHeight, background: getComputedStyle(el).backgroundColor }));
+    assert.ok(style.height >= 44 && style.background !== "rgb(255, 255, 255)");
+  }
   if (await consent.count()) {
     // A navigation can discard the synthetic response. Check the outgoing request and the intercepted body.
     const act = async trigger => Promise.all([page.waitForRequest("**/api/live-usage"), trigger()]);
     await act(() => consent.click());
+    assert.equal(await consent.getAttribute("aria-pressed"), "true");
     await act(() => right.click());
     await right.click();
     await consent.click();
+    assert.equal(await consent.getAttribute("aria-pressed"), "false");
     await right.click();
     await act(() => consent.click());
     await act(() => page.locator(".field-pilot").click({ timeout: 10000 }));

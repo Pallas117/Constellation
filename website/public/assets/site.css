@@ -45,13 +45,13 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
 /* Header: sticks on every page so the doors are always one tap away. On the landing page it starts
    clear over the film and turns solid as you scroll (CSS scroll timeline; older browsers keep it
    in place at the top instead). */
-.top{position:sticky;top:0;z-index:5;background:rgba(5,5,5,.88);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+.top{position:sticky;top:0;z-index:5;background:rgba(5,5,5,.96);
   border-bottom:1px solid var(--char);view-transition-name:site-header}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:12px}
 .top.over{position:absolute;inset:0 0 auto 0;background:transparent;border-bottom-color:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
 @supports (animation-timeline:scroll()){
   .top.over{position:fixed;animation:solidify linear both;animation-timeline:scroll(root);animation-range:0 40vh}
-  @keyframes solidify{to{background:rgba(5,5,5,.88);border-bottom-color:var(--char);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}}
+  @keyframes solidify{to{background:rgba(5,5,5,.96);border-bottom-color:var(--char)}}
 }
 .brand{display:block;padding:4px 0}
 .brand img{height:40px;width:auto}
@@ -59,7 +59,7 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
 .top nav a{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 clamp(10px,1.2vw,20px);border-radius:24px;border:1px solid transparent;color:var(--warm);font:600 14px/1.2 var(--sans);text-decoration:none}
 .top nav a[href="/gauss/"]{--mark:url(marks/gauss-aurora-mark-colour-dark.svg);--mark-width:38px}
 .top nav a[href="/constellation/"]{--mark:url(marks/constellation-mark-colour-dark-v2.svg)}
-.top nav a[href="/turnstone/"]{--mark:url(marks/turnstone-mark-colour-dark-v3.svg)}
+.top nav a[href="/turnstone/"]{--mark:url(marks/turnstone-badge-colour-dark-v3.svg)}
 .top nav a:is([href="/gauss/"],[href="/constellation/"],[href="/turnstone/"])::before{content:"";width:var(--mark-width,22px);height:22px;background:var(--mark) center/contain no-repeat}
 .top nav a[aria-current=page]{background:rgb(243 240 232 / .1);border-color:rgb(243 240 232 / .35)}
 .top nav a:is(:hover,:focus-visible){background:rgb(243 240 232 / .14);border-color:var(--warm)}
@@ -78,10 +78,9 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
 /* Buttons */
 .actions{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 0}
 .actions+.tiles{margin-top:20px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 20px;border-radius:4px;background:var(--warm);color:var(--black);
-  background-image:linear-gradient(180deg,rgba(255,255,255,.45),rgba(255,255,255,0) 70%);
-  font-weight:500;font-size:15px;letter-spacing:.01em;line-height:1.1;text-decoration:none;border:1px solid var(--warm);transition:background-color .2s,border-color .2s,color .2s}
-.btn:hover{background-color:#fff;color:var(--black)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 20px;border-radius:4px;background:var(--panel);color:var(--warm);
+  font-weight:500;font-size:15px;letter-spacing:.01em;line-height:1.1;text-decoration:none;border:1px solid var(--accent);transition:background-color .2s,border-color .2s,color .2s}
+.btn:hover{background-color:var(--black);color:var(--warm)}
 .btn:active{transform:translateY(1px)}
 .btn.ghost{background-color:rgba(243,240,232,.03);background-image:linear-gradient(180deg,rgba(243,240,232,.08),rgba(243,240,232,0) 75%);color:var(--warm);
   border-color:rgba(243,240,232,.32);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
@@ -145,7 +144,7 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
     .hero-stage{position:sticky;top:0;height:100svh;min-height:0}
     .hero .poster,.hero .film{animation:pull linear both;animation-timeline:--hero;animation-range:contain 0% contain 100%;
       -webkit-mask-image:radial-gradient(ellipse var(--hole-w,72%) 78% at var(--hole),var(--black) 38%,transparent 100%);mask-image:radial-gradient(ellipse var(--hole-w,72%) 78% at var(--hole),var(--black) 38%,transparent 100%)}
-    .hero-stage::before{content:"";position:absolute;inset:-40%;z-index:-3;pointer-events:none;transform-origin:var(--hole);opacity:.6;
+    .hero-stage::before{content:"";position:absolute;inset:-18%;z-index:-3;pointer-events:none;transform-origin:var(--hole);opacity:.6;
       background-size:380px 380px;background-image:radial-gradient(1px 1px at 12% 18%,rgba(243,240,232,.85),transparent 70%),
       radial-gradient(1px 1px at 68% 42%,rgba(243,240,232,.7),transparent 70%),radial-gradient(1.4px 1.4px at 38% 76%,rgba(243,240,232,.8),transparent 70%),
       radial-gradient(1px 1px at 86% 12%,rgba(243,240,232,.6),transparent 70%),radial-gradient(1px 1px at 24% 58%,rgba(243,240,232,.5),transparent 70%),
@@ -155,7 +154,7 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
   }
 }
 @keyframes pull{from{transform:scale(.18) rotate(-9deg);opacity:.7}to{transform:none;opacity:1}}
-@keyframes rush{from{transform:scale(.55)}to{transform:scale(1.9);opacity:.15}}
+@keyframes rush{from{transform:scale(.74)}to{transform:scale(1.35);opacity:.15}}
 @keyframes recede{to{transform:scale(.9);opacity:0}}
 
 /* Sections */
@@ -295,8 +294,8 @@ footer nav a{color:var(--muted);display:inline-block;padding:10px 0}
 footer p{margin:0 0 8px;max-width:72ch}
 
 /* Sign-in pill in the header */
-.top nav a.signin{padding-inline:20px;color:var(--black);white-space:nowrap;background:var(--warm)}
-.top nav a.signin:is(:hover,:focus-visible,:active){background:var(--lime);border-color:var(--lime)}
+.top nav a.signin{padding-inline:20px;color:var(--lime);white-space:nowrap;background:var(--panel);border-color:rgb(204 255 0 / .5)}
+.top nav a.signin:is(:hover,:focus-visible,:active){background:rgb(204 255 0 / .12);border-color:var(--lime)}
 .top nav a:active{border-color:var(--lime);opacity:1}
 
 /* Forms: plain HTML, validated on the server */
@@ -627,7 +626,7 @@ footer p{margin:0 0 8px;max-width:72ch}
    shrinks into the aurora on the same path as d-shrink. */
 @keyframes d-emerge{0%{transform:scale(3.2);opacity:0}10%{opacity:1}45%{transform:none}88%{opacity:1}100%{transform:translate(0px,-37px) scale(.1014,.0304);opacity:0}}
 /* The stars stream outward as you fall. */
-@keyframes stream{40%{scale:1.3}100%{scale:3.4}}
+@keyframes stream{40%{scale:1.12}100%{scale:1.6}}
 /* The fall: slow at first, then faster (each step multiplies the zoom), turning as it goes. */
 @keyframes plunge{0%{scale:1;rotate:0deg}40%{scale:1.7;rotate:3deg}70%{scale:3.6;rotate:7deg}100%{scale:10;rotate:12deg}}
 @keyframes film-off{to{opacity:0;visibility:hidden}}
@@ -785,16 +784,29 @@ footer p{margin:0 0 8px;max-width:72ch}
 .live-frame-status .src{margin-right:auto}
 .jump-live{position:absolute;z-index:3;top:calc(100svh - 82px);right:max(5%,24px);display:flex;gap:14px;align-items:center;min-height:46px;padding:0 18px;border-radius:100px;border:1px solid rgb(204 255 0 / .5);background:rgb(5 5 5 / .9);color:#ccff00;text-decoration:none;font:700 13px var(--mono)}
 .jump-live:hover,.jump-live:focus-visible{background:#ccff00;color:#050505}
-.usage-choice:not([hidden]){width:100%;margin-top:12px;border-top:1px solid var(--char);padding:12px;display:flex;align-items:center;justify-content:center;gap:10px 18px;flex-wrap:wrap}
-#enter .usage-choice p{color:var(--muted);font-size:13px;line-height:1.45;margin:0;max-width:58ch}
+#enter .field-tools{display:flex;justify-content:center;gap:10px;flex-basis:100%;margin-block:20px 8px}
+#enter .field-tools a,#enter .usage-choice button{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:0 20px;min-height:46px;background:var(--panel);color:var(--warm);border:1px solid var(--char);border-radius:24px;text-decoration:none;font:600 14px/1.2 var(--sans);text-align:center}
+#enter .field-tools .storm-link{border-color:var(--lime);color:var(--lime)}
+.storm-link::before{content:"";width:0;height:0;border-block:6px solid transparent;border-left:10px solid currentColor}
+#enter .usage-choice:not([hidden]){width:min(100%,700px);margin:18px auto 0;padding:16px;display:flex;align-items:center;justify-content:space-between;gap:12px 20px;border:1px solid var(--char);border-radius:16px;background:var(--black)}
+#enter .usage-choice p{color:var(--muted);font:400 13px/1.5 var(--sans);margin:0}
+#enter .usage-choice strong{display:block;color:var(--warm);font-size:14px;margin-bottom:4px}
 #enter .usage-choice a{display:inline;font-size:inherit}
-.usage-choice button{background:var(--black);color:var(--warm);border:1px solid var(--muted);padding:8px 16px;min-height:44px;border-radius:30px}
-.usage-choice button:hover,.usage-choice button:focus-visible{border-color:var(--lime)}
+#enter .usage-choice button{flex:none;min-width:178px;gap:12px}
+.usage-choice button::before{content:"";width:32px;height:18px;border:1px solid var(--muted);border-radius:10px;background:radial-gradient(circle at 8px 50%,var(--muted) 5px,transparent 6px)}
+#enter .usage-choice button[aria-pressed=true]{color:var(--lime)}
+.usage-choice button[aria-pressed=true]::before{border-color:var(--lime);background:radial-gradient(circle at 22px 50%,var(--lime) 5px,transparent 6px)}
+#enter :is(.field-tools a,.usage-choice button):is(:hover,:focus-visible,:active){background:rgb(204 255 0 / .08);border-color:var(--lime)}
+@media(max-width:640px){
+  #enter .usage-choice:not([hidden]){flex-direction:column;align-items:stretch}
+  #enter .field-tools{gap:8px}
+  #enter .field-tools a{flex:1 1 auto;font-size:13px;padding:0 8px;gap:6px}
+}
 .field-head{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;flex-wrap:wrap}
 .field-head h2{font-size:clamp(24px,3vw,38px);line-height:1.12;margin:4px 0}
 .field-head .k{margin:0;color:var(--muted);font:700 11px var(--mono)}
 .field-head .field-pilot{border:1px solid #ccff00;background:#ccff00;color:#050505;border-radius:40px}
-.field-head .field-pilot:hover{background:#f3f0e8}
+.field-head .field-pilot:hover{background:var(--black);color:var(--lime)}
 .field-actions,.field-samples{display:flex;align-items:center;gap:10px}
 .field-actions a{display:inline-flex;justify-content:center;align-items:center;min-height:46px;padding:0 18px;border-radius:40px;font:600 14px var(--sans);text-decoration:none}
 .field-actions .field-replay{border:1px solid var(--muted);color:var(--warm)}
@@ -802,7 +814,8 @@ footer p{margin:0 0 8px;max-width:72ch}
 .field-samples{width:100%;justify-content:center;flex-wrap:wrap;gap:0 24px;padding-block:8px;border-block:1px solid var(--char)}
 .field-samples .label{font:600 12px var(--mono);color:var(--muted)}
 #enter .live-card .field-samples a{color:var(--lime);text-underline-offset:4px}
-#enter .live-card{backdrop-filter:none}
+#enter .live-card{backdrop-filter:none;-webkit-backdrop-filter:none}
+#enter .live-card::before{content:none}
 @media(max-width:520px){
   .field-actions{width:100%;gap:6px}
   .field-head .field-actions a{flex:1 1 0;font-size:13px;padding:0 4px;text-align:center}
@@ -810,7 +823,9 @@ footer p{margin:0 0 8px;max-width:72ch}
 #enter .live-card{background:none;border:none;width:100%;max-width:none;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:0 24px}
 #enter .live-card a{display:flex;align-items:center;min-height:44px;font-size:15px}
 #enter .live-card .src{flex-basis:100%;margin:0;max-width:none}
-#enter .live-svg{background:#050505}
+/* Keep the same stage height through the change from flat to projected coordinates. */
+#enter .live-svg{background:#050505;height:min(48svh,52vw)}
+@media(max-width:760px){#enter .live-svg{height:min(48svh,108vw)}}
 .projection,[data-model] .live-flatpack{visibility:hidden}
 [data-model] .projection{visibility:visible}
 [data-model] .live-svg{touch-action:pan-y;cursor:grab;max-height:48svh}
@@ -860,6 +875,9 @@ footer p{margin:0 0 8px;max-width:72ch}
 .live-frame-data[data-paused] :is(.polar-band,.field-tail){transition:none}
 @media (update:slow){.live-frame-data .live-svg :is(.wind-stream,.field-current){animation:none}.live-frame-data [data-live-motion]:not([hidden]){display:none}}
 html.low-capacity .live-frame-data :is(.trace,.field-current){display:none}
+html.low-capacity .cosmos i{animation:none;will-change:auto}
+html.low-capacity .hero-stage::before{display:none}
+@media(update:slow){.cosmos i{animation:none;will-change:auto}.hero-stage::before{display:none}}
 @media (max-width:640px){
   .live-frame-data .live-frame-status{display:grid;grid-template-columns:1fr 1fr}
   .live-frame-status .chip{grid-column:1/-1;justify-self:start}
@@ -927,11 +945,8 @@ html.low-capacity .live-frame-data :is(.trace,.field-current){display:none}
 .btn.ghost{background-image:var(--sheen),linear-gradient(180deg,rgb(255 255 255 / .12) 0 1px,rgb(255 255 255 / 0) 1px),linear-gradient(var(--smoke),var(--smoke)),linear-gradient(180deg,rgb(var(--mauve) / .55),rgb(var(--mauve) / .22));
   background-clip:padding-box,padding-box,padding-box,border-box;background-size:250% 100%,100% 100%,100% 100%,100% 100%;background-position:130% 0,0 0,0 0,0 0}
 /* The primary button catches the same sheen on hover: light sweeping across a lit surface. */
-/* The primary is a lit surface: a crisp 1 px top highlight and a soft fall-off (light as gradients, Brand Book), and on
-   hover it catches the same sheen as the ghost buttons. */
-.btn:not(.ghost,.argo):not([aria-disabled=true]){background-image:var(--sheen),linear-gradient(180deg,rgb(255 255 255 / .95) 0 1px,rgb(255 255 255 / 0) 1px),linear-gradient(180deg,rgba(255,255,255,.45),rgba(255,255,255,0) 70%);
-  background-size:250% 100%,100% 100%,100% 100%;background-position:130% 0,0 0,0 0;background-repeat:no-repeat}
-.btn:not(.ghost,.argo):not([aria-disabled=true]):hover,.btn:not(.ghost,.argo):not([aria-disabled=true]):focus-visible{background-position:-30% 0,0 0,0 0}
+.btn:not(.ghost,.argo,.field-pilot):not([aria-disabled=true]){background:var(--panel);border-color:var(--accent);color:var(--warm)}
+.btn:not(.ghost,.argo,.field-pilot):is(:hover,:focus-visible){background:var(--black);color:var(--lime)}
 .live-card{--smoke:rgb(5 5 5 / .78);position:relative}
 .live-card::before{content:"";position:absolute;inset:-1px;padding:1px;border-radius:inherit;background:var(--disk-rim);opacity:0;transition:opacity .4s;pointer-events:none;
   -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#fff 0 0) content-box exclude,linear-gradient(#fff 0 0)}
@@ -944,7 +959,7 @@ html.low-capacity .live-frame-data :is(.trace,.field-current){display:none}
 .btn.ghost:hover,.btn.ghost:focus-visible,.subnav a:hover,.subnav a:focus-visible{
   background-image:var(--sheen),linear-gradient(var(--smoke),var(--smoke)),var(--disk-rim);background-position:-30% 0,0 0,0 0;
   box-shadow:var(--disk-glow),inset 0 1px 0 rgb(255 255 255 / .14);color:#fff}
-.live-card:hover,.live-card:focus-within{background-position:-30% 0,0 0,0 0;box-shadow:var(--disk-glow),inset 0 1px 0 rgb(255 255 255 / .14)}
+.live-card:hover,.live-card:focus-within{background-position:-30% 0,0 0,0 0}
 .door:hover,.door:focus-visible,.tile:hover,.tile:focus-within,.friend:hover,.friend:focus-visible,.btn.ghost:hover,.btn.ghost:focus-visible,.subnav a:hover,.subnav a:focus-visible{
   --smoke:rgb(14 11 20 / .93)}
 .btn:not(.ghost,.argo):not([aria-disabled=true]):hover,.btn:not(.ghost,.argo):not([aria-disabled=true]):focus-visible{box-shadow:0 0 0 1px rgb(var(--hot) / .7),var(--disk-glow)}
@@ -1154,7 +1169,7 @@ body.page::before{content:"";position:fixed;inset:-12%;z-index:-1;pointer-events
 .pick>label{cursor:pointer}
 .pick>.panel{display:none;order:9;flex:0 0 100%;margin-top:14px}
 .pick>input:nth-of-type(1):checked~.panel:nth-of-type(1),.pick>input:nth-of-type(2):checked~.panel:nth-of-type(2),.pick>input:nth-of-type(3):checked~.panel:nth-of-type(3){display:block}
-.pick>input:checked+label{background:var(--warm);color:var(--void,#050505)}
+.pick>input:checked+label{background:rgb(204 255 0 / .08);border-color:var(--lime);color:var(--lime)}
 .pick>input:focus-visible+label{outline:2px solid var(--amber);outline-offset:3px}
 .pick video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#050505;border:1px solid var(--char);border-radius:var(--radius)}
 .actions+.src,.actions+.muted,.pick .lead{margin-top:18px} /* never jammed against the button or film above */

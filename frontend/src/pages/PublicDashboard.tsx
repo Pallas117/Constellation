@@ -30,7 +30,7 @@ const LAYERS = {
 const NAV_LINK =
   'inline-flex min-h-11 items-center justify-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black motion-safe:active:scale-95';
 const MENU_LINK = NAV_LINK + ' border-white/20 bg-black/90 text-foreground hover:border-signal hover:text-signal';
-const SIGN_IN_LINK = NAV_LINK + ' border-transparent bg-signal text-black hover:bg-white';
+const SIGN_IN_LINK = NAV_LINK + ' border-signal bg-black/90 text-signal hover:bg-signal hover:text-black';
 
 export default function PublicDashboard() {
   useDocumentTitle();

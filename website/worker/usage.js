@@ -8,7 +8,7 @@ export function usageEnabled(env) {
 export function usageChoice(env) {
   if (!usageEnabled(env)) return "";
   return `<div class="usage-choice" hidden data-usage>
-    <p id="usage-note">Optional analytics · Share your opt-in, first rotation and pilot click with PostHog EU for this page only. <a href="/privacy/#analytics">Details</a></p>
+    <p id="usage-note"><strong>Optional analytics</strong> Share your opt-in, first rotation and pilot click with PostHog EU for this page only. <a href="/privacy/#analytics">Details</a></p>
     <button type="button" aria-pressed="false" aria-describedby="usage-note">Allow analytics</button>
   </div>`;
 }
