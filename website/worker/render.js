@@ -156,13 +156,21 @@ export function renderLiveView(rec, now = Date.now()) {
         </g>
       </g>
     </svg>
+    <div data-orbit hidden role="group" aria-label="Rotate the magnetosphere with the buttons or arrow keys">
+      <span class="label">3D model · Drag to orbit</span>
+      <button type="button" data-turn="-15" aria-label="Rotate left">←</button>
+      <output aria-label="Azimuth and elevation"></output>
+      <button type="button" data-turn="15" aria-label="Rotate right">→</button>
+      <button type="button" data-turn="reset">Reset</button>
+    </div>
+    <p data-field-detail hidden></p>
     <div class="live-telemetry" aria-label="NOAA and Kyoto readings">
       ${metric("Kp", current("kp") ? w.kp.value.toFixed(1) : "—", (w.kp?.kind === "estimated-1m" ? "Estimate" : "3-hour") + " · " + age("kp"))}
-      ${metric("Solar wind", wind, age("wind") + " · Bz " + (current("bz") ? signed(w.wind.bz) + " nT" : age("bz")))}
+      ${metric("Solar wind at L1", wind, age("wind") + " · Bz " + (current("bz") ? signed(w.wind.bz) + " nT" : age("bz")))}
       ${metric("Dst", current("dst") ? signed(w.dst.value) + " nT" : "—", "Kyoto · " + age("dst"))}
       ${metric("Feed age", status.ageMin == null ? "—" : status.ageMin + " min", current("scales") ? levels : age("scales"))}
     </div>
-    <div class="live-frame-status" role="status" aria-live="polite"><span class="chip ${state}">${state === "live" ? "Live" : state === "partial" ? "Partial" : "Stale"} · ${esc(updated)}</span><span class="src">NOAA SWPC · Kyoto Dst · Illustrative geometry${rec.error ? " · Cached fallback" : ""}</span><button class="live-refresh" type="button" data-live-motion hidden>Pause motion</button><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
+    <div class="live-frame-status" role="status" aria-live="polite"><span class="chip ${state}">${state === "live" ? "Live" : state === "partial" ? "Partial" : "Stale"} · ${esc(updated)}</span><span class="src">NOAA SWPC · Kyoto Dst<span class="geometry-label"> · Illustrative geometry</span>${rec.error ? " · Cached fallback" : ""}</span><button class="live-refresh" type="button" data-live-motion hidden>Pause motion</button><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
   </div>`;
 }
 

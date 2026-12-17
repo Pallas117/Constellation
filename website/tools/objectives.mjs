@@ -108,10 +108,12 @@ export async function checkObjectives(browser, base, production, out) {
     if (!sitemap.value?.includes("<loc>https://lightbound.space" + path + "</loc>")) checks.pilot.push("sitemap " + path);
   }
   for (const width of [375, 1280]) {
-    const page = await browser.newPage({ viewport: { width, height: 810 } });
+    const page = await browser.newPage({ viewport: { width, height: 810 }, hasTouch: width === 375, isMobile: width === 375 });
     page.setDefaultTimeout(5000);
     try {
-      await auditScene(page, base, width, out);
+      report.field ??= {};
+      report.field[width] = await auditScene(page, base, width, out);
+      console.log("field", width, report.field[width]);
     } catch (e) {
       checks.scene.push("scene " + width + " " + e.name);
       console.error(e.message.slice(0, 240));
@@ -141,13 +143,43 @@ async function auditScene(page, base, width, out) {
   assert.equal(ready.status(), 200);
   const root = page.locator("[data-live-view]");
   const refresh = root.locator("[data-live-refresh]");
-  const stream = root.locator(".wind-stream").first();
-  await refresh.scrollIntoViewIfNeeded();
+  const inputs = (await ready.json()).field;
+  assert.ok(inputs?.drivers, "Earth arrival missing from view");
+  const stream = root.locator(".orbit-wind");
+  await page.locator(".jump-live").click();
+  await root.locator("[data-orbit]").waitFor();
+  await page.locator(".field-pilot").click({ trial: true });
   await stream.waitFor();
+  await page.waitForFunction(() => document.querySelector(".hero .film").paused);
+  assert.equal(await root.locator(".live-flatpack").isVisible(), false);
+  assert.equal(await root.locator(".live-flatpack").evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  assert.equal(await root.locator(".projection").count(), 1);
   await refresh.click({ trial: true });
   assert.equal(await root.locator(".live-metric").count(), 4);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await root.screenshot({ path: join(out, "live-" + width + ".png") });
+  await page.locator("#enter").screenshot({ path: join(out, "live-" + width + ".png") });
+  const path = root.locator(".orbit-closed");
+  const initial = await path.getAttribute("d");
+  const right = root.locator('[data-turn="15"]');
+  if (width === 375) await right.tap();
+  else await right.press("ArrowRight");
+  await page.waitForFunction(d => document.querySelector(".orbit-closed").getAttribute("d") !== d, initial);
+  const stats = await root.evaluate(async el => {
+    const button = el.querySelector('[data-turn="15"]');
+    const intervals = [];
+    let last;
+    for (let i = 0; i <= 30; i++) {
+      const now = await new Promise(requestAnimationFrame);
+      if (i) intervals.push(now - last);
+      last = now;
+      button.click();
+    }
+    intervals.sort((a,b) => a - b);
+    return { mode: el.dataset.model, traceMs: Number(el.dataset.traceMs), lines: Number(el.dataset.lines),
+      medianFrameMs: +intervals[15].toFixed(1), p95FrameMs: +intervals[28].toFixed(1) };
+  });
+  await root.locator('[data-turn="reset"]').click();
+  await page.waitForFunction(d => document.querySelector(".orbit-closed").getAttribute("d") === d, initial);
   const node = await stream.elementHandle();
   const poll = async () => {
     await Promise.all([page.waitForRequest(endpoint), refresh.click()]);
@@ -157,10 +189,10 @@ async function auditScene(page, base, width, out) {
   assert.ok(await node.evaluate(el => el.isConnected), "refresh restarted the scene");
   assert.equal(await stream.evaluate(el => el.getAnimations().length), 1);
   assert.ok(await stream.evaluate(el => Math.abs(el.getAnimations()[0].playbackRate -
-    Math.max(0.5, Math.min(2, Number(el.closest("[data-speed]").dataset.speed) / 450))) < 0.01), "wind speed not applied");
+    Math.max(0.5, Math.min(2, Number(el.closest("[data-live-view]").dataset.arrivalSpeed) / 450))) < 0.01), "wind speed not applied");
   const phase = () => stream.evaluate(el => getComputedStyle(el).strokeDashoffset);
   const before = await phase();
-  await page.waitForFunction(previous => getComputedStyle(document.querySelector(".wind-stream")).strokeDashoffset !== previous, before);
+  await page.waitForFunction(previous => getComputedStyle(document.querySelector(".orbit-wind")).strokeDashoffset !== previous, before);
   await root.locator("[data-live-motion]").click();
   assert.equal(await stream.evaluate(el => el.getAnimations()[0].playState), "paused");
   await root.locator("[data-live-motion]").click();
@@ -171,12 +203,15 @@ async function auditScene(page, base, width, out) {
   await page.route(endpoint, route => route.abort(), { times: 1 });
   await poll();
   assert.equal(await root.getAttribute("data-flow"), "still");
+  assert.equal(await root.getAttribute("data-model"), null);
   assert.ok(await root.locator(".live-telemetry").isHidden());
   assert.match(await root.locator(".chip").innerText(), /offline/i);
   await poll();
   assert.ok(await root.locator(".live-telemetry").isVisible());
   assert.equal(await root.locator(".chip.live").count(), 1);
+  await root.locator("[data-orbit]").waitFor();
   assert.deepEqual(errors, []);
+  return stats;
 }
 
 // PostHog event names for a synthetic journey only. No SDK, user IDs, contact details or network writes.
@@ -191,6 +226,11 @@ async function auditPilot(page, base) {
   }
   await page.goto(base + "/");
   await verify("/");
+  await page.locator(".jump-live").click();
+  await page.locator(".field-pilot").click({timeout:10000});
+  await verify("/gauss/apply/");
+  assert.equal(new URL(page.url()).searchParams.get("plan"), "pilot");
+  await page.goto(base + "/");
   await page.locator('a[href="/gauss/"]:visible').first().click();
   await verify("/gauss/");
   events.push("gauss_viewed");

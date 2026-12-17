@@ -26,6 +26,7 @@ import { handleApp } from "./app.js";
 import { handleFeedback, renderFeedbackCard } from "./feedback.js";
 import { handleWebhook } from "./stripe.js";
 import { withSecurity } from "./headers.js";
+import { publicField } from "./field.js";
 import { forRelease, isFull } from "./release.js";
 
 const applyPage = (kind) => () => ({
@@ -182,10 +183,11 @@ async function api(request, url, env, ctx) {
     // space-weather API, rather than reading KV directly; the Workers Cache API still limits upstream traffic and
     // the cron copy remains the honest fallback when NOAA is unavailable.
     const origin = new URL(request.url).origin;
-    const raw = await liveWeather(env, { origin, ctx });
+    const [raw, saved] = await Promise.all([liveWeather(env, { origin, ctx }), readFeed(env, "weather").catch(() => null)]);
     const now = Date.now();
     const weather = weatherAt(raw, now);
-    return json({ ...feedState("weather", weather, now), sources: weather?.sources, via: weather?.via ?? "kv", attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
+    const field = publicField(saved, weather, now);
+    return json({ ...feedState("weather", weather, now), field, sources: weather?.sources, via: weather?.via ?? "kv", attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
   }
   const feeds = await readAll(env, ctx, request);
   const now = Date.now();

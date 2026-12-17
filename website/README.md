@@ -377,6 +377,25 @@ static asset fallback retains the scroll-driven member preview.
 | How live sections look | `worker/render.js` |
 | Security headers | `worker/headers.js` **and** `public/_headers` (a test keeps them identical) |
 
+## Interactive field on the homepage
+
+The cinematic and descent remain available. The first-screen link jumps to `/#enter`.
+Only the scheduled weather refresh (and cache bootstrap) downloads the two NOAA RTSW histories.
+The website uses the hub's spacecraft pairing and propagation in `backend/adapters/rtsw-series.ts`.
+The view endpoint separates the latest upstream sample from the estimated Earth arrival.
+The field is a model with compressed distances. Labels distinguish it from the measured NOAA and Kyoto values.
+
+The SVG is usable before JavaScript loads. A same-origin worker traces the 3D field when in view.
+Save Data, low memory, expired observations or unavailable history leave the lightweight view in place.
+The public access request opens an email draft. It creates no accounts and accepts no passwords.
+The paid pilot goes to the existing brief. No analytics events are sent.
+
+Use Node with native TypeScript stripping for preview and tests. After changes to the tracer or
+worker entry run `node website/tools/build-field.mjs` from the repository root with esbuild available.
+Commit the generated worker with the source. The website tests check the source fingerprint.
+The objective runner samples 30 animation-frame intervals during rotation. Its 375 px touch
+profile is emulation, not a hardware benchmark.
+
 ## Preview and test locally
 
 ```bash

@@ -68,6 +68,15 @@ export function makeFetch(failures = {}, { shiftTo } = {}) {
     if (!name) return new Response("unexpected URL", { status: 599 });
     if (failures[name]) return new Response("upstream error", { status: failures[name] });
     const now = shiftTo ?? RECORDED_AT;
+    if (name === "rtswWind" || name === "rtswMag") {
+      // Synthetic paired records. At 500 km/s the first five samples reach Earth now.
+      const rows = [54, 53, 52, 51, 50, 2].map(age => ({
+        active: true, source: "fixture", time_tag: new Date(now - age * 60_000).toISOString(),
+        ...(name === "rtswWind" ? { proton_speed: 500, proton_density: 6 } :
+          { bx_gse: 1, by_gse: 3, bz_gse: -4, bx_gsm: 1, by_gsm: 3, bz_gsm: age === 2 ? 2 : -4 }),
+      }));
+      return Response.json(rows);
+    }
     const made = { news: () => JSON.stringify(newsJson(now)), ukri: () => ukriXml(now), uksa: () => uksaAtom(now), programmes: () => programmesCsv(now) }[name];
     if (made) return new Response(made());
     if (name === "events") return new Response(shiftTo ? shiftEvents(fixture(name), shiftTo) : fixture(name), { headers: { "content-type": "text/calendar; charset=utf-8" } });

@@ -2,6 +2,32 @@ const connection = navigator.connection || navigator.mozConnection || navigator.
 const lowCapacity = Boolean(connection?.saveData || (Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2));
 if (lowCapacity) document.documentElement.classList.add("low-capacity");
 
+// Paint one cinematic layer. Stop decoding when the visitor enters the instrument.
+const film = document.querySelector(".hero .film");
+if (film && typeof IntersectionObserver === "function") {
+  const stage = film.closest(".hero-stage");
+  const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+  let visible = false;
+  const sync = () => {
+    if (visible && !document.hidden && motion.matches && film.offsetWidth && film.querySelector("source")) {
+      film.play().catch(() => stage.removeAttribute("data-playing"));
+    } else film.pause();
+  };
+  film.addEventListener("playing", () => stage.setAttribute("data-playing", ""));
+  film.addEventListener("error", () => stage.removeAttribute("data-playing"));
+  film.addEventListener("pause", () => stage.removeAttribute("data-playing"));
+  new IntersectionObserver(entries => { visible = entries.at(-1).isIntersecting; sync(); }).observe(stage);
+  motion.addEventListener?.("change", sync);
+  document.addEventListener("visibilitychange", sync);
+}
+const intro = document.querySelector(".descent-art");
+if (intro?.pauseAnimations && typeof IntersectionObserver === "function") {
+  new IntersectionObserver(entries => {
+    if (entries.at(-1).isIntersecting) intro.unpauseAnimations();
+    else intro.pauseAnimations();
+  }).observe(intro);
+}
+
 let root = document.querySelector("[data-live-view]");
 
 if (root) {
@@ -9,8 +35,28 @@ if (root) {
   let timer;
   let busy = false;
   let paused = false;
+  let scene, pending, loading = false;
+  async function project() {
+    if (!pending || root.hasAttribute("data-away") || loading || lowCapacity || !window.Worker) return;
+    loading = true;
+    try {
+      const { mountField } = await import("./field-scene.js");
+      if (!pending || root.hasAttribute("data-away")) return;
+      scene ??= mountField(root);
+      scene.update(pending.field, performance.now() - pending.start);
+    } catch {
+      scene?.dispose();
+      scene = null;
+    } finally { loading = false; }
+  }
+  function fallback() {
+    pending = null;
+    scene?.dispose();
+    scene = null;
+  }
   const visibility = typeof IntersectionObserver === "function" && new IntersectionObserver(entries => {
     root.toggleAttribute("data-away", !entries.at(-1).isIntersecting);
+    if (!root.hasAttribute("data-away")) project();
   });
 
   // Adjust playback without resetting the phase. The SVG remains usable without this API.
@@ -26,6 +72,7 @@ if (root) {
     const refresh = root?.querySelector("[data-live-refresh]");
     if (!refresh || refresh.dataset.bound) return;
     refresh.dataset.bound = "true";
+    root.addEventListener("field-unavailable", fallback);
     if (visibility) {
       visibility.disconnect();
       visibility.observe(root);
@@ -66,6 +113,7 @@ if (root) {
         if (!node.isEqualNode(update)) node.replaceWith(update);
       }
     } else {
+      fallback();
       root.replaceWith(next);
       root = next;
     }
@@ -79,6 +127,7 @@ if (root) {
       refresh.disabled = true;
       refresh.textContent = "Refreshing…";
     }
+    const start = performance.now();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5_500); // allow the Worker's 4 s timeout and KV fallback
     try {
@@ -88,8 +137,13 @@ if (root) {
       if (!response.ok) throw new Error(`view ${response.status}`);
       const payload = await response.json();
       show(payload);
+      if (payload.field && root.dataset.flow && root.dataset.flow !== "still") {
+        pending = { field: payload.field, start };
+        project();
+      } else fallback();
       failures = 0;
     } catch {
+      fallback();
       const chip = root.querySelector(".chip");
       if (chip && root.dataset.flow) {
         root.dataset.flow = "still";

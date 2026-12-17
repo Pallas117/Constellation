@@ -8,10 +8,10 @@
  * series ballistically to Earth so the model can show the solar wind that is
  * arriving now rather than the one that will arrive in ~45 min.
  */
-import { vec, type Vector3 } from "../physics/coordinates.js";
+import { vec, type Vector3 } from "../physics/coordinates.ts";
 import type { ArrivingSolarWind, DensityDisagreement } from "../types.js";
-import { freshnessMs } from "../../shared/policy/freshness.js";
-import { PLAUSIBLE } from "../../shared/policy/limits.js";
+import { freshnessMs } from "../../shared/policy/freshness.ts";
+import { PLAUSIBLE } from "../../shared/policy/limits.ts";
 
 type Rec = Record<string, unknown>;
 

@@ -177,10 +177,10 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const first = await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT });
   assert.deepEqual(core(first), { launches: "updated", weather: "updated", events: "updated" });
   assert.deepEqual([first.news, first.ukri, first.uksa, first.programmes], ["updated", "updated", "updated", "not configured"]);
-  assert.equal(f.calls.length, 11, "seven for the core feeds (six NOAA/Kyoto), two funding feeds (UKRI, UKSA), one for members (news)");
+  assert.equal(f.calls.length, 13, "scheduled refresh includes both NOAA histories");
   assert.equal((await readFeed(env, "launches")).data.length, 10);
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 1 * MIN })), { launches: "fresh", weather: "fresh", events: "fresh" });
-  assert.equal(f.calls.length, 11, "no upstream calls while fresh");
+  assert.equal(f.calls.length, 13, "no upstream calls while fresh");
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 2 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" }, "space weather every 2 minutes");
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 5 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
   assert.deepEqual(core(await refreshFeeds(env, { fetchImpl: f, now: RECORDED_AT + 15 * MIN })), { launches: "fresh", weather: "updated", events: "fresh" });
@@ -191,7 +191,7 @@ test("refresh: fills KV, then leaves fresh feeds alone (LL2 allows 15 calls an h
   const pub = makeFetch();
   const open = await refreshFeeds({ LIVE: memoryKV() }, { fetchImpl: pub, now: RECORDED_AT });
   assert.deepEqual([open.news, open.ukri, open.uksa, open.programmes], ["not configured", "updated", "updated", "not configured"], "a public release fetches the funding feeds but no members' headlines");
-  assert.equal(pub.calls.length, 10, "launches, events, UKRI, UKSA and six NOAA/Kyoto (running Kp, GAU-293)");
+  assert.equal(pub.calls.length, 12, "public refresh includes two RTSW histories");
 });
 
 test("events: Luma's calendar becomes titles, times and public links only; cancelled events dropped", () => {
@@ -265,7 +265,7 @@ test("refresh: the optional LL2 key goes to LL2 only, in its Token header, and n
   assert.equal(ll2.headers.authorization, `Token ${key}`, "trimmed, with LL2's required prefix");
   assert.equal(ll2.redirect, "manual");
   const others = f.requests.filter((r) => !isLl2(r));
-  assert.equal(others.length, 9, "NOAA/Kyoto x6 (running Kp, GAU-293), Luma, UKRI and UKSA");
+  assert.equal(others.length, 11, "NOAA/Kyoto x8 (running Kp, GAU-293), Luma, UKRI and UKSA");
   assert.ok(others.every((r) => !("authorization" in r.headers) && r.redirect === "follow"), "no other upstream sees the key");
 
   // No key, or anything that isn't a plain token: LL2 is called anonymously, as before.
@@ -532,7 +532,7 @@ test("routes: a fresh deploy fetches once in the background, before the first cr
   const res = await worker.fetch(new Request("https://lightbound.space/gauss/"), fresh, ctx); // the landing page reads no feeds
   assert.equal(res.status, 200, "page still serves while data loads");
   await settle();
-  assert.equal(f.calls.length, 10, "a public release: launches, events, UKRI, UKSA and six for space weather (running Kp, GAU-293)");
+  assert.equal(f.calls.length, 12, "public refresh includes two RTSW histories");
   assert.ok(await readFeed(fresh, "launches"));
 });
 
@@ -583,11 +583,12 @@ test("public release: pages offer pilots and an email route; later plans are in 
     const page = await (await call(path)).text();
     assert.doesNotMatch(page, /href="\/app\/|>Sign in<|<!--full-->/, `${path}: sign-in links removed`);
   }
-  // The landing page's one door: "Sign in with Argo" pointing at the replay, and a line that says so.
   const home = await (await call("/")).text();
-  assert.match(home, /<a class="btn argo radiate" href="\/gauss\/storms\/#pick"><img class="sail" src="\/assets\/marks\/argo-mark-colour-dark\.svg"[^>]*>Watch a real storm<\/a>/);
+  assert.match(home, /href="\/gauss\/storms\/#pick">Watch a real storm/);
+  assert.match(home, /href="\/gauss\/apply\/\?plan=pilot">Start a paid pilot/);
   assert.doesNotMatch(home, /href="\/live"/, "nothing points at a sign-in redirect this release does not carry");
-  assert.match(home, /Sign-in isn&rsquo;t open yet/);
+  assert.match(home, /data-access-request href="mailto:/);
+  assert.doesNotMatch(home, /<form|<input|type="password"/);
   const open = { ...env, EDU_SALES: "open", SUPPORT_URL: "https://buy.stripe.com/test_00abc123" };
   assert.doesNotMatch(await (await send(open, new Request("https://lightbound.space/education/"))).text(), /\/app\/\?edu=start/, "education stays opening soon");
   assert.doesNotMatch(await (await send(open, new Request("https://lightbound.space/constellation/"))).text(), /Support Constellation/, "no payment links");

@@ -89,7 +89,8 @@ footer.wrap{padding-bottom:max(48px,calc(24px + env(safe-area-inset-bottom,0px))
    Mode; only image types go there.)
    Until a frame paints, the image box shows the still, so there is no flash. */
 .hero .film{pointer-events:none}
-.hero .poster{background:#050505 url(media/blackhole-poster.jpg) 50% 50%/cover no-repeat}
+.hero .poster{background:var(--black)}
+.hero-stage[data-playing] .poster{display:none}
 @supports (hanging-punctuation:first){.hero .film{display:none}}
 /* Safari's motion: the film as an animated AVIF (website/tools/make_hero_avif.py), painted as a background over the still. Not a
    <video>, so no play button; not an <img> source, so no broken-image "?": if it can't be decoded, the still under it shows.
@@ -555,7 +556,6 @@ footer p{margin:0 0 8px;max-width:72ch}
     @media (max-width:560px){.descent-art{transform:scale(1.4)}
       .descent-steps{padding-top:24px;background:linear-gradient(180deg,rgb(5 5 5 / 0),rgb(5 5 5 / .86) 24px)}}
     .d-bh{display:inline;transform-origin:0 0;animation:d-shrink linear both;animation-timeline:--descent;animation-range:contain 0% contain 30%}
-    .d-bh image{animation:d-out linear both;animation-timeline:--descent;animation-range:contain 2% contain 20%}
     /* Without timeline-scope the hero keeps its film and the descent shows its own black hole; the art waits. */
     .descent-art{animation:d-in linear both;animation-timeline:--descent;animation-range:entry 60% entry 100%}
     @supports (timeline-scope:--descent){
@@ -580,7 +580,6 @@ footer p{margin:0 0 8px;max-width:72ch}
       /* The stars stream outward faster as you fall (they rush past from the edge of the view), composing with rush. */
       .hero-stage::before{animation:rush linear both,stream linear both,film-off linear both;animation-timeline:--hero,--descent,--descent;animation-range:contain 0% contain 100%,entry 20% entry 76%,entry 76% entry 92%}
       .descent-art{animation-range:entry 80% entry 94%}
-      .d-bh image{display:none}
       .d-bh{animation-name:d-emerge;animation-range:entry 82% contain 30%}
     }
     .d-earth{animation:d-in linear both;animation-timeline:--descent;animation-range:contain 14% contain 26%}
@@ -601,7 +600,6 @@ footer p{margin:0 0 8px;max-width:72ch}
 @keyframes stream{40%{scale:1.3}100%{scale:3.4}}
 /* The fall: slow at first, then faster (each step multiplies the zoom), turning as it goes. */
 @keyframes plunge{0%{scale:1;rotate:0deg}40%{scale:1.7;rotate:3deg}70%{scale:3.6;rotate:7deg}100%{scale:10;rotate:12deg}}
-@keyframes d-out{to{opacity:0}}
 @keyframes film-off{to{opacity:0;visibility:hidden}}
 @keyframes d-in{from{opacity:0}}
 @keyframes d-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
@@ -709,7 +707,6 @@ footer p{margin:0 0 8px;max-width:72ch}
       .live-card{align-self:center}
       .gate-open{animation-name:g-step;animation-range:contain 22% contain 46%}
       .gate-held{animation:g-out linear both;animation-timeline:--gate;animation-range:contain 68% contain 74%}
-      @media (max-height:759px){.live-card .rad-field{display:none}} /* small phones: the door must fit the pinned screen whole */
     }
   }
 }
@@ -742,19 +739,63 @@ footer p{margin:0 0 8px;max-width:72ch}
 .live-gate:has(.live-frame-status){height:auto}
 .gate-stage:has(.live-frame-status){position:relative;height:auto;min-height:0;padding-block:80px;grid-template-columns:minmax(0,1fr);max-width:1200px;margin:auto}
 .gate-stage:has(.live-frame-status) :is(.gate-veils,.gate-held,.gate-open){display:none}
-.gate-stage:has(.live-frame-status) .live-card{grid-area:auto;animation:none}
+.gate-stage:has(.live-frame-status) .live-card{grid-area:auto;animation:none;opacity:1;pointer-events:auto;transform:none}
 .gate-stage:has(.live-frame-status) .live-frame{position:relative;inset:auto;width:100%;height:auto;z-index:0}
 .live-frame-fallback picture{display:block;position:relative;height:42svh}
 .field-current,[data-live-motion]{display:none}
 @media (prefers-reduced-motion:no-preference){
-  [data-flow]:not([data-flow="still"]) .wind-stream{animation:wind-pass 2s linear infinite}
-  [data-flow]:not([data-flow="still"]) .field-current{display:inline;animation:field-pass 5s linear infinite}
+  [data-flow]:not([data-model],[data-flow="still"]) .wind-stream{animation:wind-pass 2s linear infinite}
+  [data-flow]:not([data-model],[data-flow="still"]) .field-current{display:inline;animation:field-pass 5s linear infinite}
   [data-flow]:not([data-flow="still"]) [data-live-motion]:not([hidden]){display:block}
   [data-flow]:not([data-flow="still"]) .field-tail{transition:transform 1.5s ease-in-out}
   [data-flow]:not([data-flow="still"]) .polar-band{transition:stroke-width 1.5s ease-in-out}
 }
 [data-live-motion]+[data-live-refresh]{margin-left:0}
 .live-frame-status .src{margin-right:auto}
+.jump-live{position:absolute;z-index:3;top:calc(100svh - 82px);right:max(5%,24px);display:flex;gap:14px;align-items:center;min-height:46px;padding:0 18px;border-radius:100px;border:1px solid rgb(204 255 0 / .5);background:rgb(5 5 5 / .9);color:#ccff00;text-decoration:none;font:700 13px var(--mono)}
+.jump-live:hover,.jump-live:focus-visible{background:#ccff00;color:#050505}
+.field-head{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;flex-wrap:wrap}
+.field-head h2{font-size:clamp(24px,3vw,38px);line-height:1.12;margin:4px 0}
+.field-head .k{margin:0;color:var(--muted);font:700 11px var(--mono)}
+.field-head .field-pilot{border:1px solid #ccff00;background:#ccff00;color:#050505;border-radius:40px}
+.field-head .field-pilot:hover{background:#f3f0e8}
+#enter .live-card{background:none;border:none;width:100%;max-width:none;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:0 24px}
+#enter .live-card a{display:flex;align-items:center;min-height:44px;font-size:15px}
+#enter .live-card .src{flex-basis:100%;margin:0;max-width:none}
+#enter .live-svg{background:#050505}
+.projection,[data-model] .live-flatpack{visibility:hidden}
+[data-model] .projection{visibility:visible}
+[data-model] .live-svg{touch-action:pan-y;cursor:grab;max-height:48svh}
+[data-model] .live-svg:active{cursor:grabbing}
+.projection path{stroke-width:1.15}
+.orbit-shell{stroke:var(--warm);opacity:.25;stroke-dasharray:4 5}
+.orbit-closed,.orbit-closedBack{stroke:#f3f0e8;opacity:.72}
+.orbit-open,.orbit-openBack{stroke:#ccff00;opacity:.72}
+.orbit-closedBack,.orbit-openBack{opacity:.29}
+.orbit-grid{stroke:var(--warm);opacity:.45}
+[data-model] .live-svg .live-flatpack{display:none}
+[data-model] .live-frame-status .geometry-label{display:none}
+[data-model] .live-frame-status .src::after{content:" · Projected model · compressed distances"}
+.projection .orbit-oval{stroke:#ccff00;stroke-width:2.8}
+.projection .orbit-wind{stroke:var(--warm);stroke-width:1.6;stroke-dasharray:32 64;opacity:.6}
+@media(prefers-reduced-motion:no-preference) and (update:fast){
+  [data-model] .orbit-wind{animation:wind-pass 2s linear infinite}
+  [data-model]:is([data-away],[data-paused]) .orbit-wind{animation-play-state:paused}
+}
+[data-orbit]:not([hidden]){display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px}
+[data-orbit] button{border:1px solid var(--muted);border-radius:24px;min-height:44px;min-width:44px;padding:0 12px;background:#050505;color:#f3f0e8;cursor:pointer}
+[data-orbit] button:hover{border-color:#ccff00;color:#ccff00}
+[data-orbit] output,[data-field-detail]{font:700 12px/1.6 var(--mono);text-align:center}
+[data-orbit] output{width:96px}
+[data-field-detail]{color:#ccff00;margin:8px 0 16px}
+@media(max-width:760px){
+  .jump-live{top:calc(100svh - 58px);right:16px}
+  [data-orbit] .label{flex-basis:100%;text-align:center}
+  [data-orbit]:not([hidden]){gap:4px}
+  .field-head .field-pilot{font-size:14px}
+  .live-frame-data .live-telemetry{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .projection path{stroke-width:1.45}
+}
 @keyframes wind-pass{to{stroke-dashoffset:-96}}
 @keyframes field-pass{to{stroke-dashoffset:-192}}
 .live-frame-data[data-paused] .live-svg :is(.wind-stream,.field-current),
@@ -894,20 +935,6 @@ html.low-capacity .live-frame-data :is(.trace,.field-current){display:none}
   .btn.argo.radiate:hover{animation:disk-turn 7s linear infinite,radiate-ring 1.7s .55s cubic-bezier(.15,.6,.3,1) infinite}
   .btn.argo.radiate:focus-visible{animation:disk-turn 7s linear infinite}
 }
-
-/* The sign-in card's radiation field: Earth's belts holding trapped particles that bounce along the field lines
-   (the same physics as the descent). Dim at rest, bright on hover; particles hidden with reduced motion. */
-.rad-field{display:block;width:100%;height:auto;max-height:104px;margin:-4px 0 12px;opacity:.5;transition:opacity .45s}
-.rad-field .fl{fill:none;stroke:rgb(243 240 232 / .35);stroke-width:1}
-.rad-field .belt{fill:rgb(var(--ember) / .16);transition:fill .45s}
-.rad-field .belt.out{fill:rgb(var(--violet) / .12)}
-.rad-field .earth{fill:var(--panel);stroke:rgb(var(--mauve) / .7);stroke-width:1.2}
-.rad-field .rp{fill:rgb(var(--hot))}
-.rad-field .rp.v{fill:rgb(var(--violet))}
-.live-card:hover .rad-field,.live-card:focus-within .rad-field{opacity:1}
-.live-card:hover .rad-field .belt,.live-card:focus-within .rad-field .belt{fill:rgb(var(--ember) / .32)}
-.live-card:hover .rad-field .belt.out,.live-card:focus-within .rad-field .belt.out{fill:rgb(var(--violet) / .26)}
-@media (prefers-reduced-motion:reduce){.rad-field .rp{display:none}}
 
 /* Argo and Turnstone marks keep their existing approved geometry, but sit on a portable flat-pack plate at small sizes. */
 .page-hero .vt-argo{padding:9px;border:1px solid rgb(204 255 0 / .35);border-radius:18px;background:linear-gradient(145deg,rgb(204 255 0 / .08),transparent 62%);object-fit:contain}

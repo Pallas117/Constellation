@@ -3,7 +3,46 @@ import assert from "node:assert/strict";
 import { snapshot, replay } from "../tools/objectives.mjs";
 import { weatherAt, normaliseWeather } from "../worker/feeds.js";
 import { renderLiveView } from "../worker/render.js";
-import { fixture, RECORDED_AT as now } from "./fixtures/fetch.mjs";
+import { fixture, makeFetch, RECORDED_AT as now } from "./fixtures/fetch.mjs";
+import { memoryKV } from "./fixtures/kv.mjs";
+import { refreshFeeds, readFeed } from "../worker/feeds.js";
+import { publicField } from "../worker/field.js";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+test("public worker follows the Gauss tracer and entry source", () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL("../tools/build-field.mjs", import.meta.url)), "--check"]);
+});
+
+test("GAU-12: pair by spacecraft, propagate the five-minute mean, and expire the cached field", async () => {
+  const env = { RELEASE: "public", LIVE: memoryKV() };
+  await refreshFeeds(env, { fetchImpl: makeFetch(), now });
+  const rec = await readFeed(env, "weather");
+  rec.data.wind.at = rec.data.wind.bzAt = new Date(now - 60_000).toISOString();
+  const weather = weatherAt(rec, now);
+  assert.equal(weather.data.field, undefined);
+  const field = publicField(rec, weather, now);
+  assert.equal(field.l1.bz, 2);
+  assert.equal(field.arriving.samples, 5);
+  assert.equal(field.drivers.bz, -4);
+  assert.equal(field.drivers.by, 3);
+  assert.ok(Math.abs(field.drivers.pdyn - 2.5089) < 1e-5);
+  assert.equal(field.arriving.arrivedAt, new Date(now).toISOString());
+  assert.equal(publicField(rec, weather, field.expiresAt), null);
+  assert.equal(publicField(rec, weather, now - 1), null);
+  assert.equal(publicField({ ...rec, error: "upstream" }, weather, now), null);
+  rec.data.field.arriving.dynamicPressure = NaN;
+  assert.equal(publicField(rec, weather, now), null);
+});
+
+test("GAU-293: lost magnetometer history leaves the independent weather summary usable", async () => {
+  const env = { RELEASE: "public", LIVE: memoryKV() };
+  await refreshFeeds(env, { fetchImpl: makeFetch({ rtswMag: 503 }), now });
+  const rec = await readFeed(env, "weather");
+  assert.equal(publicField(rec, weatherAt(rec, now), now), null);
+  assert.ok(rec.data.wind.speed > 0);
+  assert.equal(rec.error, null);
+});
 
 function sample() {
   return { fetchedAt: new Date(now).toISOString(), via: "live",

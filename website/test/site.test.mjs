@@ -111,7 +111,7 @@ test("landing film: never a play button or broken image; WebKit shows the still,
   assert.match(css, /@supports \(hanging-punctuation:first\)\{\.hero \.film\{display:none\}\}/);
   assert.match(css, /\.hero \.film::-webkit-media-controls-overlay-play-button\{display:none!important\}/, "Chromium's overlay button too");
   // No flash: until the film's first frame paints, the image box shows the still (same file as the preload).
-  assert.match(css, /\.hero \.poster\{background:#050505 url\(media\/blackhole-poster\.jpg\) 50% 50%\/cover no-repeat\}/);
+  assert.match(css, /\.hero-stage\[data-playing\] \.poster\{display:none\}/, "only the active film is painted");
   assert.match(home, /<link rel="preload" href="\/assets\/media\/blackhole-poster\.jpg" as="image" fetchpriority="high">/);
 });
 
@@ -147,7 +147,6 @@ test("landing film on phones: soft-edged hole, slogan on screen, no play button,
   assert.match(css, /@keyframes pull\{from\{transform:scale\(\.18\) rotate\(-9deg\);/, "the approach rolls level: orbiting in");
   assert.match(css, /\.hero \.poster,\.hero \.film\{animation:pull linear both,plunge linear both,film-off linear both;animation-timeline:--hero,--descent,--descent;\s*animation-range:contain 0% contain 100%,entry 20% entry 76%,entry 76% entry 92%;/);
   assert.match(css, /@keyframes plunge\{0%\{scale:1;rotate:0deg\}[^\n]*100%\{scale:10;rotate:12deg\}\}/, "deep enough that the shadow covers the screen (10x about --dive)");
-  assert.match(css, /\.d-bh image\{display:none\}/, "no second black-hole picture");
   assert.match(css, /\.d-bh\{animation-name:d-emerge;animation-range:entry 82% contain 30%\}/);
   assert.match(css, /@keyframes d-emerge\{0%\{transform:scale\(3\.2\);opacity:0\}[^\n]*100%\{transform:translate\(0px,-37px\) scale\(\.1014,\.0304\);opacity:0\}\}/, "ends on the aurora halo, like d-shrink");
   // Fade layers, never the stage: an opacity on the stage cost 300-900 ms frames.
@@ -258,28 +257,28 @@ test("live-view gate: a labelled fallback frame behind the Argo door, no script"
   for (const f of ["gauss-live-wide.webp", "gauss-live-tall.webp"]) assert.ok(size(`/assets/media/${f}`) < 250_000, `${f} stays small`);
   assert.match(gate, /loading="lazy"/, "never competes with the hero for first paint");
   assert.match(gate, /Gauss live-view fallback:/, "a fallback is labelled honestly");
-  // One door: the Argo sail on the button. This release ships the public landing alone (ported from #231, which adds
-  // the sign-in route): the button plays a recorded storm. No <!--full--> block to strip.
-  const sail = '<img class="sail" src="/assets/marks/argo-mark-colour-dark.svg" alt="" width="24" height="24" decoding="async">';
-  assert.match(gate, new RegExp(`<a class="btn argo radiate" href="/gauss/storms/#pick">${sail}Watch a real storm</a>`), "the button says what it does (Josh, 16 Dec 2026)");
-  assert.match(gate, /<p class="src">Sign-in isn&rsquo;t open yet\. /);
+  assert.match(home, /class="jump-live" href="#enter"/);
+  assert.match(gate, /href="\/gauss\/storms\/#pick">Watch a real storm/);
+  assert.match(gate, /data-access-request href="mailto:/);
+  assert.match(gate, /href="\/gauss\/apply\/\?plan=pilot"/);
+  assert.doesNotMatch(gate, /<input|<form|type="password"/);
   assert.doesNotMatch(gate, /href="\/live"|<!--full-->|<!--public-->/, "nothing points at a sign-in route that is not deployed");
   assert.match(html["/gauss/storms/"], /<section id="pick"/, "the storms the door opens on");
   const argoMark = read("assets/marks/argo-mark-colour-dark.svg");  // one sail like a sweeping wind, a wing (Josh, 6 Nov)
   assert.equal(argoMark.match(/<path d="M[^"]*C[^"]*Z" fill=/g).length, 1, "the Argo sail mark: one crescent sail");
   assert.equal(argoMark.match(/<polygon/g).length, 1, "the Argo sail mark: and the star");
   assert.match(read("assets/site.css"), /\.btn\.argo\{/, "the door has its own style");
-  assert.match(gate, /<svg class="rad-field"[^>]*aria-hidden="true"/, "the radiation field is decoration, hidden from screen readers");
+  assert.doesNotMatch(gate, /class="rad-field"/, "one field view");
   assert.doesNotMatch(gate, /<script|<iframe|<canvas/);
   // Three movements (Josh, 5 Nov 2026): the landing is the slogan alone, the descent carries its own 01/05 captions,
   // then one door. One short, true line about Argo; no encryption claims, nothing Argo's own page says differently.
   assert.deepEqual([...home.matchAll(/class="k">(\d\d_[A-Z_]+)</g)].map((m) => m[1]), ["01_ENTER"], "one numbered kicker: the door");
   assert.match(home, />03_CONTACT</, "02 is Argo's Space tech, on Earth (Josh, 18 Nov 2026)");
-  assert.match(text(gate), /Argo is Gauss&rsquo;s network agent, and the way in\. Included for operators and staff; never sold\./);
+  assert.match(text(gate), /The live view is public/);
   assert.doesNotMatch(text(gate), /encrypt|quantum|HPKE|Ed25519|RFC ?9173|Nadia|Turnstone/i);
 });
 
-test("landing: you scroll into Gauss: the live view named, the rest veiled, one door; honest and script-free", () => {
+test("landing: you scroll into Gauss: the live view named, the rest veiled, pilot and access links; honest static fallback", () => {
   // Josh, 18 Nov 2026: "as you scroll you could render the gauss actual to be able to see parts of before you login".
   const home = html["/"];
   const gate = home.match(/<section id="enter" class="live-gate"[\s\S]*?<\/section>/)?.[0] ?? "";
@@ -297,12 +296,11 @@ test("landing: you scroll into Gauss: the live view named, the rest veiled, one 
   assert.match(open, /<p class="src">Live NOAA readings appear when available;/);
   assert.doesNotMatch(text(open), /\d/, "no readings are shown from a still");
   // Past the sign-in: names only. No invented data behind the veils, no pictures, no links into closed areas.
-  assert.deepEqual([...held.matchAll(/<li><span class="label">([^<]+)<\/span><span class="held">Members only<\/span><\/li>/g)].map((m) => m[1]), ["Field model", "Operator console", "Argo Mesh"]);
+  assert.deepEqual([...held.matchAll(/<li><span class="label">([^<]+)<\/span><span class="held">Members only<\/span><\/li>/g)].map((m) => m[1]), ["Operator tools", "Operator console", "Argo Mesh"]);
   assert.equal(held.match(/<li>/g).length, 3);
   assert.doesNotMatch(held, /\d|<img|<a /, "veiled panels carry a name and nothing else");
-  // One door, and one or two quiet lines by it: what is withheld is withheld on purpose. No claims about how sign-in works.
-  assert.equal(gate.match(/<a /g).length, 1, "one call to action");
-  assert.match(card, /<p class="hush">What lies past the sign-in is shown to members\.<\/p>/);
+  assert.equal(gate.match(/<a /g).length, 3, "pilot, replay and email request");
+  assert.match(card, /Never send passwords or codes/);
   for (const rx of [/polymorphic/i, /encrypt/i, /crypto/i, /quantum/i, /\bPQC?\b/, /unbreakable/i, /military/i, /compliant/i, /certified/i, /space[- ]qualified/i,
     /passkey|ratchet|ML-DSA|zero[- ]knowledge/i, /secure(ly)?\b/i, /stripe|card details/i, /Turnstone/i, /\bLIVE\b ·/])
     assert.doesNotMatch(text(gate), rx, `found ${rx}`);
@@ -315,7 +313,7 @@ test("landing: you scroll into Gauss: the live view named, the rest veiled, one 
   assert.equal(block.slice(0, block.indexOf("@supports")).match(/animation(-[a-z]+)?:/g), null, "nothing moves outside that block");
   assert.match(pinned, /\.gate-stage\{position:sticky;top:0;height:100svh/);
   assert.match(pinned, /\.live-card:focus-within\{opacity:1!important;transform:none!important;pointer-events:auto!important\}/, "a focused door is always visible");
-  assert.match(pinned, /@media \(max-height:759px\)\{\.live-card \.rad-field\{display:none\}\}/, "small phones: the door fits the pinned screen");
+  assert.doesNotMatch(css, /\.rad-field/, "no duplicate animated field illustration");
   for (const k of ["gv-l", "gv-r", "g-in", "g-out", "g-step", "g-door", "live-settle"]) {
     const kf = block.match(new RegExp(`@keyframes ${k}\\{[^\\n]*\\}`))[0];
     assert.doesNotMatch(kf.replace(/transform|opacity|pointer-events/g, ""), /[a-z-]+:/, `${k} animates transform and opacity only`);
@@ -427,7 +425,7 @@ test("descent: black hole to aurora and Van Allen belts, scroll-driven CSS only,
   const block = home.match(/<!--descent-->([\s\S]*?)<!--\/descent-->/)?.[1] ?? "";
   assert.match(block, /^<svg class="descent-art" viewBox="-320 -200 640 400" role="img" aria-labelledby="descent-t descent-d">/, "generated by tools/make_descent.py");
   assert.match(block, /<title id="descent-t">[^<]+<\/title><desc id="descent-d">[^<]+<\/desc>/);
-  assert.match(block, /href="\/assets\/media\/blackhole-poster\.jpg"/, "reuses the hero poster: no new download");
+  assert.doesNotMatch(block, /<image|blackhole-poster/, "the cinematic hands off to a vector ring only");
   assert.doesNotMatch(home.replace(/<script type="application\/ld\+json">[^<]*<\/script>/, "").replace('<script type="module" src="/live-view.js" defer></script>', ""), /<script|\son[a-z]+="/i, "no script or inline handlers");
   assert.equal((home.match(/<li><p class="label">0[1-5] \/ 05<\/p>/g) ?? []).length, 5);
   assert.match(home, /<a href="\/gauss\/">Gauss<\/a> tells their teams which data to trust\./);

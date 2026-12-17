@@ -10,6 +10,7 @@
 // For the public funding list on /constellation/, ranked for members in /app/: UKRI's funding opportunities (RSS) and the UK Space Agency's GOV.UK feed (Atom), plus the programmes in the Gauss
 // Funding Tracker, read from the one tab published as CSV (PROGRAMMES_CSV_URL, a secret). Only titles, dates,
 // short summaries and official links are kept, never article text.
+import { modelInputs } from "./field.js";
 import { readCapped } from "./body.js";
 import { isFull } from "./release.js";
 import FRESHNESS from "../../shared/policy/freshness.json" with { type: "json" };
@@ -29,6 +30,8 @@ export const SOURCES = Object.freeze({
   kp: "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
   // The running estimate for the current 3-hour interval, one row a minute (GAU-293: Kp's "as of" time).
   kp1m: "https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",
+  rtswWind: "https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json",
+  rtswMag: "https://services.swpc.noaa.gov/json/rtsw/rtsw_mag_1m.json",
   wind: "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
   mag: "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
   kyoto: "https://services.swpc.noaa.gov/products/kyoto-dst.json",
@@ -406,7 +409,8 @@ async function fetchText(url, fetchImpl, timeoutMs = 10_000, accept = "text/cale
   if (auth) init.redirect = "manual";
   const res = await fetchImpl(url, init);
   if (!res.ok) throw new Error(`${new URL(url).host} HTTP ${res.status}`);
-  const text = await readCapped(res, MAX_FEED_BYTES);
+  const series = url === SOURCES.rtswWind || url === SOURCES.rtswMag;
+  const text = await readCapped(res, series ? 4 * 1024 * 1024 : MAX_FEED_BYTES);
   if (text === null) throw new Error(`${new URL(url).host} response too large`);
   return text;
 }
@@ -547,7 +551,12 @@ export async function refreshFeeds(env, { fetchImpl = fetch, now = Date.now(), f
       continue;
     }
     try {
+      // Only the scheduled refresh downloads RTSW. Never block an edge view on the history.
+      const history = name === "weather" && Promise.all([SOURCES.rtswWind, SOURCES.rtswMag]
+        .map(url => fetchJson(url, fetchImpl)))
+        .then(([wind, mag]) => modelInputs(wind, mag, now)).catch(() => null);
       const data = await LOADERS[name](fetchImpl, env, prev?.data ?? null, now);
+      if (history) data.field = await history;
       await env.LIVE.put(feed.key, JSON.stringify({ data, fetchedAt: iso(now), attemptAt: iso(now), error: null }));
       results[name] = "updated";
     } catch (err) {
@@ -585,7 +594,9 @@ export function weatherAt(rec, now) {
   if (!w) return rec;
   const sources = weatherSources(w, now);
   const dst = w.dst ? { ...w.dst, state: sources.dst.state, ageMin: sources.dst.ageMin } : null;
-  return { ...rec, data: { ...w, dst }, sources };
+  // Only /view exposes projected inputs, through publicField's independent clock checks.
+  const { field, ...summary } = w;
+  return { ...rec, data: { ...summary, dst }, sources };
 }
 
 export function feedState(name, rec, now = Date.now()) {
