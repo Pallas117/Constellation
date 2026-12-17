@@ -1,0 +1,32 @@
+{
+  "note": "Simulation test keys derived from the seed (public halves only). Never use them for anything real.",
+  "agents": {
+    "sw-1": "dgXxdmiNCFIjiBsdZVAihg17IF6pDLKgtkAu1KU+9l8=",
+    "sw-2": "hAvkXgT3Y4GqyGL/wzeuHv/9YYzkE761rsOb/zKqf1A=",
+    "sw-3": "Rj4HKLTi5CqFq+rb3zBw2sTqXtGVdiaeJ2Dw0J9jksg=",
+    "sw-4": "UU22ByK7mfkwAaqpp2BSoY55EKQ4KUzSXC90r/oiems=",
+    "sw-5": "syOiwXvxFOfv9uXmKtRE0jd4IR9GA880kz0kyqSTPeY="
+  },
+  "heads": {
+    "sw-1": {
+      "seq": 8,
+      "hash": "1adb02af33a785c79eef543401b2650bd618af3d894b00ccbc8527ca3eeb7b7d"
+    },
+    "sw-2": {
+      "seq": 5,
+      "hash": "a78d0123da9c0f7b7e4dbf8d256c6e2ef4dbefefc247a3a2f2d95979eb3707a9"
+    },
+    "sw-3": {
+      "seq": 10,
+      "hash": "3cc34eb7ff694e8cf1175e96412e0f43c1d400f5a4ec8401b5769adefb8e6532"
+    },
+    "sw-4": {
+      "seq": 8,
+      "hash": "fb6a265be8d34fca1a73956a970c1b639ebef1b6b8af2b2cca8a2328c588f4ba"
+    },
+    "sw-5": {
+      "seq": 9,
+      "hash": "2a8aaa5d26943ce76f078afd4abe85217f6779546fcfe21e6ec991d0c2810132"
+    }
+  }
+}

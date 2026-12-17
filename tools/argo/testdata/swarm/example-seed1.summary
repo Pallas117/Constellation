@@ -1,0 +1,24 @@
+Replay of tools/argo/testdata/swarm/example-seed1.jsonl (R&D, ground only, simulated).
+Check: argo swarm verify example-seed1.jsonl example-seed1.keys.json
+
+swarm sim (R&D, ground only): seed 1, 5 agents, 40 tasks
+decisions 41: allowed 24, blocked 17 (safe fallback ran 17)
+  blocked: budget: energy                   3
+  blocked: capability: action not granted   11
+  blocked: capability: expired              1
+  blocked: limit: maneuver                  1
+  blocked: limit: observe                   1
+undecided 0, duplicate decisions 1, claims 3, yielded 0, decided while cut off 0
+bundles: sent 2051, delivered 1617, dropped 89, corrupted+rejected 43, corrupted+accepted 0, rejected 0, duplicate 0, expired 376, evicted 0
+lost nodes [sw-2], results converged false, longest result delay 26m0s
+
+verified: 5 agents, 41 records: 24 allowed, 17 blocked
+  executed downlink  1
+  executed hold      17
+  executed maneuver  4
+  executed observe   19
+  blocked: budget: energy                   3
+  blocked: capability: action not granted   11
+  blocked: capability: expired              1
+  blocked: limit: maneuver                  1
+  blocked: limit: observe                   1
