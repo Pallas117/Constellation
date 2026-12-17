@@ -43,7 +43,7 @@ const only = process.argv[2] ? process.argv[2].split(",") : null;
 
 async function startPreview() {
   const port = 8790 + Math.floor(Math.random() * 100);
-  const dev = spawn(process.execPath, [fileURLToPath(new URL("../dev.mjs", import.meta.url)), "--port", String(port), "--offline"], { stdio: ["ignore", "pipe", "inherit"] });
+  const dev = spawn(process.execPath, [fileURLToPath(new URL("../dev.mjs", import.meta.url)), "--port", String(port), "--offline", ...(objectives ? ["--field-preview"] : [])], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("preview did not start in 20 s")), 20_000);
     dev.stdout.on("data", (d) => String(d).includes("preview on") && (clearTimeout(timer), resolve()));

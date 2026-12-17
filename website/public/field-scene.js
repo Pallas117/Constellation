@@ -61,7 +61,10 @@ export function mountField(root) {
   function rotate(a, b) {
     yaw = ((a + 540) % 360) - 180;
     pitch = Math.max(-80, Math.min(80, b));
-    if (!frame) frame = requestAnimationFrame(draw);
+    if (!frame) {
+      frame = requestAnimationFrame(draw);
+      root.dispatchEvent(new Event("field-rotated", { bubbles: true }));
+    }
   }
   listen(svg, "pointerdown", e => {
     if (!model || !e.isPrimary || e.button !== 0) return;

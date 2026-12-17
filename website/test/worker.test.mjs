@@ -611,6 +611,70 @@ test("full release: the same pages keep sign-in and the forms", async () => {
   assert.equal((await (await send(full, new Request("https://lightbound.space/api/health"))).json()).release, "full");
 });
 
+test("live access requires separate storage and signed audience, and only explicit requests persist", async () => {
+  const access = await makeAccess({ aud: "public-field" });
+  const kv = memoryKV();
+  const configured = { ...env, ...access.env, ACCESS_AUD: "workspace", FIELD_ACCESS_AUD: "public-field", FIELD_REQUESTS: kv };
+  const origin = "https://lightbound.space";
+  const url = origin + "/app/live/";
+  const signed = await access.sign("viewer@example.test");
+  const req = (token = signed, body, from = origin) => new Request(url, {
+    method: body ? "POST" : "GET", body, headers: { origin: from, "cf-access-jwt-assertion": token,
+      "content-type": "application/x-www-form-urlencoded" },
+  });
+  assert.equal((await send(env, req())).status, 404);
+  assert.equal((await send({ ...configured, FIELD_REQUESTS: undefined }, req())).status, 404);
+  assert.equal((await send(configured, req(await access.sign("viewer@example.test", { aud: "workspace" })))).status, 403);
+  assert.equal((await send(configured, new Request(url))).status, 403);
+  const page = await send(configured, req());
+  assert.match(page.headers.get("cache-control"), /private, no-store/);
+  assert.match(await page.text(), /Send request/);
+  assert.equal((await send(configured, req(signed, "action=request", "https://example.test"))).status, 403);
+  assert.equal((await send(configured, req(signed, "action=request&email=other"))).status, 400);
+  assert.equal(kv.map.size, 0);
+  for (let i = 0; i < 2; i++) assert.equal((await send(configured, req(signed, "action=request"))).status, 303);
+  assert.equal(kv.map.size, 1);
+  const [entry] = kv.map.values();
+  assert.deepEqual(Object.keys(JSON.parse(entry.v)).sort(), ["email", "requestedAt"]);
+  assert.ok(Math.abs(entry.exp - Date.now() / 1000 - 30 * 86400) < 5);
+  assert.match(await (await send(configured, req())).text(), /Withdraw request/);
+  assert.equal((await send(configured, new Request(origin + "/app/"))).status, 404);
+  assert.equal((await send(configured, req(signed, "action=withdraw"))).status, 303);
+  assert.equal(kv.map.size, 0);
+});
+
+test("analytics requires consent, drops identifying headers and rejects arbitrary payloads", async () => {
+  const { usage } = await import("../worker/usage.js");
+  const host = "https://eu.i.posthog.com";
+  const cfg = { ...env, POSTHOG_PROJECT_TOKEN: "fixture", POSTHOG_HOST: host };
+  const origin = "https://lightbound.space";
+  const { ctx, settle } = context();
+  const calls = [];
+  const capture = async (url, init) => { calls.push({ url, init }); return new Response("ok"); };
+  const visit = crypto.randomUUID();
+  const request = (extra, h) => new Request(origin + "/api/live-usage", {
+    method: "POST", headers: { "content-type": "application/json", origin, "sec-fetch-site": "same-origin",
+      cookie: "private=hidden", "cf-connecting-ip": "192.0.2.5", ...h },
+    body: JSON.stringify({ consent: true, action: "live_view_opted_in", visit, ...extra }),
+  });
+  assert.equal((await send(env, request())).status, 404);
+  assert.doesNotMatch(await (await call("/")).text(), /data-usage/);
+  assert.match(await (await send(cfg, new Request(origin + "/"))).text(), /Allow analytics/);
+  for (const override of [{consent:false}, {action:"unlisted"}, {visit:"email@example.test"}, {email:"private"}])
+    assert.equal(await usage(request(override), cfg, ctx, capture), 400);
+  for (const h of [{origin:"https://example.test"}, {dnt:"1"}, {"sec-gpc":"1"}, {"sec-fetch-site":"cross-site"}])
+    assert.equal(await usage(request({}, h), cfg, ctx, capture), 403);
+  assert.equal(calls.length, 0);
+  for (const action of ["live_view_opted_in","live_field_rotated","pilot_brief_clicked"])
+    assert.equal(await usage(request({action}), cfg, ctx, capture), 202);
+  await settle();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].url, host + "/i/v0/e/");
+  assert.deepEqual(calls[0].init.headers, { "content-type": "application/json" });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { api_key: "fixture", distinct_id: visit,
+    event: "live_view_opted_in", properties: { $process_person_profile: false, $geoip_disable: true, surface: "lightbound_live" } });
+});
+
 // ---- Sign-in (Cloudflare Access JWT) ----
 test("sign-in: only a valid Access JWT for our team and application counts", async () => {
   const access = await makeAccess();

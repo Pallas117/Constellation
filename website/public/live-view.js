@@ -28,6 +28,35 @@ if (intro?.pauseAnimations && typeof IntersectionObserver === "function") {
   }).observe(intro);
 }
 
+// Consent is scoped to this document. No tracking cookie, persistent ID or URL parameters.
+const choice = document.querySelector("[data-usage]");
+if (choice && crypto.randomUUID && !navigator.globalPrivacyControl && navigator.doNotTrack !== "1") {
+  const toggle = choice.querySelector("button");
+  let visit;
+  const sent = new Set();
+  const record = action => {
+    if (!visit || sent.has(action) || navigator.globalPrivacyControl || navigator.doNotTrack === "1") return;
+    sent.add(action);
+    fetch("/api/live-usage", {
+      method: "POST", keepalive: true, credentials: "omit", referrerPolicy: "no-referrer",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, visit, consent: true }),
+    }).catch(() => {});
+  };
+  function consent(allow) {
+    visit = allow ? crypto.randomUUID() : null;
+    sent.clear();
+    toggle.setAttribute("aria-pressed", String(allow));
+    toggle.textContent = allow ? "Stop analytics" : "Allow analytics";
+    if (allow) record("live_view_opted_in");
+  }
+  toggle.addEventListener("click", () => consent(!visit));
+  window.addEventListener("pagehide", () => consent(false));
+  document.querySelector(".field-pilot")?.addEventListener("click", () => record("pilot_brief_clicked"));
+  document.addEventListener("field-rotated", () => record("live_field_rotated"));
+  choice.hidden = false;
+}
+
 let root = document.querySelector("[data-live-view]");
 
 if (root) {

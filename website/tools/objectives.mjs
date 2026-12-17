@@ -120,7 +120,7 @@ export async function checkObjectives(browser, base, production, out) {
     }
     try {
       report.funnel ??= {};
-      report.funnel[width] = await auditPilot(page, base);
+      report.funnel[width] = await auditPilot(page, base, production);
     } catch (e) {
       checks.pilot.push("pilot " + width + " " + e.name);
       console.error(e.message.slice(0, 240));
@@ -136,6 +136,12 @@ export async function checkObjectives(browser, base, production, out) {
 
 async function auditScene(page, base, width, out) {
   const errors = [];
+  // Intercept before the first navigation. Synthetic consent never reaches the Worker.
+  const captured = [];
+  await page.route("**/api/live-usage", route => {
+    captured.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
   page.on("pageerror", () => errors.push("runtime error"));
   page.on("console", m => { if (/content security policy/i.test(m.text())) errors.push("CSP violation"); });
   const endpoint = "**/api/space-weather/view*";
@@ -210,12 +216,29 @@ async function auditScene(page, base, width, out) {
   assert.ok(await root.locator(".live-telemetry").isVisible());
   assert.equal(await root.locator(".chip.live").count(), 1);
   await root.locator("[data-orbit]").waitFor();
+  assert.equal(captured.length, 0, "analytics before opt-in");
+  const consent = page.locator("[data-usage] button");
+  if (await consent.count()) {
+    const act = async trigger => Promise.all([page.waitForResponse("**/api/live-usage"), trigger()]);
+    await act(() => consent.click());
+    await act(() => right.click());
+    await right.click();
+    await consent.click();
+    await right.click();
+    await act(() => consent.click());
+    await act(() => page.locator(".field-pilot").click({ timeout: 10000 }));
+    assert.deepEqual(captured.map(c => c.action), ["live_view_opted_in","live_field_rotated","live_view_opted_in","pilot_brief_clicked"]);
+    assert.equal(captured[0].visit, captured[1].visit);
+    assert.notEqual(captured[0].visit, captured[2].visit);
+    assert.ok(captured.every(c => c.consent && Object.keys(c).length === 3));
+    stats.consent = "intercepted";
+  }
   assert.deepEqual(errors, []);
   return stats;
 }
 
 // PostHog event names for a synthetic journey only. No SDK, user IDs, contact details or network writes.
-async function auditPilot(page, base) {
+async function auditPilot(page, base, production) {
   const events = [];
   async function verify(path) {
     assert.equal(new URL(page.url()).pathname, path);
@@ -226,6 +249,15 @@ async function auditPilot(page, base) {
   }
   await page.goto(base + "/");
   await verify("/");
+  if (!production) {
+    assert.equal(await page.locator("[data-usage] button").getAttribute("aria-pressed"), "false");
+    await page.context().addCookies([{ name: "dev_access", value: "viewer%40example.test", url: base }]);
+    await page.locator('a[href="/app/live/"]').click();
+    await page.getByRole("button", { name: "Send request" }).click();
+    await page.getByRole("button", { name: "Withdraw request" }).click();
+    await page.getByRole("button", { name: "Send request" }).waitFor();
+    await page.goto(base + "/");
+  }
   await page.locator(".jump-live").click();
   await page.locator(".field-pilot").click({timeout:10000});
   await verify("/gauss/apply/");

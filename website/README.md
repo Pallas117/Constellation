@@ -388,7 +388,7 @@ The field is a model with compressed distances. Labels distinguish it from the m
 The SVG is usable before JavaScript loads. A same-origin worker traces the 3D field when in view.
 Save Data, low memory, expired observations or unavailable history leave the lightweight view in place.
 The public access request opens an email draft. It creates no accounts and accepts no passwords.
-The paid pilot goes to the existing brief. No analytics events are sent.
+The paid pilot goes to the existing brief. Visitors can optionally allow three usage events on the current page.
 
 Use Node with native TypeScript stripping for preview and tests. After changes to the tracer or
 worker entry run `node website/tools/build-field.mjs` from the repository root with esbuild available.
@@ -578,9 +578,27 @@ is incomplete. Keep model review advisory and local. No automatic memory promoti
 changes. ASEP remains unconfirmed. The replay checks the recorded input hash and source decisions,
 without re-running the browser or asserting that an upstream issue has recovered.
 
-The synthetic PostHog funnel in the audit ends at contact availability. The site sends no events.
-Before enabling collection, confirm project ownership and review the no-tracking notice and consent.
-A pilot contact click would indicate intent only. Verify enquiries and paid agreements separately.
+### Optional website measurement
+
+The homepage offers per-page consent only with both Worker settings configured. Set
+`POSTHOG_PROJECT_TOKEN` and `POSTHOG_HOST` as Worker secrets for the approved EU project 404220.
+Omitting either disables the control and returns 404 from the usage endpoint. Never commit a token.
+The same-origin handler accepts exactly three actions. It builds a fresh Capture API request in
+the background with a random per-page ID and no person profiles, browser headers or input fields.
+The site records `live_view_opted_in`, `live_field_rotated` and `pilot_brief_clicked` once each per
+opt-in. Compare click counts only within the consenting cohort. Verify sales separately.
+The audit intercepts analytics requests in Chromium, including in production.
+
+### Verified live access requests
+
+The independent route `/app/live/` stays closed unless a separate `FIELD_REQUESTS` KV binding,
+`FIELD_ACCESS_AUD` audience and `ACCESS_TEAM_DOMAIN` are configured. Protect this route with
+a dedicated Cloudflare Access email PIN application before adding bindings. Keep the full
+workspace audience separate. The existing public release and paid entitlements stay unchanged.
+Submitting a request stores the verified email and request time for up to 30 days. Users can
+withdraw their own request. The public email link remains available if Access is unavailable.
+Use `node website/dev.mjs --offline --field-preview` for the local sign-in stand-in. The preview
+intercepts all usage submissions without contacting PostHog.
 
 After launch, run the fixture check before deployment and the production check and smoke suite afterwards.
 

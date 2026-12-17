@@ -26,6 +26,8 @@ import { handleApp } from "./app.js";
 import { handleFeedback, renderFeedbackCard } from "./feedback.js";
 import { handleWebhook } from "./stripe.js";
 import { withSecurity } from "./headers.js";
+import { usageChoice, usage } from "./usage.js";
+import { fieldAccessEnabled, fieldAccess } from "./field-access.js";
 import { publicField } from "./field.js";
 import { forRelease, isFull } from "./release.js";
 
@@ -40,7 +42,12 @@ const applyPage = (kind) => () => ({
 // The feedback card (feedback.js): full release only; a public release leaves the slot empty.
 const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
 const LIVE_PAGES = {
-  "/": () => ({ "live-view": (f, t) => renderLiveView(f.weather, t) }),
+  "/": () => ({
+    "live-view": (f, t) => renderLiveView(f.weather, t),
+    "usage": (f, t, url, env) => usageChoice(env),
+    "verified-access": (f, t, url, env) => fieldAccessEnabled(env)
+      ? '<a href="/app/live/">Verify email to request access</a>' : "",
+  }),
   "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "gauss-now": (f, t) => renderGaussNow(f.weather, t), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
   "/gauss/evidence/": () => ({ feedback: feedbackCard("evidence") }),
   "/constellation/": () => ({
@@ -245,6 +252,14 @@ export default {
     const canonical = canonicalRedirect(url);
     if (canonical) return respond(null, 301, "text/plain; charset=utf-8", { location: canonical, "cache-control": "public, max-age=3600" });
     if (pathname === "/.well-known/security.txt") return securityTxt();
+    if (pathname === "/api/live-usage") {
+      const status = await usage(request, env, ctx);
+      return respond(null, status, "text/plain", { "cache-control": "no-store" });
+    }
+    if (pathname === "/app/live/") {
+      if (!fieldAccessEnabled(env)) return closed(request, env);
+      return fieldAccess(request, env, respond);
+    }
     if (pathname.startsWith("/api/")) {
       if (!ALLOWED.has(request.method)) return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD, POST" });
       return api(request, url, env, ctx);
