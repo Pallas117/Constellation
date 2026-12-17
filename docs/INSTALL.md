@@ -150,7 +150,8 @@ organisation (UTC day), history up to 24 h. `free` has no API access. CyberTiger
 1. Admin creates the organisation: `npm run org -- create "<organisation name>" pilot` (prints its
    id; `npm run org -- list` shows all).
    Then set its last day: `npm run org -- end-date <org-id> <YYYY-MM-DD>`. No customer log can be stored
-   until this is set, and stored logs and results are deleted 30 days after it.
+   until this is set, and stored logs and results are deleted 30 days after it. The command prints the
+   deletion day: check it. If that day has already come, the command needs the organisation's exact name too.
 2. Each person signs in once, then the admin adds them: `npm run org -- add-member <org-id> <email>`.
 3. A member creates a key in the web app at `/account/api`, or with `POST /api/orgs/{orgId}/keys`.
    Every key needs an expiry (`expiresInDays`, 1 to 365) and at least one scope: `data:read` (space
@@ -312,7 +313,9 @@ The commerce database adds missing tables itself at start (`backend/commerce/sto
 migration step exists today. To roll back, check out the previous tag and repeat steps 3-6; if
 the new version already wrote to the databases, restore the pre-upgrade backup (anything written
 since is lost). While rolled back to a release from before key expiry (GAU-296), do not create API keys:
-that release makes keys with no expiry and both read scopes.
+that release makes keys with no expiry and both read scopes. A release from before customer storage
+(GAU-297) doesn't run the 30-day deletion either: while rolled back to one, delete due data by hand
+(the `orgs/` folder of each organisation past its deletion day), or go forward again before that day.
 
 ## 10. Troubleshooting
 

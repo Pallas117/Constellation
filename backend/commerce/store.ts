@@ -14,10 +14,10 @@ export interface Org {
   endsOn: string | null;
 }
 
-/** One export or deletion of an organisation's stored data: counts, never contents. */
+/** One export or deletion of an organisation's stored data: counts, never contents. "delete-started" is written before any file goes, "delete" after. */
 export interface DataEvent {
   at: string;
-  action: "export" | "delete";
+  action: "export" | "delete-started" | "delete";
   files: number;
   bytes: number;
   reason: string;
