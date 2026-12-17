@@ -118,6 +118,11 @@ export function renderLiveView(rec, now = Date.now()) {
   const age = status.ageMin == null ? "age unknown" : status.ageMin === 0 ? "updated <1 min" : `${status.ageMin} min old`;
   const kpKind = w.kp?.kind === "estimated-1m" ? "1-minute estimate" : "3-hour planetary";
   const dstKind = w.dst ? `${w.dst.method === "measured" ? "measured" : w.dst.method} · ${w.dst.state}` : "unavailable";
+  const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+  const storm = Math.max(0, Math.min(1, (number(w.kp?.value) - 1) / 8));
+  const flow = Math.max(0.75, Math.min(1.6, number(w.wind?.speed, 400) / 450));
+  const tilt = Math.max(-14, Math.min(14, number(w.wind?.bz) * 2));
+  const flatpackStyle = `--flatpack-storm:${storm.toFixed(2)};--flatpack-flow:${flow.toFixed(2)};--flatpack-tilt:${tilt.toFixed(1)}deg`;
   const descriptor = `Illustrative live view with NOAA readings: G${level("G")}, S${level("S")}, R${level("R")}, Kp ${kp}, solar wind ${speed}, Bz ${bz}, Dst ${dst}.`;
   return `<div class="live-frame live-frame-data" data-live-view>
     <svg class="live-svg" viewBox="0 0 1200 720" role="img" aria-labelledby="live-view-title live-view-desc">
@@ -155,7 +160,7 @@ export function renderLiveView(rec, now = Date.now()) {
         <text class="live-note" x="64" y="646">Illustrative geometry · current values and age shown below</text>
       </g>
     </svg>
-    <div class="live-flatpack" aria-hidden="true"><span class="flatpack-label">GAUSS // ANALOGUE LINK</span><span class="flatpack-wind flatpack-wind-a"></span><span class="flatpack-wind flatpack-wind-b"></span><span class="flatpack-orbit flatpack-orbit-a"></span><span class="flatpack-orbit flatpack-orbit-b"></span><span class="flatpack-earth"></span><span class="flatpack-dot flatpack-dot-a"></span><span class="flatpack-dot flatpack-dot-b"></span></div>
+    <div class="live-flatpack" style="${flatpackStyle}" aria-hidden="true"><span class="flatpack-label">GAUSS // ANALOGUE LINK</span><span class="flatpack-stream flatpack-stream-a"></span><span class="flatpack-stream flatpack-stream-b"></span><span class="flatpack-shell flatpack-shell-a"></span><span class="flatpack-shell flatpack-shell-b"></span><span class="flatpack-scan"></span><span class="flatpack-earth"></span><span class="flatpack-dot flatpack-dot-a"></span><span class="flatpack-dot flatpack-dot-b"></span></div>
     <div class="live-telemetry" aria-label="Current NOAA space-weather readings">
       <div class="live-metric"><span class="label">Kp</span><strong>${esc(kp)}</strong><small>${esc(kpKind)}</small></div>
       <div class="live-metric"><span class="label">Solar wind</span><strong>${esc(speed)}</strong><small>Bz ${esc(bz)}</small></div>

@@ -639,18 +639,20 @@ footer p{margin:0 0 8px;max-width:72ch}
 .live-svg .live-particle-e{fill:var(--sim)}
 .live-svg .live-state,.live-svg .live-value{fill:var(--warm);font:700 30px/1 var(--mono);letter-spacing:.05em}
 .live-svg .live-value{font-size:24px}
-.live-flatpack{display:none;position:absolute;inset:0;overflow:hidden;background:linear-gradient(180deg,var(--panel) 0,#050505 72%);isolation:isolate}
+.live-flatpack{display:none;position:absolute;inset:0;overflow:hidden;background:linear-gradient(180deg,var(--panel) 0,#050505 72%);isolation:isolate;--flatpack-storm:0;--flatpack-flow:1;--flatpack-tilt:0deg}
 .live-flatpack::before{content:"";position:absolute;inset:14% 0 24%;background:repeating-linear-gradient(0deg,transparent 0 29px,rgba(204,255,0,.08) 30px),linear-gradient(90deg,transparent 0 15%,rgba(243,240,232,.08) 15.1% 15.2%,transparent 15.3% 84.7%,rgba(243,240,232,.08) 84.8% 84.9%,transparent 85%);opacity:.8}
+.live-flatpack::after{content:"";position:absolute;inset:20% 0 28%;background:linear-gradient(90deg,rgba(204,255,0,.08),transparent 28% 72%,rgba(204,255,0,.03));opacity:calc(.18 + var(--flatpack-storm) * .22);pointer-events:none}
 .flatpack-label{position:absolute;left:clamp(20px,5vw,64px);top:clamp(22px,5vw,64px);font:700 clamp(11px,1.4vw,15px)/1 var(--mono);letter-spacing:.16em;color:var(--muted)}
-.flatpack-earth{position:absolute;left:50%;top:53%;width:min(19vw,170px);aspect-ratio:1;border:2px solid var(--warm);border-radius:50%;background:radial-gradient(circle at 38% 32%,var(--char) 0 8%,var(--panel) 54%,var(--black) 72%);transform:translate(-50%,-50%)}
+.flatpack-earth{position:absolute;left:50%;top:53%;width:min(19vw,170px);aspect-ratio:1;border:2px solid var(--warm);border-radius:50%;background:radial-gradient(circle at 38% 32%,var(--char) 0 8%,var(--panel) 54%,var(--black) 72%);transform:translate(-50%,-50%);z-index:2}
 .flatpack-earth::before,.flatpack-earth::after{content:"";position:absolute;left:14%;right:14%;height:1px;background:var(--warm);opacity:.42;transform:rotate(22deg)}
 .flatpack-earth::before{top:38%}.flatpack-earth::after{top:60%;transform:rotate(-18deg)}
-.flatpack-orbit{position:absolute;left:50%;top:53%;width:min(52vw,500px);height:min(24vw,220px);border:2px solid rgb(49 138 218 / .72);border-radius:50%;transform:translate(-50%,-50%) rotate(-12deg)}
-.flatpack-orbit-b{width:min(40vw,380px);height:min(17vw,160px);border-color:rgb(240 120 42 / .72);transform:translate(-50%,-50%) rotate(12deg)}
-.flatpack-wind{position:absolute;left:8%;width:22%;height:2px;background:var(--lime);opacity:.7}
-.flatpack-wind::after{content:"";position:absolute;right:0;top:-4px;border:5px solid transparent;border-right:0;border-left-color:var(--lime)}
-.flatpack-wind-a{top:43%}.flatpack-wind-b{top:61%;width:16%;opacity:.45}
-.flatpack-dot{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--lime)}
+.flatpack-stream{position:absolute;left:5%;width:36%;height:18%;border-top:1px solid rgba(204,255,0,.7);border-bottom:1px solid rgba(204,255,0,.28);background:repeating-linear-gradient(90deg,transparent 0 18px,rgba(204,255,0,.42) 19px 20px,transparent 21px 38px);transform:skewX(-18deg);opacity:.72}
+.flatpack-stream::after{content:"";position:absolute;right:-7px;top:calc(50% - 4px);border:4px solid transparent;border-right:0;border-left-color:var(--lime)}
+.flatpack-stream-a{top:39%}.flatpack-stream-b{top:57%;width:29%;opacity:.42}
+.flatpack-shell{position:absolute;left:50%;top:53%;width:min(58vw,560px);height:min(28vw,270px);border:2px solid rgb(49 138 218 / calc(.42 + var(--flatpack-storm) * .22));border-radius:50%;transform:translate(-50%,-50%) rotate(var(--flatpack-tilt));z-index:1}
+.flatpack-shell-b{width:min(45vw,430px);height:min(21vw,200px);border-color:rgb(204 255 0 / calc(.34 + var(--flatpack-storm) * .26))}
+.flatpack-scan{position:absolute;top:24%;bottom:30%;left:18%;width:1px;background:linear-gradient(180deg,transparent,var(--lime),transparent);opacity:.4;z-index:3}
+.flatpack-dot{position:absolute;width:9px;height:9px;border:1px solid var(--warm);background:var(--lime);transform:rotate(45deg);z-index:4}
 .flatpack-dot-a{left:calc(50% - min(26vw,250px));top:53%;}.flatpack-dot-b{left:calc(50% + min(24vw,230px));top:43%;background:var(--danger);}
 .live-frame-status{position:absolute;left:clamp(16px,4vw,40px);bottom:clamp(24px,5vw,56px);display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;z-index:1}
 .live-frame-status .src{color:var(--muted);font-size:13px}
@@ -762,12 +764,19 @@ html.low-capacity .live-frame-data .live-svg{display:none}html.low-capacity .liv
 }
 @keyframes far-drift{to{background-position:0 520px}}
 
-/* Flat-pack mode is deliberately a tiny analogue animation: two orbit strokes and two dots, no SMIL particles. */
-.flatpack-orbit-a{animation:flatpack-drift 18s linear infinite}.flatpack-orbit-b{animation:flatpack-drift-reverse 24s linear infinite}
-@keyframes flatpack-drift{to{transform:translate(-50%,-50%) rotate(348deg)}}
-@keyframes flatpack-drift-reverse{to{transform:translate(-50%,-50%) rotate(-348deg)}}
-@media (prefers-reduced-motion:reduce),(update:slow),(max-width:640px),(max-height:640px){.flatpack-orbit-a,.flatpack-orbit-b{animation:none}}
-html.low-capacity .flatpack-orbit-a,html.low-capacity .flatpack-orbit-b{animation:none}
+/* Flat-pack mode is a composed analogue instrument: flow, shell, scan and nodes use transforms/opacity only. */
+.flatpack-stream{animation:flatpack-flow calc(8s / var(--flatpack-flow)) linear infinite}
+.flatpack-stream-b{animation-delay:-2.2s}
+.flatpack-shell{animation:flatpack-shell-drift 16s ease-in-out infinite alternate}
+.flatpack-shell-b{animation-duration:21s;animation-delay:-4s}
+.flatpack-scan{animation:flatpack-scan 11s ease-in-out infinite}
+.flatpack-dot{animation:flatpack-node 9s linear infinite}
+.flatpack-dot-b{animation-delay:-4.5s}
+@keyframes flatpack-flow{to{background-position:76px 0}}
+@keyframes flatpack-shell-drift{to{transform:translate(-50%,-50%) rotate(calc(var(--flatpack-tilt) + 3deg)) scale(1.015)}}
+@keyframes flatpack-scan{0%,100%{transform:translateX(0);opacity:.12}50%{transform:translateX(64vw);opacity:.55}}
+@keyframes flatpack-node{to{transform:rotate(405deg) translateX(8px)}}
+@media (prefers-reduced-motion:reduce){.flatpack-stream,.flatpack-shell,.flatpack-scan,.flatpack-dot{animation:none}}
 
 /* Landing: one quiet row of the three marks after the door. No readouts or copy here: those live on each
    project's own page, and the header and footer already carry the names. */
