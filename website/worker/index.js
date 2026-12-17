@@ -125,7 +125,8 @@ function fill(html, name, render) {
 
 /** Fetch a static page and fill its live sections. */
 function pageFiller(request, env) {
-  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=30" }) => {
+  // Keep the edge from injecting beacons that violate our first-party script policy.
+  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=30, no-transform" }) => {
     const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" }));
     if (!asset.ok || !(asset.headers.get("content-type") ?? "").includes("text/html")) return asset;
     let html = await asset.text();

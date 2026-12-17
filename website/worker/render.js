@@ -123,25 +123,29 @@ export function renderLiveView(rec, now = Date.now()) {
   const levels = ["G", "S", "R"].map(k => k + (w[k]?.level ?? "?")).join(" · ");
   const updated = status.effectiveAt ? at(status.effectiveAt) : "unknown";
   const wind = current("wind") ? Math.round(w.wind.speed) + " km/s" : "—";
-  return `<div class="live-frame live-frame-data" data-live-view data-flow="${motion}">
+  const speed = state === "live" ? Math.round(w.wind.speed) : 0;
+  return `<div class="live-frame live-frame-data" data-live-view data-flow="${motion}" data-speed="${speed}">
     <svg class="live-svg" viewBox="0 0 960 380" role="img" aria-labelledby="live-view-title live-view-desc">
       <title id="live-view-title">GAUSS LIVE VIEW · NOAA</title>
       <desc id="live-view-desc">Illustrative magnetosphere. Solar wind speed sets the flow, Bz tilts the tail and Kp sets the polar band width. See the readings below.</desc>
       <defs>
         <pattern id="live-grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M24 20v8m-4-4h8" stroke="currentColor" opacity=".24"/></pattern>
-        <clipPath id="wind-edge"><path d="M0 0H420Q112 190 420 380H0Z"/></clipPath>
+        <path id="wind-path" d="M-20 164C165 164 218 182 272 109S363 21 465 19S735 67 970 67M-53 116C166 116 215 131 264 74S372 0 442 -10M-15 71C210 71 202 80 292 -8"/>
         <path id="field-arc" d="M453 148C321 -39 210 250 446 226M466 144C335 14 282 223 448 223M480 143C635 5 854 91 494 225M493 150C635 55 713 136 498 217"/>
       </defs>
       <rect width="960" height="380" fill="url(#live-grid)"/>
       <g class="live-flatpack" fill="none" stroke="currentColor">
-        <g clip-path="url(#wind-edge)" stroke-width="3" stroke-linecap="round">
-          <path class="wind-stream" stroke-dasharray="36 60" d="M-110 76H420M-70 133H420M-130 190H420M-90 247H420M-110 304H420"/>
-          <path class="wind-stream trace" stroke-dasharray="10 86" d="M-80 104H420M-108 161H420M-97 219H420M-120 276H420"/>
+        <g class="wind-stream" stroke-dasharray="24 72" stroke-width="3" stroke-linecap="round">
+          <use href="#wind-path"/>
+          <use href="#wind-path" transform="translate(0 380) scale(1 -1)"/>
+          <path d="M-65 190H266"/>
+          <path class="trace" stroke-dasharray="6 90" d="M-48 140Q222 156 245 119M-18 240Q222 224 245 261M-37 96H190M-37 284H190"/>
         </g>
         <g class="field-tail" transform="rotate(${tilt} 470 190)">
           <path fill="var(--sim)" fill-opacity=".12" stroke-width="3" d="M970 86C758 86 594 10 412 45C257 75 257 305 412 335C594 370 758 294 970 294"/>
           <path class="trace" d="M970 112C742 112 427 -62 331 190C427 442 742 268 970 268M970 150L567 190L970 230"/>
           <use href="#field-arc" stroke-width="2"/>
+          <use class="field-current" href="#field-arc" stroke="var(--lime)" stroke-width="3" stroke-dasharray="12 180" stroke-linecap="round"/>
           <use href="#field-arc" transform="translate(0 380) scale(1 -1)" opacity=".5"/>
         </g>
         <g transform="translate(470 190) rotate(-15)" stroke="var(--warm)">
@@ -158,7 +162,7 @@ export function renderLiveView(rec, now = Date.now()) {
       ${metric("Dst", current("dst") ? signed(w.dst.value) + " nT" : "—", "Kyoto · " + age("dst"))}
       ${metric("Feed age", status.ageMin == null ? "—" : status.ageMin + " min", current("scales") ? levels : age("scales"))}
     </div>
-    <div class="live-frame-status" role="status" aria-live="polite"><span class="chip ${state}">${state === "live" ? "Live" : state === "partial" ? "Partial" : "Stale"} · ${esc(updated)}</span><span class="src">NOAA SWPC · Kyoto Dst · Illustrative geometry${rec.error ? " · Cached fallback" : ""}</span><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
+    <div class="live-frame-status" role="status" aria-live="polite"><span class="chip ${state}">${state === "live" ? "Live" : state === "partial" ? "Partial" : "Stale"} · ${esc(updated)}</span><span class="src">NOAA SWPC · Kyoto Dst · Illustrative geometry${rec.error ? " · Cached fallback" : ""}</span><button class="live-refresh" type="button" data-live-motion hidden>Pause motion</button><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
   </div>`;
 }
 

@@ -745,14 +745,29 @@ footer p{margin:0 0 8px;max-width:72ch}
 .gate-stage:has(.live-frame-status) .live-card{grid-area:auto;animation:none}
 .gate-stage:has(.live-frame-status) .live-frame{position:relative;inset:auto;width:100%;height:auto;z-index:0}
 .live-frame-fallback picture{display:block;position:relative;height:42svh}
+.field-current,[data-live-motion]{display:none}
 @media (prefers-reduced-motion:no-preference){
-  [data-flow]:not([data-flow="still"]) .wind-stream{animation:wind-pass 3s linear infinite}
-  [data-flow="steady"]:not([data-flow="still"]) .wind-stream{animation-duration:2s}
-  [data-flow="fast"]:not([data-flow="still"]) .wind-stream{animation-duration:1.25s}
+  [data-flow]:not([data-flow="still"]) .wind-stream{animation:wind-pass 2s linear infinite}
+  [data-flow]:not([data-flow="still"]) .field-current{display:inline;animation:field-pass 5s linear infinite}
+  [data-flow]:not([data-flow="still"]) [data-live-motion]:not([hidden]){display:block}
+  [data-flow]:not([data-flow="still"]) .field-tail{transition:transform 1.5s ease-in-out}
+  [data-flow]:not([data-flow="still"]) .polar-band{transition:stroke-width 1.5s ease-in-out}
 }
-@keyframes wind-pass{to{transform:translateX(96px)}}
-@media (update:slow){.live-frame-data .live-svg .wind-stream{animation:none}}
-html.low-capacity .live-frame-data .trace{display:none}
+[data-live-motion]+[data-live-refresh]{margin-left:0}
+.live-frame-status .src{margin-right:auto}
+@keyframes wind-pass{to{stroke-dashoffset:-96}}
+@keyframes field-pass{to{stroke-dashoffset:-192}}
+.live-frame-data[data-paused] .live-svg :is(.wind-stream,.field-current),
+.live-frame-data[data-away] .live-svg :is(.wind-stream,.field-current){animation-play-state:paused}
+.live-frame-data[data-paused] :is(.polar-band,.field-tail){transition:none}
+@media (update:slow){.live-frame-data .live-svg :is(.wind-stream,.field-current){animation:none}.live-frame-data [data-live-motion]:not([hidden]){display:none}}
+html.low-capacity .live-frame-data :is(.trace,.field-current){display:none}
+@media (max-width:640px){
+  .live-frame-data .live-frame-status{display:grid;grid-template-columns:1fr 1fr}
+  .live-frame-status .chip{grid-column:1/-1;justify-self:start}
+  .live-frame-status .live-refresh{margin:0;padding-inline:10px}
+  .live-frame-status .src{grid-column:1/-1;line-height:1.45}
+}
 
 /* Landing: one quiet row of the three marks after the door. No readouts or copy here: those live on each
    project's own page, and the header and footer already carry the names. */

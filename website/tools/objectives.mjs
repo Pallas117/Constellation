@@ -156,6 +156,15 @@ async function auditScene(page, base, width, out) {
   await poll();
   assert.ok(await node.evaluate(el => el.isConnected), "refresh restarted the scene");
   assert.equal(await stream.evaluate(el => el.getAnimations().length), 1);
+  assert.ok(await stream.evaluate(el => Math.abs(el.getAnimations()[0].playbackRate -
+    Math.max(0.5, Math.min(2, Number(el.closest("[data-speed]").dataset.speed) / 450))) < 0.01), "wind speed not applied");
+  const phase = () => stream.evaluate(el => getComputedStyle(el).strokeDashoffset);
+  const before = await phase();
+  await page.waitForFunction(previous => getComputedStyle(document.querySelector(".wind-stream")).strokeDashoffset !== previous, before);
+  await root.locator("[data-live-motion]").click();
+  assert.equal(await stream.evaluate(el => el.getAnimations()[0].playState), "paused");
+  await root.locator("[data-live-motion]").click();
+  assert.equal(await stream.evaluate(el => el.getAnimations()[0].playState), "running");
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await stream.evaluate(el => el.getAnimations().length), 0);
   // Intercept only this isolated browser. Never disrupt production traffic.

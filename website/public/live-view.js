@@ -8,11 +8,39 @@ if (root) {
   let failures = 0;
   let timer;
   let busy = false;
+  let paused = false;
+  const visibility = typeof IntersectionObserver === "function" && new IntersectionObserver(entries => {
+    root.toggleAttribute("data-away", !entries.at(-1).isIntersecting);
+  });
+
+  // Adjust playback without resetting the phase. The SVG remains usable without this API.
+  function tune() {
+    const speed = Number(root.dataset.speed);
+    const rate = Math.max(0.5, Math.min(2, speed / 450));
+    const stream = root.querySelector(".wind-stream");
+    for (const animation of stream?.getAnimations?.() ?? []) animation.updatePlaybackRate?.(rate);
+  }
+  matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", tune);
 
   const bind = () => {
     const refresh = root?.querySelector("[data-live-refresh]");
     if (!refresh || refresh.dataset.bound) return;
     refresh.dataset.bound = "true";
+    if (visibility) {
+      visibility.disconnect();
+      visibility.observe(root);
+    }
+    const motion = root.querySelector("[data-live-motion]");
+    if (motion) {
+      const sync = () => {
+        root.toggleAttribute("data-paused", paused);
+        motion.textContent = paused ? "Play motion" : "Pause motion";
+      };
+      motion.hidden = false;
+      motion.addEventListener("click", () => { paused = !paused; sync(); });
+      sync();
+      tune();
+    }
     refresh.addEventListener("click", () => {
       clearTimeout(timer);
       poll();
@@ -30,6 +58,8 @@ if (root) {
         root.querySelector(selector).setAttribute(attr, next.querySelector(selector).getAttribute(attr));
       }
       root.dataset.flow = next.dataset.flow;
+      root.dataset.speed = next.dataset.speed;
+      tune();
       for (const selector of [".live-telemetry", ".chip", ".live-frame-status .src"]) {
         const node = root.querySelector(selector);
         const update = next.querySelector(selector);

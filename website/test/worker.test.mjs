@@ -383,6 +383,7 @@ const call = async (path, init) => {
 
 test("routes: live pages are filled in and carry the security headers", async () => {
   const home = await call("/");
+  assert.match(home.headers.get("cache-control"), /no-transform/);
   assert.equal(home.status, 200);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(home.headers.get(k), v, k);
   const body = await home.text();
