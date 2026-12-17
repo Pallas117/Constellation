@@ -1,8 +1,8 @@
 # lightbound.space
 
 The Lightbound site: a black-hole landing ("Carry hope, go beyond.") with three doors, Gauss,
-Constellation and Turnstone. It is one Cloudflare Worker with static assets. There is no client-side
-JavaScript, no third-party requests, and no secrets.
+Constellation and Turnstone. It is one Cloudflare Worker with static assets. The landing page has one
+small first-party module for the bounded live SVG refresh; there are no third-party requests or secrets.
 
 **It launches as the public release** (GAU-178, `RELEASE: "public"`): the pages and live feeds, with an email
 route instead of forms. Sign-in, payments and the members' and operators' pages below are built and tested, but
@@ -29,7 +29,7 @@ closed until `RELEASE: "full"`. See "Launch" and "Opening accounts later".
 | `/constellation/time/` | Public time-zone planner. Pick a date and up to 8 zones to see the local hour everywhere, with the hours that suit everyone outlined. A picked hour comes with a calendar file, names each zone's offset and says where it is an unsocial hour (22:00–07:00 local). No data is stored. |
 | `/privacy/` | What is kept, why, for how long, and how to have it deleted. |
 | `/pilot`, `/sales` | Redirects into the Gauss flow (the entry points named in the sales plan), via `public/_redirects`. |
-| `/api/launches`, `/api/launches.ics`, `/api/space-weather`, `/api/health` | JSON, a calendar feed and a health check. |
+| `/api/launches`, `/api/launches.ics`, `/api/space-weather`, `/api/space-weather/view`, `/api/health` | JSON, a calendar feed, the cached live-view fragment and a health check. |
 
 Flow, all in CSS:
 - The header sticks on every page. On the landing page it starts clear over the film and turns solid
@@ -43,9 +43,10 @@ Flow, all in CSS:
 ```
 cron every 1 min ──► worker/feeds.js ──► KV (feed:launches, feed:weather)
                        │  Launch Library 2 (every 30 min)          ▲
-                       │  NOAA SWPC scales, Kp, solar wind         │ read only
+                       │  NOAA SWPC scales, Kp, solar wind, Kyoto Dst │ read only
 visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──────┘
-                        └─ /, /gauss/, /constellation/, /api/* ──► worker/index.js fills the live sections
+                        └─ /, /gauss/, /constellation/, /api/* ──► worker/index.js fills live sections
+                                                                   └─ landing /api/space-weather/view refreshes SVG async
 ```
 
 - **No visitor ever triggers an upstream call.** Pages only read KV. Launch Library 2 allows 15

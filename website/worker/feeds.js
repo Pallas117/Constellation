@@ -31,6 +31,7 @@ export const SOURCES = Object.freeze({
   kp1m: "https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",
   wind: "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
   mag: "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
+  kyoto: "https://services.swpc.noaa.gov/products/kyoto-dst.json",
   news: "https://api.spaceflightnewsapi.net/v4/articles/?limit=12&ordering=-published_at",
   ukri: "https://www.ukri.org/opportunity/feed/",
   uksa: "https://www.gov.uk/government/organisations/uk-space-agency.atom",
@@ -127,6 +128,7 @@ export function normaliseRocketLaunch(json) {
 // after its start; a running estimate older than 15 min has stopped updating.
 const KP_3H_MAX_AGE_MS = FRESHNESS.kp_planetary_3h.maxAgeMin * MIN;
 const KP_1M_MAX_AGE_MS = FRESHNESS.kp_estimated_1m.maxAgeMin * MIN;
+const DST_MAX_AGE_MS = FRESHNESS.dst_kyoto.maxAgeMin * MIN;
 
 /** Newest valid running estimate in planetary_k_index_1m.json, or null. */
 function latestKp1m(rows) {
@@ -172,6 +174,23 @@ function kpHistory(rows, now) {
   return [...byStart.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/** Latest valid Kyoto quicklook Dst. Keep a stale measured value for diagnosis, but never label it live. */
+export function normaliseDst(rows, now = Date.now()) {
+  if (!Array.isArray(rows)) return null;
+  let best = null;
+  for (const row of rows) {
+    const value = num(row?.dst);
+    const at = utc(row?.time_tag);
+    if (value === null || !at) continue;
+    const age = now - Date.parse(at);
+    if (age < 0) continue;
+    if (!best || Date.parse(at) > Date.parse(best.at)) best = { value, at };
+  }
+  if (!best) return null;
+  const ageMin = Math.max(0, Math.round((now - Date.parse(best.at)) / MIN));
+  return { ...best, method: "measured", ageMin, state: now - Date.parse(best.at) <= DST_MAX_AGE_MS ? "live" : "stale" };
+}
+
 /** NOAA's three-day outlook, from the scales file: the highest G level forecast, and the chance (%) of S1+ and R1-R2. */
 function outlook(scales) {
   const pct = (v) => { const n = num(v); return n !== null && n >= 0 && n <= 100 ? n : null; };
@@ -183,7 +202,7 @@ function outlook(scales) {
   });
 }
 
-export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = Date.now()) {
+export function normaliseWeather({ scales, kp, kp1m = null, wind, mag, kyoto = null }, now = Date.now()) {
   const current = scales?.["0"];
   if (!current?.G || !current?.S || !current?.R) throw new Error("NOAA scales: no current entry");
   const level = (o) => {
@@ -191,7 +210,7 @@ export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = D
     return Number.isInteger(n) && n >= 0 && n <= 5 ? n : null;
   };
   const scale = (o) => ({ level: level(o), text: clean(o?.Text, 20) || null });
-  const out = { at: utc(`${current.DateStamp}T${current.TimeStamp}`), G: scale(current.G), S: scale(current.S), R: scale(current.R), kp: null, wind: null };
+  const out = { at: utc(`${current.DateStamp}T${current.TimeStamp}`), G: scale(current.G), S: scale(current.S), R: scale(current.R), kp: null, wind: null, dst: normaliseDst(kyoto, now) };
   const last = Array.isArray(kp) ? kp.at(-1) : null;
   const kpValue = num(Array.isArray(last) ? last[1] : last?.Kp);
   const kpAt = utc(Array.isArray(last) ? last[0] : last?.time_tag);
@@ -417,11 +436,11 @@ const LOADERS = {
   },
   weather: async (f, env, prev, now = Date.now(), timeoutMs = 10_000) => {
     // The storm scales are required; Kp and solar wind are extras that may be missing.
-    const names = ["scales", "kp", "kp1m", "wind", "mag"];
+    const names = ["scales", "kp", "kp1m", "wind", "mag", "kyoto"];
     const got = await Promise.allSettled(names.map((k) => fetchJson(SOURCES[k], f, timeoutMs)));
     if (got[0].status === "rejected") throw got[0].reason;
-    const [scales, kp, kp1m, wind, mag] = got.map((r) => (r.status === "fulfilled" ? r.value : null));
-    return normaliseWeather({ scales, kp, kp1m, wind, mag }, now);
+    const [scales, kp, kp1m, wind, mag, kyoto] = got.map((r) => (r.status === "fulfilled" ? r.value : null));
+    return normaliseWeather({ scales, kp, kp1m, wind, mag, kyoto }, now);
   },
 };
 
@@ -543,9 +562,18 @@ export async function refreshFeeds(env, { fetchImpl = fetch, now = Date.now(), f
 /** live = fresh data; stale = older than staleMin (still shown, labelled); offline = nothing to show. */
 export function feedState(name, rec, now = Date.now()) {
   const fetched = rec?.fetchedAt ? Date.parse(rec.fetchedAt) : NaN;
-  const ageMin = Number.isFinite(fetched) ? Math.round((now - fetched) / MIN) : null;
+  // A successful fetch can still contain an old upstream observation (for example a static NOAA file during an
+  // outage). Weather must be judged by the observation timestamps inside the record, not only by when KV was written.
+  const observed = name === "weather" && rec?.data ? [rec.data.at, rec.data.wind?.at, rec.data.kp?.asOf, rec.data.kp?.at, rec.data.dst?.at]
+    .map((v) => Date.parse(v ?? "")).filter(Number.isFinite).sort((a, b) => b - a)[0] : NaN;
+  // The record cannot be newer than either its write time or its newest observation. Use the older boundary so a
+  // recently written copy of an old upstream file cannot masquerade as current, and an old record cannot hide behind
+  // a future-dated sample.
+  const boundaries = [fetched, observed].filter(Number.isFinite);
+  const basis = boundaries.length ? Math.min(...boundaries) : NaN;
+  const ageMin = Number.isFinite(basis) ? Math.round((now - basis) / MIN) : null;
   const state = !rec?.data ? "offline" : ageMin > FEEDS[name].staleMin ? "stale" : "live";
-  return { state, ageMin, fetchedAt: rec?.fetchedAt ?? null, attemptAt: rec?.attemptAt ?? null, error: rec?.error ?? null };
+  return { state, ageMin, fetchedAt: rec?.fetchedAt ?? null, observedAt: Number.isFinite(observed) ? iso(observed) : null, effectiveAt: Number.isFinite(basis) ? iso(basis) : null, attemptAt: rec?.attemptAt ?? null, error: rec?.error ?? null };
 }
 
 /** Where a launches record's items came from: "ll2" (default) or "rocketlaunch". */

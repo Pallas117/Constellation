@@ -42,10 +42,11 @@ export function countdown(netIso, precision, now) {
 const signed = (v) => (v > 0 ? `+${v}` : v < 0 ? `${MINUS}${Math.abs(v)}` : "0");
 const at = (iso) => (iso ? `${dayMon(new Date(iso))} ${hhmm(new Date(iso))} UTC` : "never");
 
-export function chip({ state, fetchedAt }) {
+export function chip({ state, fetchedAt, observedAt, effectiveAt }) {
   if (state === "offline") return '<span class="chip">Offline</span>';
-  const t = fetchedAt ? new Date(fetchedAt) : null;
-  if (state === "stale") return `<span class="chip stale">Stale · as of ${esc(t ? at(fetchedAt) : "unknown")}</span>`;
+  const displayAt = state === "stale" ? effectiveAt ?? observedAt ?? fetchedAt : fetchedAt;
+  const t = displayAt ? new Date(displayAt) : null;
+  if (state === "stale") return `<span class="chip stale">Stale · as of ${esc(t ? at(displayAt) : "unknown")}</span>`;
   return `<span class="chip live">Live · ${esc(t ? hhmm(t) : "")} UTC</span>`;
 }
 
@@ -78,6 +79,7 @@ function windLine(w) {
   if (w.kp) parts.push(`Kp${NB}${w.kp.value.toFixed(1)}`);
   if (w.wind?.speed !== null && w.wind?.speed !== undefined) parts.push(`solar wind ${Math.round(w.wind.speed)}${NB}km/s`);
   if (w.wind?.bz !== null && w.wind?.bz !== undefined) parts.push(`Bz${NB}${signed(w.wind.bz)}${NB}nT`);
+  if (w.dst?.value !== null && w.dst?.value !== undefined) parts.push(`Dst${NB}${signed(w.dst.value)}${NB}nT${w.dst.state === "stale" ? " · stale" : ""}`);
   return parts.join(" · ");
 }
 
@@ -98,6 +100,70 @@ export function renderGaussNow(rec, now = Date.now()) {
   const w = rec?.data;
   if (!w) return "";
   return `<div class="sky-now"><span class="label">Space weather now</span><span class="door-big">${scaleText(w)}</span><span class="door-line">${esc(windLine(w))}</span>${chip(feedState("weather", rec, now))}<span class="src">Source: NOAA</span></div>`;
+}
+
+/** A bounded, server-rendered live view for the public landing page. The geometry is illustrative; the readouts are NOAA data. */
+export function renderLiveView(rec, now = Date.now()) {
+  const w = rec?.data;
+  if (!w) {
+    return `<div class="live-frame live-frame-fallback" data-live-view><picture><source media="(max-aspect-ratio: 1/1)" srcset="/assets/media/gauss-live-tall.webp" width="750" height="1300"><img src="/assets/media/gauss-live-wide.webp" alt="Gauss live-view fallback: Earth, field lines and radiation belts." width="2000" height="1250" loading="lazy" decoding="async" fetchpriority="low"></picture><div class="live-frame-status" role="status" aria-live="polite"><span class="chip">Offline · fallback frame</span><span class="src">NOAA unavailable · retrying automatically</span><button class="live-refresh" type="button" data-live-refresh>Try again</button></div></div>`;
+  }
+  const status = feedState("weather", rec, now);
+  const level = (key) => w[key]?.level ?? "?";
+  const kp = w.kp?.value == null ? "?" : Number(w.kp.value).toFixed(1);
+  const speed = w.wind?.speed == null ? "?" : `${Math.round(w.wind.speed)} km/s`;
+  const bz = w.wind?.bz == null ? "?" : `${w.wind.bz > 0 ? "+" : ""}${Number(w.wind.bz).toFixed(0)} nT`;
+  const dst = w.dst?.value == null ? "?" : `${w.dst.value > 0 ? "+" : ""}${Number(w.dst.value).toFixed(0)} nT${w.dst.state === "stale" ? " · stale" : ""}`;
+  const updated = (status.state === "stale" ? status.effectiveAt ?? status.fetchedAt : status.fetchedAt) ? at(status.state === "stale" ? status.effectiveAt ?? status.fetchedAt : status.fetchedAt) : "unknown";
+  const age = status.ageMin == null ? "age unknown" : status.ageMin === 0 ? "updated <1 min" : `${status.ageMin} min old`;
+  const kpKind = w.kp?.kind === "estimated-1m" ? "1-minute estimate" : "3-hour planetary";
+  const dstKind = w.dst ? `${w.dst.method === "measured" ? "measured" : w.dst.method} · ${w.dst.state}` : "unavailable";
+  const descriptor = `Illustrative live view with NOAA readings: G${level("G")}, S${level("S")}, R${level("R")}, Kp ${kp}, solar wind ${speed}, Bz ${bz}, Dst ${dst}.`;
+  return `<div class="live-frame live-frame-data" data-live-view>
+    <svg class="live-svg" viewBox="0 0 1200 720" role="img" aria-labelledby="live-view-title live-view-desc">
+      <title id="live-view-title">Gauss live view · ${esc(status.state)}</title>
+      <desc id="live-view-desc">${esc(descriptor)} Geometry is illustrative and not a field model.</desc>
+      <defs>
+        <radialGradient id="live-earth-glow" cx="50%" cy="45%" r="70%"><stop offset="0" stop-color="#0D1010"/><stop offset="1" stop-color="#050505"/></radialGradient>
+        <linearGradient id="live-field-line" x1="0" x2="1"><stop stop-color="#CCFF00" stop-opacity=".12"/><stop offset=".5" stop-color="#F3F0E8" stop-opacity=".72"/><stop offset="1" stop-color="#CCFF00" stop-opacity=".12"/></linearGradient>
+        <marker id="live-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#CCFF00"/></marker>
+      </defs>
+      <rect class="live-sky" width="1200" height="720"/>
+      <g class="live-stars" aria-hidden="true"><circle cx="90" cy="120" r="2"/><circle cx="170" cy="580" r="1"/><circle cx="1030" cy="130" r="1.5"/><circle cx="1110" cy="560" r="2"/><circle cx="820" cy="90" r="1"/><circle cx="390" cy="650" r="1.5"/></g>
+      <g class="live-wind" aria-hidden="true"><path d="M64 270H300M20 360H270M70 450H300" marker-end="url(#live-arrow)"/><text x="64" y="238">SOLAR WIND →</text></g>
+      <g class="live-field" aria-hidden="true">
+        <path d="M360 360C400 150 800 150 840 360C800 570 400 570 360 360Z"/>
+        <path d="M410 360C445 205 755 205 790 360C755 515 445 515 410 360Z"/>
+        <path d="M465 360C490 260 710 260 735 360C710 460 490 460 465 360Z"/>
+        <path d="M520 360C540 305 660 305 680 360C660 415 540 415 520 360Z"/>
+      </g>
+      <g class="live-body" transform="translate(600 360)">
+        <ellipse class="live-belt live-belt-outer" rx="188" ry="94"/>
+        <ellipse class="live-belt live-belt-inner" rx="106" ry="52"/>
+        <circle class="live-earth" r="66"/>
+        <path class="live-aurora" d="M-34 -57C-16 -69 16 -69 34 -57M-34 57C-16 69 16 69 34 57"/>
+        <circle class="live-particle live-particle-p" r="4"><animateMotion dur="3.8s" repeatCount="indefinite" path="M-106 -52C-160 -22 -160 22 -106 52"/></circle>
+        <circle class="live-particle live-particle-e" r="3"><animateMotion dur="5.2s" repeatCount="indefinite" path="M188 94C245 48 245 -48 188 -94"/></circle>
+      </g>
+      <g class="live-readouts">
+        <text class="live-kicker" x="64" y="86">GAUSS LIVE VIEW · NOAA</text>
+        <text class="live-state" x="64" y="130">G${esc(level("G"))} · S${esc(level("S"))} · R${esc(level("R"))}</text>
+        <text class="live-value" x="64" y="600">Kp ${esc(kp)}</text>
+        <text class="live-value" x="230" y="600">WIND ${esc(speed)}</text>
+        <text class="live-value" x="470" y="600">BZ ${esc(bz)}</text>
+        <text class="live-value" x="680" y="600">DST ${esc(dst)}</text>
+        <text class="live-note" x="64" y="646">Illustrative geometry · current values and age shown below</text>
+      </g>
+    </svg>
+    <div class="live-flatpack" aria-hidden="true"><span class="flatpack-label">GAUSS // ANALOGUE LINK</span><span class="flatpack-wind flatpack-wind-a"></span><span class="flatpack-wind flatpack-wind-b"></span><span class="flatpack-orbit flatpack-orbit-a"></span><span class="flatpack-orbit flatpack-orbit-b"></span><span class="flatpack-earth"></span><span class="flatpack-dot flatpack-dot-a"></span><span class="flatpack-dot flatpack-dot-b"></span></div>
+    <div class="live-telemetry" aria-label="Current NOAA space-weather readings">
+      <div class="live-metric"><span class="label">Kp</span><strong>${esc(kp)}</strong><small>${esc(kpKind)}</small></div>
+      <div class="live-metric"><span class="label">Solar wind</span><strong>${esc(speed)}</strong><small>Bz ${esc(bz)}</small></div>
+      <div class="live-metric"><span class="label">Dst</span><strong>${esc(dst)}</strong><small>${esc(dstKind)}</small></div>
+      <div class="live-metric"><span class="label">Feed age</span><strong>${esc(age)}</strong><small>${status.state === "live" ? "within freshness window" : "kept visible and labelled"}</small></div>
+    </div>
+    <div class="live-frame-status" role="status" aria-live="polite"><span class="chip${status.state === "live" ? " live" : status.state === "stale" ? " stale" : ""}">${status.state === "live" ? "Live" : status.state === "stale" ? "Stale" : "Offline"} · ${esc(updated)}</span><span class="src">Source: NOAA Space Weather Prediction Center · Kyoto Dst measured via SWPC</span><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
+  </div>`;
 }
 
 export function renderConstellationDoor(rec, now = Date.now()) {

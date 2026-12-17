@@ -213,17 +213,21 @@ test("Turnstone: mark and name only; nothing says what it does", () => {
 });
 
 // ---- Security ----
-test("security: strict CSP, no scripts, no inline styles or handlers, nothing loaded from elsewhere", () => {
+test("security: strict CSP, first-party live module only, no inline styles or handlers, nothing loaded from elsewhere", () => {
   const meta = (csp) => csp.replace("; frame-ancestors 'none'", "");
   for (const [route, page] of Object.entries(html)) {
-    const csp = meta(route.startsWith("/app/") ? APP_CSP : SECURITY_HEADERS["Content-Security-Policy"]);
+    const headerCsp = route.startsWith("/app/") ? APP_CSP : SECURITY_HEADERS["Content-Security-Policy"];
+    // Only the landing page loads the live module; its other static pages may keep the stricter no-script meta policy.
+    const csp = meta(route === "/" ? headerCsp : headerCsp.replace("script-src 'self'; connect-src 'self'; ", ""));
     assert.ok(page.includes(`http-equiv="Content-Security-Policy" content="${csp}"`), `${route}: meta CSP`);
-    // The only script element allowed is a JSON-LD data block (never executed); it must parse and can't close itself early.
-    const code = page.replace(/<script type="application\/ld\+json">([^<]*)<\/script>/g, (m, json) => (JSON.parse(json), ""));
+    // JSON-LD is inert; the landing page may also load its first-party live-view module.
+    const code = page.replace(/<script type="application\/ld\+json">([^<]*)<\/script>/g, (m, json) => (JSON.parse(json), ""))
+      .replace('<script type="module" src="/live-view.js" defer></script>', "");
     assert.doesNotMatch(code, /<script|\son\w+="|\sstyle=/i, `${route}: script or inline style`);
     for (const [, url] of page.matchAll(/(?:\ssrc|srcset|<link[^>]*\shref)="(https?:[^"]+)"/g))
       assert.match(url, /^https:\/\/lightbound\.space\//, `${route}: third-party resource ${url}`);
   }
+  assert.match(html["/"], /<script type="module" src="\/live-view\.js" defer><\/script>/);
 });
 
 test("security: _headers and the Worker send the same headers", () => {
@@ -246,14 +250,14 @@ test("every link and resource resolves", () => {
   for (const [, anchor] of html["/"].matchAll(/href="\/#([^"]+)"/g)) assert.match(html["/"], new RegExp(`id="${anchor}"`));
 });
 
-test("live-view gate: a labelled pre-rendered frame behind the Argo door, no script, nothing live", () => {
+test("live-view gate: a labelled fallback frame behind the Argo door, no script", () => {
   const home = html["/"];
   const gate = home.match(/<section id="enter" class="live-gate"[\s\S]*?<\/section>/)?.[0] ?? "";
   assert.ok(gate, "the gate follows the descent");
   assert.ok(home.indexOf('id="enter"') > home.indexOf("<!--/descent-->") && home.indexOf('id="enter"') < home.indexOf('id="contact"'));
   for (const f of ["gauss-live-wide.webp", "gauss-live-tall.webp"]) assert.ok(size(`/assets/media/${f}`) < 250_000, `${f} stays small`);
   assert.match(gate, /loading="lazy"/, "never competes with the hero for first paint");
-  assert.match(gate, /a frame from the Gauss live view, not live data/, "a still is never passed off as live");
+  assert.match(gate, /Gauss live-view fallback:/, "a fallback is labelled honestly");
   // One door: the Argo sail on the button. This release ships the public landing alone (ported from #231, which adds
   // the sign-in route): the button plays a recorded storm. No <!--full--> block to strip.
   const sail = '<img class="sail" src="/assets/marks/argo-mark-colour-dark.svg" alt="" width="24" height="24" decoding="async">';
@@ -275,7 +279,7 @@ test("live-view gate: a labelled pre-rendered frame behind the Argo door, no scr
   assert.doesNotMatch(text(gate), /encrypt|quantum|HPKE|Ed25519|RFC ?9173|Nadia|Turnstone/i);
 });
 
-test("landing: you scroll into Gauss: the open view named, the rest veiled, one door; honest, script-free, still without motion", () => {
+test("landing: you scroll into Gauss: the live view named, the rest veiled, one door; honest and script-free", () => {
   // Josh, 18 Nov 2026: "as you scroll you could render the gauss actual to be able to see parts of before you login".
   const home = html["/"];
   const gate = home.match(/<section id="enter" class="live-gate"[\s\S]*?<\/section>/)?.[0] ?? "";
@@ -284,13 +288,13 @@ test("landing: you scroll into Gauss: the open view named, the rest veiled, one 
   assert.ok(open && held && card, "three parts");
   assert.ok(gate.indexOf("gate-open") < gate.indexOf("gate-held") && gate.indexOf("gate-held") < gate.indexOf("live-card"), "reading order: what is open, what is held back, the door");
   // The frame is a real capture of the live view, shown as an image with its size set; nothing is embedded or run.
-  assert.match(gate, /<img src="\/assets\/media\/gauss-live-wide\.webp" alt="A frame from the Gauss live view: [^"]+" width="2000" height="1250" loading="lazy"/);
+  assert.match(gate, /<img src="\/assets\/media\/gauss-live-wide\.webp" alt="Gauss live-view fallback: [^"]+" width="2000" height="1250" loading="lazy"/);
   assert.match(gate, /<source media="\(max-aspect-ratio: 1\/1\)" srcset="\/assets\/media\/gauss-live-tall\.webp" width="750" height="1300">/);
   assert.doesNotMatch(gate, /<script|<iframe|<canvas|<video|<object|<embed/);
   // Before sign-in: the live view's own readings, by name. A still has no numbers, and the page says so.
   assert.deepEqual([...open.matchAll(/<li>([^<]+)<\/li>/g)].map((m) => m[1]), ["Magnetopause", "Solar wind", "IMF Bz", "Kp"]);
   assert.match(open, /<p>The Gauss live view, traced from the solar wind\.<\/p>/);
-  assert.match(open, /<p class="src">A still frame, so the numbers are left out\.<\/p>/);
+  assert.match(open, /<p class="src">Live NOAA readings appear when available;/);
   assert.doesNotMatch(text(open), /\d/, "no readings are shown from a still");
   // Past the sign-in: names only. No invented data behind the veils, no pictures, no links into closed areas.
   assert.deepEqual([...held.matchAll(/<li><span class="label">([^<]+)<\/span><span class="held">Members only<\/span><\/li>/g)].map((m) => m[1]), ["Field model", "Operator console", "Argo Mesh"]);
@@ -318,7 +322,7 @@ test("landing: you scroll into Gauss: the open view named, the rest veiled, one 
     assert.doesNotMatch(kf, /visibility/, `${k}: never hidden from the keyboard or a screen reader`);
   }
   // Veils and plates: surfaces and hairlines, no glow, no blur over what is withheld, no lime.
-  const plates = block.replace(/\n\.live-card\{[^\n]*/, "");
+  const plates = block.slice(block.indexOf("\n.gate-stage::before{")).replace(/\.live-card\{[^}]*\}/g, "");
   assert.doesNotMatch(plates, /box-shadow|text-shadow|blur\(|filter:|--lime|CCFF00/i);
   assert.match(html["/"].match(/<div class="gate-veils"[^>]*>/)[0], /aria-hidden="true"/, "the planes are decoration");
 });
@@ -385,11 +389,22 @@ test("touch: no endless hover animation after a tap, 44 px header targets, reada
   assert.match(css, /\.wrap\{padding-left:max\(clamp\(16px,4vw,40px\),env\(safe-area-inset-left,0px\)\)/);
 });
 
-test("live sections have their markers, with a working static fallback", () => {
+test("live sections have their markers, with a working fallback", () => {
   const has = (route, m) => assert.match(html[route], new RegExp(`<!--live:${m}-->[\\s\\S]*?<!--/live:${m}-->`), `${route} ${m}`);
-  assert.doesNotMatch(html["/"], /<!--live:/, "the landing page has no live sections: its readouts moved to the product pages");
+  has("/", "live-view");
   for (const m of ["launches", "weather", "gauss-door"]) has("/constellation/", m);
   has("/gauss/", "constellation-door");
+});
+
+test("live telemetry rail stays first-party, labelled and manually refreshable", () => {
+  const client = read("live-view.js");
+  assert.match(client, /data-live-refresh/);
+  assert.match(client, /AbortController/);
+  assert.match(client, /clearTimeout\(timer\)/);
+  assert.match(client, /space-weather\/view\?live=\$\{Date\.now\(\)\}/);
+  assert.match(client, /saveData|deviceMemory/);
+  assert.match(read("assets/site.css"), /\.live-refresh\{[^}]*min-height:44px/);
+  assert.match(read("assets/site.css"), /\.live-flatpack/);
 });
 
 // ---- Flow ----
@@ -413,7 +428,7 @@ test("descent: black hole to aurora and Van Allen belts, scroll-driven CSS only,
   assert.match(block, /^<svg class="descent-art" viewBox="-320 -200 640 400" role="img" aria-labelledby="descent-t descent-d">/, "generated by tools/make_descent.py");
   assert.match(block, /<title id="descent-t">[^<]+<\/title><desc id="descent-d">[^<]+<\/desc>/);
   assert.match(block, /href="\/assets\/media\/blackhole-poster\.jpg"/, "reuses the hero poster: no new download");
-  assert.doesNotMatch(home.replace(/<script type="application\/ld\+json">[^<]*<\/script>/, ""), /<script|\son[a-z]+="/i, "no script or inline handlers");
+  assert.doesNotMatch(home.replace(/<script type="application\/ld\+json">[^<]*<\/script>/, "").replace('<script type="module" src="/live-view.js" defer></script>', ""), /<script|\son[a-z]+="/i, "no script or inline handlers");
   assert.equal((home.match(/<li><p class="label">0[1-5] \/ 05<\/p>/g) ?? []).length, 5);
   assert.match(home, /<a href="\/gauss\/">Gauss<\/a> tells their teams which data to trust\./);
   assert.match(home, /A sketch of a dipole field, not a model\./, "labelled a sketch");
@@ -533,6 +548,8 @@ test("GAU-12: leads with Fleet Integration; the replay demo and evidence link ar
   assert.match(text(hero), /mission-data, ground-segment and mission-operations teams/, "buyer named as in the sales plan");
   assert.match(text(hero), /ground-first mission-data assurance and protection layer/, "product statement from the sales plan");
   assert.match(hero, /href="#replay"/);
+  const team = gauss.match(/<section id="team"[\s\S]*?<\/section>/)[0];
+  assert.match(team, /<strong>Taj<\/strong>/, "Taj is listed without inventing a title");
   const replay = gauss.match(/<section id="replay"[\s\S]*?<\/section>/)[0];
   assert.match(text(replay), /Made-up log · measured storm/, "what is made up and what is measured, at the top");
   assert.match(text(replay), /not at the spacecraft/, "where the protons were measured");
@@ -1033,7 +1050,7 @@ test("follow and share add no script, frame, embed, form or third-party resource
   const allowed = /^https:\/\/(lightbound\.space|instagram\.com|lightbounduk\.substack\.com|luma\.com|www\.linkedin\.com|x\.com)\//;
   for (const file of walk(pub).filter((f) => f.endsWith(".html"))) {
     const page = readFileSync(file, "utf8");
-    assert.doesNotMatch(page.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, ""), /<script|<iframe|<embed|<object|<link[^>]+rel="(preconnect|dns-prefetch|prefetch)"/i, file);
+    assert.doesNotMatch(page.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, "").replace('<script type="module" src="/live-view.js" defer></script>', ""), /<script|<iframe|<embed|<object|<link[^>]+rel="(preconnect|dns-prefetch|prefetch)"/i, file);
     for (const [, src] of page.matchAll(/\s(?:src|srcset|poster|action|data)="([^"]+)"/g)) assert.match(src, /^\/(?!\/)/, `${file}: ${src} is not a same-site path`);
     for (const block of [...page.matchAll(/<!--(follow|follow-cta|share)-->([\s\S]*?)<!--\/\1-->/g)].map((m) => m[2])) {
       assert.doesNotMatch(block, /<img|<form|<input|<button|\son\w+=|\sstyle=|\sping=/i, file);

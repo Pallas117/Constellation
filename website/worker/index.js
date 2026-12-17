@@ -17,7 +17,7 @@
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
 import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
-import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
+import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderLiveView, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
 import { renderFunding } from "./opportunities.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
@@ -39,7 +39,7 @@ const applyPage = (kind) => () => ({
 // The feedback card (feedback.js): full release only; a public release leaves the slot empty.
 const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
 const LIVE_PAGES = {
-  "/": () => ({}), // the landing page carries no readouts (they live on /gauss/ and /constellation/); filled for the release blocks
+  "/": () => ({ "live-view": (f, t) => renderLiveView(f.weather, t) }),
   "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "gauss-now": (f, t) => renderGaussNow(f.weather, t), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
   "/gauss/evidence/": () => ({ feedback: feedbackCard("evidence") }),
   "/constellation/": () => ({
@@ -59,19 +59,19 @@ const LIVE_PAGES = {
   "/education/": () => ({ "edu-actions": (f, t, url, env) => renderEduActions(eduMode(isFull(env) ? env : {})),
     "edu-plans": (f, t, url, env) => renderEduPlans(eduMode(isFull(env) ? env : {}), eduStaffLabel(env)) }),
 };
-const NEEDS_FEEDS = new Set(["/gauss/", "/constellation/"]);
+const NEEDS_FEEDS = new Set(["/", "/gauss/", "/constellation/"]);
 const ATTRIBUTION = {
   launches: "Data: The Space Devs Launch Library 2 (thespacedevs.com); when LL2 is unavailable, Data by RocketLaunch.Live (rocketlaunch.live)",
   events: "Events: Constellation on Luma (luma.com/constellation)",
-  weather: "Data: NOAA Space Weather Prediction Center (swpc.noaa.gov)",
+  weather: "Data: NOAA Space Weather Prediction Center (swpc.noaa.gov); Kyoto WDC Dst via NOAA SWPC",
 };
 
 let bootstrapping = false;
 
 async function readAll(env, ctx, request) {
-  // Space weather comes through the edge cache, at most WEATHER_EDGE_TTL_S old (GAU-293); the rest from KV.
+  // The landing shell reads KV without waiting on NOAA; the client refreshes the bounded SVG asynchronously.
   const origin = new URL(request.url).origin;
-  const [launches, weather, events] = await Promise.all([readFeed(env, "launches"), liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
+  const [launches, weather, events] = await Promise.all([readFeed(env, "launches"), new URL(request.url).pathname === "/" ? readFeed(env, "weather") : liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
   // First request after a fresh deploy, before the cron has run: fetch once in the background.
   if ((!launches || !weather) && !bootstrapping) {
     bootstrapping = true;
@@ -175,8 +175,16 @@ async function api(request, url, env, ctx) {
     return handleFeedback(request, env, respond, pageFiller(request, env));
   }
   if (request.method === "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
-  const feeds = await readAll(env, ctx, request);
   const now = Date.now();
+  if (url.pathname === "/api/space-weather/view") {
+    // The live-view client is the public landing page's refresh path. Use the same bounded NOAA request as the
+    // space-weather API, rather than reading KV directly; the Workers Cache API still limits upstream traffic and
+    // the cron copy remains the honest fallback when NOAA is unavailable.
+    const origin = new URL(request.url).origin;
+    const weather = await liveWeather(env, { origin, ctx });
+    return json({ ...feedState("weather", weather, now), via: weather?.via ?? "kv", attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
+  }
+  const feeds = await readAll(env, ctx, request);
   const envelope = (name) => ({ ...feedState(name, feeds[name], now), attribution: ATTRIBUTION[name] });
   switch (url.pathname) {
     case "/api/launches":

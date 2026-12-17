@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'">
 <meta name="theme-color" content="#050505">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Lightbound · Carry hope, go beyond</title>
@@ -71,13 +71,13 @@
 
 <section id="enter" class="live-gate" aria-labelledby="live-h">
   <div class="gate-stage">
-  <picture class="live-frame"><source media="(max-aspect-ratio: 1/1)" srcset="/assets/media/gauss-live-tall.webp" width="750" height="1300"><img src="/assets/media/gauss-live-wide.webp" alt="A frame from the Gauss live view: Earth, its magnetic field lines and its radiation belts." width="2000" height="1250" loading="lazy" decoding="async" fetchpriority="low"></picture>
+  <!--live:live-view--><picture class="live-frame" data-live-view><source media="(max-aspect-ratio: 1/1)" srcset="/assets/media/gauss-live-tall.webp" width="750" height="1300"><img src="/assets/media/gauss-live-wide.webp" alt="Gauss live-view fallback: Earth, field lines and radiation belts." width="2000" height="1250" loading="lazy" decoding="async" fetchpriority="low"></picture><!--/live:live-view-->
   <div class="gate-veils" aria-hidden="true"><i class="gv back l"></i><i class="gv back r"></i><i class="gv l"></i><i class="gv r"></i></div>
   <div class="gate-open">
     <p class="label">Before sign-in</p>
     <p>The Gauss live view, traced from the solar wind.</p>
     <ul class="gate-reads" aria-label="What the live view reads"><li>Magnetopause</li><li>Solar wind</li><li>IMF Bz</li><li>Kp</li></ul>
-    <p class="src">A still frame, so the numbers are left out.</p>
+    <p class="src">Live NOAA readings appear when available; stale or missing data stays labelled.</p>
   </div>
   <div class="gate-held">
     <p class="label">Past the sign-in</p>
@@ -94,7 +94,7 @@
     <p>Argo is Gauss&rsquo;s network agent, and the way in. Included for operators and staff; never sold.</p>
     <p class="hush">What lies past the sign-in is shown to members.</p>
     <p class="actions"><a class="btn argo radiate" href="/gauss/storms/#pick"><img class="sail" src="/assets/marks/argo-mark-colour-dark.svg" alt="" width="24" height="24" decoding="async">Watch a real storm</a></p>
-    <p class="src">Sign-in isn&rsquo;t open yet. Behind this card: a frame from the Gauss live view, not live data.</p>
+    <p class="src">Sign-in isn&rsquo;t open yet. Public view: bounded NOAA readings; member detail remains closed.</p>
   </div>
   </div>
 </section>
@@ -143,5 +143,6 @@
   </div>
   <!--follow--><nav class="follow" aria-label="Follow"><span class="label">Follow</span><a href="https://instagram.com/constellationcosmos" rel="me noopener">Instagram</a><a href="https://lightbounduk.substack.com" rel="me noopener">Essays</a><a href="https://luma.com/constellation" rel="me noopener">Luma</a></nav><!--/follow-->
 </footer>
+<script type="module" src="/live-view.js" defer></script>
 </body>
 </html>
