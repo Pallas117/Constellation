@@ -1,0 +1,6 @@
+{
+  "replay": { "href": "/gauss/replay/", "label": "Replay sample log" },
+  "pack": { "href": "/gauss/replay/#pack", "label": "Evidence pack" },
+  "edge": { "href": "/gauss/replay/#orin", "label": "Jetson example" },
+  "pilot": { "href": "/gauss/apply/?plan=pilot", "label": "Start a paid pilot" }
+}

@@ -28,10 +28,9 @@ const LAYERS = {
 };
 
 const NAV_LINK =
-  'inline-flex h-8 items-center gap-1.5 rounded-md border border-charcoal/70 bg-black/55 px-2.5 text-xs font-medium text-foreground/90 backdrop-blur-md transition-colors hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
-
-// The one way in for a visitor: same smoked glass, a warm-white edge instead of charcoal.
-const SIGN_IN_LINK = NAV_LINK.replace('border-charcoal/70', 'border-foreground/45').replace('text-foreground/90', 'text-foreground');
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black motion-safe:active:scale-95';
+const MENU_LINK = NAV_LINK + ' border-white/20 bg-black/90 text-foreground hover:border-signal hover:text-signal';
+const SIGN_IN_LINK = NAV_LINK + ' border-transparent bg-signal text-black hover:bg-white';
 
 export default function PublicDashboard() {
   useDocumentTitle();
@@ -97,15 +96,15 @@ export default function PublicDashboard() {
           </p>
           <FeedStatus mode={live.mode} ageMin={live.ageMin} />
         </div>
-        <nav aria-label="Main" className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+        <nav aria-label="Main" className="pointer-events-auto flex max-w-[50%] shrink-0 flex-wrap items-center justify-end gap-1.5 md:max-w-none">
           {signedIn && (
-            <Link to="/heliophysics" className={NAV_LINK}>
+            <Link to="/heliophysics" className={MENU_LINK}>
               <Orbit className="h-3.5 w-3.5" aria-hidden="true" />
               Field model
             </Link>
           )}
           {operator && (
-            <Link to="/operator" className={NAV_LINK}>
+            <Link to="/operator" className={MENU_LINK}>
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
               Operator console
             </Link>
@@ -123,12 +122,12 @@ export default function PublicDashboard() {
               Sign in
             </Link>
           )}
-          <Link to="/member" className={NAV_LINK}>
+          <Link to="/member" className={MENU_LINK}>
             <Globe className="h-3.5 w-3.5" aria-hidden="true" />
             Member Hub
           </Link>
           {signedIn && (
-            <Link to="/account/api" className={NAV_LINK}>
+            <Link to="/account/api" className={MENU_LINK}>
               <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
               API keys
             </Link>

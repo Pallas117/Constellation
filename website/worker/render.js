@@ -157,13 +157,18 @@ export function renderLiveView(rec, now = Date.now()) {
       </g>
     </svg>
     <div data-orbit hidden role="group" aria-label="Rotate the magnetosphere with the buttons or arrow keys">
-      <span class="label">3D model · Drag to orbit</span>
+      <span class="label">Drag or use arrow keys</span>
       <button type="button" data-turn="-15" aria-label="Rotate left">←</button>
       <output aria-label="Azimuth and elevation"></output>
       <button type="button" data-turn="15" aria-label="Rotate right">→</button>
+      <button type="button" data-turn="up" aria-label="Tilt up">↑</button>
+      <button type="button" data-turn="down" aria-label="Tilt down">↓</button>
       <button type="button" data-turn="reset">Reset</button>
     </div>
-    <p data-field-detail hidden></p>
+    <div data-field-detail hidden>
+      <div class="field-key"><span>Closed field</span><span>Open field</span><span>Boundary</span></div>
+      <div class="field-estimate"><strong></strong><span></span></div>
+    </div>
     <div class="live-telemetry" aria-label="NOAA and Kyoto readings">
       ${metric("Kp", current("kp") ? w.kp.value.toFixed(1) : "—", (w.kp?.kind === "estimated-1m" ? "Estimate" : "3-hour") + " · " + age("kp"))}
       ${metric("Solar wind at L1", wind, age("wind") + " · Bz " + (current("bz") ? signed(w.wind.bz) + " nT" : age("bz")))}

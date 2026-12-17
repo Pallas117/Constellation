@@ -299,7 +299,16 @@ test("landing: you scroll into Gauss: the live view named, the rest veiled, pilo
   assert.deepEqual([...held.matchAll(/<li><span class="label">([^<]+)<\/span><span class="held">Members only<\/span><\/li>/g)].map((m) => m[1]), ["Operator tools", "Operator console", "Argo Mesh"]);
   assert.equal(held.match(/<li>/g).length, 3);
   assert.doesNotMatch(held, /\d|<img|<a /, "veiled panels carry a name and nothing else");
-  assert.equal(gate.match(/<a /g).length, 3, "pilot, replay and email request");
+  // The static, no-script page must carry the same destinations as the Gauss HUD.
+  const journey = JSON.parse(readFileSync(new URL("../../shared/pilot-journey.json", import.meta.url), "utf8"));
+  for (const { href, label } of Object.values(journey)) {
+    assert.ok(gate.includes(`href="${href}">${label}</a>`), label);
+    const [path, anchor] = href.split("#");
+    if (anchor) assert.ok(html[path].includes(`id="${anchor}"`), href);
+  }
+  assert.match(card, /Synthetic log · measured storm/);
+  assert.match(card, /href="\/gauss\/storms\/#pick"/);
+  assert.match(card, /data-access-request href="mailto:/);
   assert.match(card, /Never send passwords or codes/);
   for (const rx of [/polymorphic/i, /encrypt/i, /crypto/i, /quantum/i, /\bPQC?\b/, /unbreakable/i, /military/i, /compliant/i, /certified/i, /space[- ]qualified/i,
     /passkey|ratchet|ML-DSA|zero[- ]knowledge/i, /secure(ly)?\b/i, /stripe|card details/i, /Turnstone/i, /\bLIVE\b ·/])

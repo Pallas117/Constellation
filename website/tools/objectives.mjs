@@ -163,9 +163,18 @@ async function auditScene(page, base, width, out) {
   await refresh.click({ trial: true });
   assert.equal(await root.locator(".live-metric").count(), 4);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.locator("#enter").screenshot({ path: join(out, "live-" + width + ".png") });
+  // Capture the actual viewport. A tall element screenshot places the fixed header in the middle of the field.
+  await page.locator("#enter").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  await page.screenshot({ path: join(out, "live-" + width + ".png") });
   const path = root.locator(".orbit-closed");
   const initial = await path.getAttribute("d");
+  assert.match(await root.locator(".field-estimate").innerText(), /Estimated at Earth/);
+  const tilt = root.getByRole("button", { name: "Tilt up" });
+  if (width === 375) await tilt.tap();
+  else await tilt.press("ArrowUp");
+  await page.waitForFunction(() => document.querySelector("[data-orbit] output").textContent.includes("19°"));
+  await root.locator('[data-turn="reset"]').click();
+  await page.waitForFunction(d => document.querySelector(".orbit-closed").getAttribute("d") === d, initial);
   const right = root.locator('[data-turn="15"]');
   if (width === 375) await right.tap();
   else await right.press("ArrowRight");
@@ -211,6 +220,7 @@ async function auditScene(page, base, width, out) {
   assert.equal(await root.getAttribute("data-flow"), "still");
   assert.equal(await root.getAttribute("data-model"), null);
   assert.ok(await root.locator(".live-telemetry").isHidden());
+  assert.ok(await root.locator("[data-field-detail]").isHidden());
   assert.match(await root.locator(".chip").innerText(), /offline/i);
   await poll();
   assert.ok(await root.locator(".live-telemetry").isVisible());
@@ -219,7 +229,8 @@ async function auditScene(page, base, width, out) {
   assert.equal(captured.length, 0, "analytics before opt-in");
   const consent = page.locator("[data-usage] button");
   if (await consent.count()) {
-    const act = async trigger => Promise.all([page.waitForResponse("**/api/live-usage"), trigger()]);
+    // A navigation can discard the synthetic response. Check the outgoing request and the intercepted body.
+    const act = async trigger => Promise.all([page.waitForRequest("**/api/live-usage"), trigger()]);
     await act(() => consent.click());
     await act(() => right.click());
     await right.click();
@@ -259,6 +270,16 @@ async function auditPilot(page, base, production) {
     await page.goto(base + "/");
   }
   await page.locator(".jump-live").click();
+  await page.locator(".field-replay").click();
+  await verify("/gauss/replay/");
+  await page.locator("#row-3 summary").click();
+  assert.match(await page.locator("#row-3 .row-proof").innerText(), /No trust record/);
+  await page.locator("#row-4 summary").press("Enter");
+  assert.match(await page.locator("#row-4 .row-proof").innerText(), /GOES-.*UTC/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.locator("#row-4 a").click();
+  assert.equal(new URL(page.url()).hash, "#pack");
+  await page.locator('a[href="/#enter"]').click();
   await page.locator(".field-pilot").click({timeout:10000});
   await verify("/gauss/apply/");
   assert.equal(new URL(page.url()).searchParams.get("plan"), "pilot");
@@ -266,6 +287,16 @@ async function auditPilot(page, base, production) {
   await page.locator('a[href="/gauss/"]:visible').first().click();
   await verify("/gauss/");
   events.push("gauss_viewed");
+  const menu = page.locator(".top nav");
+  for (const button of await menu.locator("a").all()) {
+    const bounds = await button.boundingBox();
+    assert.ok(bounds && bounds.height >= 44 && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width, "menu button clipped");
+  }
+  await page.locator('.subnav a[href="#api"]').click();
+  assert.equal(await page.locator('#api a').first().getAttribute("href"), "/api/space-weather");
+  assert.match(await page.locator('#api a[href^="mailto:"]').getAttribute("href"), /Gauss%20API%20pilot/);
+  await page.locator('.subnav a[href="#connectivity"]').click();
+  assert.match(await page.locator('#connectivity a[href^="mailto:"]').getAttribute("href"), /Connectivity%20pilot/);
   await page.locator('a[href="/gauss/apply/?plan=pilot"]').first().click();
   await verify("/gauss/apply/");
   assert.equal(new URL(page.url()).searchParams.get("plan"), "pilot");

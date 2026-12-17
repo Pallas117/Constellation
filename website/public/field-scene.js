@@ -79,7 +79,8 @@ export function mountField(root) {
   listen(controls, "click", e => {
     const action = e.target.dataset.turn;
     if (action === "reset") rotate(-16, 9);
-    else if (action) rotate(yaw + Number(action), pitch);
+    else if (action === "up" || action === "down") rotate(yaw, pitch + (action === "up" ? 10 : -10));
+    else if (action === "15" || action === "-15") rotate(yaw + Number(action), pitch);
   });
   listen(controls, "keydown", e => {
     const delta = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] }[e.key];
@@ -93,6 +94,7 @@ export function mountField(root) {
     clearTimeout(watchdog);
     controls.hidden = detail.hidden = true;
     delete root.dataset.model;
+    delete root.dataset.arrivalSpeed;
     svg.setAttribute("viewBox", "0 0 960 380");
     desc.textContent = original;
   }
@@ -106,8 +108,8 @@ export function mountField(root) {
   function describe() {
     const a = latest.arriving;
     root.dataset.arrivalSpeed = a.speed;
-    detail.textContent = "Earth arrival " + a.arrivedAt.slice(11, 16) + " UTC · " +
-      Math.round(a.speed) + " km/s · Bz " + a.bz.toFixed(1) + " nT · " +
+    detail.querySelector("strong").textContent = "Estimated at Earth · " + a.arrivedAt.slice(11, 16) + " UTC";
+    detail.querySelector(".field-estimate span").textContent = Math.round(a.speed) + " km/s · Bz " + a.bz.toFixed(1) + " nT · " +
       a.dynamicPressure.toFixed(2) + " nPa · boundary " + model.r0.toFixed(1) + " Rᴇ";
     const wind = paths.wind.getAnimations?.()[0];
     wind?.updatePlaybackRate?.(Math.max(.5, Math.min(2, a.speed / 450)));

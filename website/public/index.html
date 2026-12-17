@@ -74,7 +74,10 @@
   <div class="gate-stage">
   <div class="field-head">
     <div><p class="k">01_ENTER</p><h2 id="live-h">Earth’s magnetic field</h2></div>
-    <a class="btn field-pilot" href="/gauss/apply/?plan=pilot">Start a paid pilot <span aria-hidden="true">↗</span></a>
+    <nav class="field-actions" aria-label="Explore Gauss">
+      <a class="field-replay" href="/gauss/replay/">Replay sample log</a>
+      <a class="btn field-pilot" href="/gauss/apply/?plan=pilot">Start a paid pilot</a>
+    </nav>
   </div>
   <!--live:live-view--><picture class="live-frame" data-live-view><source media="(max-aspect-ratio: 1/1)" srcset="/assets/media/gauss-live-tall.webp" width="750" height="1300"><img src="/assets/media/gauss-live-wide.webp" alt="Gauss live-view fallback: Earth, field lines and radiation belts." width="2000" height="1250" loading="lazy" decoding="async" fetchpriority="low"></picture><!--/live:live-view-->
   <div class="gate-veils" aria-hidden="true"><i class="gv back l"></i><i class="gv back r"></i><i class="gv l"></i><i class="gv r"></i></div>
@@ -93,6 +96,12 @@
     </ul>
   </div>
   <div class="live-card">
+    <nav class="field-samples" aria-label="Replay resources">
+      <span class="label">Synthetic log · measured storm</span>
+      <a href="/gauss/replay/#pack">Evidence pack</a>
+      <a href="/gauss/replay/#orin">Jetson example</a>
+    </nav>
+    <a href="/gauss/#api">Explore the data API</a>
     <a href="/gauss/storms/#pick">Watch a real storm</a>
     <!--live:verified-access--><!--/live:verified-access-->
     <a data-access-request href="mailto:jzwnathan@lightbound.uk?subject=Gauss%20workspace%20access%20request">Request workspace access by email</a>
@@ -113,6 +122,7 @@
       <li><p class="label">Fail-safe</p><h3>Rules it can&rsquo;t break.</h3><p>Certificate checks are never turned off.</p></li>
     </ul>
     <p class="src">Mac today, Linux in a container. Included with Gauss for operators and staff; never sold.</p>
+    <p class="actions"><a class="btn ghost" href="/gauss/#connectivity">Explore an Argo pilot</a></p>
   </div>
 </section>
 
