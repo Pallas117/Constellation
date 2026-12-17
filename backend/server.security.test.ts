@@ -6,6 +6,7 @@ import path from "node:path";
 import { getMigrations } from "better-auth/db/migration";
 import test, { after, before } from "node:test";
 import type { AuthRole } from "./auth.js";
+import { CommerceStore } from "./commerce/store.js";
 import { API_POLICY, type Access } from "./rbac.js";
 
 // Black-box security checks on the real app: the real CyberTiger, session guard, API_POLICY and
@@ -214,4 +215,52 @@ test("sign-in refuses a callback URL on another site (no open redirect) (REQ-SEC
   assert.equal(reply.status, 403, reply.body);
   assert.equal(reply.headers.location, undefined);
   assert.equal(reply.body.includes("evil.example"), false, "the hostile URL is not echoed");
+});
+
+// The /api/v1 key layer and CyberTiger (pre-deploy review of e37f788): a caller holding a real key that is
+// refused for its scope, its plan or its expiry is a customer to fix, not a prober, so those answers must not
+// auto-block the address (that would lock them out of signing in to fix the key). Unknown keys still count.
+// X-Forwarded-For from this loopback peer makes each caller an outside address that CyberTiger can block.
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BLOCK_THRESHOLD = 8; // CyberTiger's default: auth failures from one address in 5 min
+const PAST_THRESHOLD = BLOCK_THRESHOLD + 4;
+const commerce = () => new CommerceStore(process.env.COMMERCE_DB_PATH!);
+const keyCall = (method: string, route: string, key: string, from: string) =>
+  raw(method, `/api/v1${route}`, null, method === "POST" ? "{}" : undefined, { authorization: `Bearer ${key}`, "x-forwarded-for": from });
+
+test("[REQ-SEC-018] a valid API key refused for its scope or route, past the threshold, does not block the address", async () => {
+  const from = "203.0.113.41";
+  const store = commerce();
+  const org = store.createOrg("Scope Co", "pilot");
+  const readOnly = store.createKey(org.id, "ui default", "u", { scopes: ["data:read"], expiresInDays: 30 }).key;
+  for (let i = 0; i < PAST_THRESHOLD; i++) {
+    assert.equal((await keyCall("POST", "/data/trust/records", readOnly, from)).status, 403, `scope denial ${i + 1}`);
+    assert.equal((await keyCall("GET", "/data/not-a-route", readOnly, from)).status, 403, `route denial ${i + 1}`);
+  }
+  const after = await keyCall("GET", "/data/sources/status", readOnly, from);
+  assert.equal(after.status, 200, `the key still works from that address: ${after.body.slice(0, 120)}`);
+  assert.notEqual((await raw("GET", "/api/system/connectivity", null, undefined, { "x-forwarded-for": from })).status, 429, "not blocked elsewhere");
+});
+
+test("[REQ-SEC-018] an expired API key, retried past the threshold, does not block the address", async () => {
+  const from = "203.0.113.42";
+  const store = commerce();
+  const org = store.createOrg("Expired Co", "pilot");
+  const expired = store.createKey(org.id, "old", "u", { scopes: ["data:read"], expiresInDays: 1 }, new Date(Date.now() - 2 * DAY_MS)).key;
+  for (let i = 0; i < PAST_THRESHOLD; i++) assert.equal((await keyCall("GET", "/data/sources/status", expired, from)).status, 401, `expired ${i + 1}`);
+  const fresh = store.createKey(org.id, "new", "u", { scopes: ["data:read"], expiresInDays: 30 }).key;
+  assert.equal((await keyCall("GET", "/data/sources/status", fresh, from)).status, 200, "a new key works from that address");
+});
+
+test("[REQ-SEC-018] unknown, malformed or missing API keys up to the threshold still block the address", async () => {
+  const cases: Array<[string, string]> = [
+    ["203.0.113.43", `gk_0123abcd_${"A".repeat(43)}`], // well-formed, never issued
+    ["203.0.113.44", "not-a-key"],
+    ["203.0.113.45", ""],
+  ];
+  for (const [from, key] of cases) {
+    for (let i = 0; i < BLOCK_THRESHOLD; i++) assert.equal((await keyCall("GET", "/data/sources/status", key, from)).status, 401, `${from} probe ${i + 1}`);
+    const blocked = await raw("GET", "/api/system/connectivity", null, undefined, { "x-forwarded-for": from });
+    assert.equal(blocked.status, 429, `${from} is blocked after repeated invalid keys`);
+  }
 });

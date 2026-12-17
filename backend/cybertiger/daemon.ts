@@ -13,6 +13,7 @@ export type CyberTigerEventType =
   | "auth.failure"
   | "auth.failure_threshold"
   | "auth.session_ended"
+  | "auth.key_denied"
   | "http.error"
   | "ip.blocked"
   | "ip.unblocked";
@@ -70,6 +71,24 @@ export interface CyberTigerRecordResponseInput {
   latencyMs?: number;
   /** This server ended the caller's session (idle sign-out): a 401/403 for it is not an attack and is not counted. */
   sessionEnded?: boolean;
+  /**
+   * The /api/v1 key layer refused a caller that presented a real organisation API key (expired, scope or route
+   * not granted, plan without API access): a customer to fix, not a prober. Logged, not counted. Set only by
+   * the server from `isKeyHolderDenial(res)`, never from anything the client sends.
+   */
+  keyHolderDenied?: boolean;
+}
+
+/** res.locals flag the /api/v1 key layer sets on a refusal of a real key (see keyHolderDenied). */
+const KEY_HOLDER_DENIAL = "cyberTigerKeyHolderDenial";
+
+/** Marks this response as a refusal of a real organisation API key, so CyberTiger logs it without counting it. */
+export function markKeyHolderDenial(res: { locals: Record<string, unknown> }): void {
+  res.locals[KEY_HOLDER_DENIAL] = true;
+}
+
+export function isKeyHolderDenial(res: { locals: Record<string, unknown> }): boolean {
+  return res.locals[KEY_HOLDER_DENIAL] === true;
 }
 
 export interface CyberTigerConfig {
@@ -368,6 +387,19 @@ export class CyberTigerDaemon {
         requestId: input.requestId,
         status: input.status,
         message: "Request with a session this server signed out (idle); not counted as an auth failure",
+      });
+      return;
+    }
+    if ((input.status === 401 || input.status === 403) && input.keyHolderDenied) {
+      this.addEvent({
+        type: "auth.key_denied",
+        severity: "low",
+        ip: input.ip,
+        method: input.method,
+        path,
+        requestId: input.requestId,
+        status: input.status,
+        message: "API key refused (expired, scope, route or plan); the key is real, so not counted as an auth failure",
       });
       return;
     }

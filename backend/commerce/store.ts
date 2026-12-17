@@ -261,6 +261,18 @@ export class CommerceStore {
     return row && org ? { keyId: row.id, org, scopes: readScopes(row.scopes) } : undefined;
   }
 
+  /**
+   * True when `raw` is a key this store issued that has expired (and was not revoked). Only for telling an
+   * expired customer key apart from a guessed one (CyberTiger counts the latter); it grants nothing.
+   */
+  isExpiredKey(raw: string, at = new Date()): boolean {
+    if (!/^gk_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/.test(raw)) return false;
+    return (
+      this.db.prepare("SELECT 1 FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?").get(hash(raw), at.toISOString()) !==
+      undefined
+    );
+  }
+
   // ---- pilot requests (leads from the public landing page) ----
 
   /** The requester's IP is kept only as a hash, for abuse checks. */

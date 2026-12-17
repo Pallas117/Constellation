@@ -85,6 +85,18 @@ test("auth failure threshold auto-blocks IP", () => {
   assert.equal(later.status, 429);
 });
 
+test("[REQ-SEC-018] refusals of a real API key are logged, not counted; the same statuses without the flag still block", () => {
+  const daemon = new CyberTigerDaemon({ authFailureWindowMs: 60_000, authFailureThreshold: 3, autoBlockSeconds: 120, rateLimitMax: 1000, maxEvents: 1000 });
+  const req = mockRequest({ ip: "10.0.0.22", method: "POST", url: "/api/v1/data/trust/records" });
+  const base = { ip: "10.0.0.22", method: "POST", path: "/api/v1/data/trust/records" };
+  for (let i = 0; i < 10; i += 1) daemon.recordResponse({ ...base, requestId: `k-${i}`, status: i % 2 ? 401 : 403, keyHolderDenied: true });
+  assert.equal(daemon.inspectRequest(req).allowed, true, "ten key-holder refusals do not block");
+  assert.equal(daemon.getEvents(1000).filter((e) => e.type === "auth.key_denied").length, 10, "each one is still logged");
+
+  for (let i = 0; i < 3; i += 1) daemon.recordResponse({ ...base, requestId: `p-${i}`, status: 401 });
+  assert.equal(daemon.inspectRequest(req).allowed, false, "unflagged 401s still block");
+});
+
 test("X-Forwarded-For is trusted only from the local proxy, and only its last non-loopback hop", () => {
   const daemon = new CyberTigerDaemon({ rateLimitMax: 1000 });
   // Remote client trying to pick its own address: ignored.
