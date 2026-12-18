@@ -62,6 +62,7 @@ if (choice && crypto.randomUUID && !navigator.globalPrivacyControl && navigator.
     sent.add(action);
     fetch("/api/live-usage", {
       method: "POST", keepalive: true, credentials: "omit", referrerPolicy: "no-referrer",
+      mode: "same-origin", redirect: "error",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action, visit, consent: true }),
     }).catch(() => {});
@@ -83,8 +84,10 @@ if (choice && crypto.randomUUID && !navigator.globalPrivacyControl && navigator.
 let root = document.querySelector("[data-live-view]");
 
 if (root) {
-  let failures = 0;
-  let timer;
+  let failed = false;
+  let timer, expiry;
+  let due = 0;
+  let expires = Infinity;
   let busy = false;
   let paused = false;
   let scene, pending, loading = false;
@@ -148,10 +151,7 @@ if (root) {
       sync();
       tune();
     }
-    refresh.addEventListener("click", () => {
-      clearTimeout(timer);
-      poll();
-    });
+    refresh.addEventListener("click", () => poll());
   };
 
   // Keep the wind animation timeline and keyboard focus through successive measurements.
@@ -179,8 +179,23 @@ if (root) {
     }
   }
 
+  function unverified(label) {
+    clearTimeout(expiry);
+    expires = Infinity;
+    due = 0;
+    fallback();
+    const chip = root.querySelector(".chip");
+    if (!chip || !root.dataset.flow) return;
+    root.dataset.flow = "still";
+    chip.className = "chip stale";
+    chip.textContent = label;
+    root.querySelector(".live-telemetry").hidden = true;
+    root.querySelector(".live-frame-status .src").textContent = "Last frame · readings unverified";
+  }
+
   const poll = async () => {
-    if (busy) return;
+    if (busy || document.hidden) return;
+    clearTimeout(timer);
     busy = true;
     const refresh = root?.querySelector("[data-live-refresh]");
     if (refresh) {
@@ -193,39 +208,64 @@ if (root) {
     try {
       // The timestamp prevents an intermediary from replaying a prior HTML envelope. liveWeather still deduplicates
       // NOAA requests behind the Worker cache, so this is not an upstream request per browser poll.
-      const response = await fetch(`/api/space-weather/view?live=${Date.now()}`, { cache: "no-store", headers: { accept: "application/json", "cache-control": "no-cache" }, signal: controller.signal });
-      if (!response.ok) throw new Error(`view ${response.status}`);
+      const requested = Date.now();
+      const response = await fetch(`/api/space-weather/view?live=${requested}`, {
+        cache: "no-store", credentials: "omit", mode: "same-origin", redirect: "error",
+        headers: { accept: "application/json", "cache-control": "no-cache" }, signal: controller.signal,
+      });
+      if (!response.ok || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type"))) throw new Error("Invalid view response");
       const payload = await response.json();
+      // Include transit time and time asleep, even where performance.now() stops during sleep.
+      const lifetime = payload.validForMs ?? Infinity;
+      const remaining = lifetime - Math.max(Date.now() - requested, performance.now() - start);
+      if (!(remaining > 0)) {
+        unverified("Expired · retrying");
+        failed = true;
+        return;
+      }
       show(payload);
+      clearTimeout(expiry);
+      expires = Date.now() + remaining;
+      if (Number.isFinite(remaining)) expiry = setTimeout(() => {
+        unverified("Expired · refreshing");
+        poll();
+      }, remaining);
       if (payload.field && root.dataset.flow && root.dataset.flow !== "still") {
         pending = { field: payload.field, start };
         project();
       } else fallback();
-      failures = 0;
+      failed = false;
     } catch {
-      fallback();
-      const chip = root.querySelector(".chip");
-      if (chip && root.dataset.flow) {
-        root.dataset.flow = "still";
-        chip.className = "chip stale";
-        chip.textContent = "Offline · retrying";
-        root.querySelector(".live-telemetry").hidden = true;
-        root.querySelector(".live-frame-status .src").textContent = "Last frame · readings unverified";
-      }
-      failures = Math.min(failures + 1, 3);
+      unverified("Offline · retrying");
+      failed = true;
     } finally {
       clearTimeout(timeout);
       busy = false;
       const currentRefresh = root?.querySelector("[data-live-refresh]");
       if (currentRefresh) {
         currentRefresh.disabled = false;
-        currentRefresh.textContent = failures || !root.dataset.flow ? "Try again" : "Refresh";
+        currentRefresh.textContent = failed || !root.dataset.flow ? "Try again" : "Refresh";
       }
       bind();
-      timer = setTimeout(poll, Math.min(60_000, 30_000 * 2 ** failures));
+      const delay = failed ? 60_000 : 30_000;
+      due = Date.now() + delay;
+      if (!document.hidden) timer = setTimeout(poll, delay);
     }
   };
 
+  function resume() {
+    clearTimeout(timer);
+    if (document.hidden || busy) return;
+    const now = Date.now();
+    if (now >= expires || (now >= due && !failed)) {
+      unverified("Checking readings…");
+      poll();
+    } else if (failed) poll();
+    else timer = setTimeout(poll, due - now);
+  }
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("pageshow", event => { if (event.persisted) resume(); });
+  window.addEventListener("online", resume);
   bind();
   poll();
 }

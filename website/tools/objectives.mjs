@@ -112,7 +112,7 @@ export async function checkObjectives(browser, base, production, out) {
     page.setDefaultTimeout(5000);
     try {
       report.field ??= {};
-      report.field[width] = await auditScene(page, base, width, out);
+      report.field[width] = await auditScene(page, base, width, out, production);
       console.log("field", width, report.field[width]);
     } catch (e) {
       checks.scene.push("scene " + width + " " + e.name);
@@ -134,13 +134,18 @@ export async function checkObjectives(browser, base, production, out) {
   return result.failed.length;
 }
 
-async function auditScene(page, base, width, out) {
+async function auditScene(page, base, width, out, production) {
   const errors = [];
   // Intercept before the first navigation. Synthetic consent never reaches the Worker.
   const captured = [];
-  await page.route("**/api/live-usage", route => {
+  await page.route("**/api/live-usage", async route => {
+    const headers = await route.request().allHeaders();
+    if (headers.cookie || headers.referer || headers.authorization) errors.push("unexpected analytics headers");
     captured.push(route.request().postDataJSON());
     return route.fulfill({ status: 204 });
+  });
+  page.on("request", request => {
+    if (new URL(request.url()).origin !== new URL(base).origin) errors.push("external resource");
   });
   page.on("pageerror", () => errors.push("runtime error"));
   page.on("console", m => { if (/content security policy/i.test(m.text())) errors.push("CSP violation"); });
@@ -170,6 +175,10 @@ async function auditScene(page, base, width, out) {
   const path = root.locator(".orbit-closed");
   const initial = await path.getAttribute("d");
   assert.match(await root.locator(".field-estimate").innerText(), /Estimated at Earth/);
+  assert.ok(await root.locator(".field-estimate b").evaluateAll(cells =>
+    cells.length === 4 && cells.every(cell => cell.scrollWidth <= cell.clientWidth &&
+      cell.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(cell).lineHeight)))), "split or clipped field units");
+  assert.match(await root.locator(".live-telemetry").innerText(), /Bz at L1/i);
   const tilt = root.getByRole("button", { name: "Tilt up" });
   if (width === 375) await tilt.tap();
   else await tilt.press("ArrowUp");
@@ -223,7 +232,39 @@ async function auditScene(page, base, width, out) {
   assert.ok(await root.locator(".live-telemetry").isHidden());
   assert.ok(await root.locator("[data-field-detail]").isHidden());
   assert.match(await root.locator(".chip").innerText(), /offline/i);
-  await poll();
+  if (production) await poll();
+  else {
+    await Promise.all([page.waitForResponse(endpoint), page.evaluate(() => window.dispatchEvent(new Event("online")))]);
+    await root.locator("[data-live-refresh]:enabled").waitFor();
+    await root.locator("[data-orbit]").waitFor();
+    // Simulate returning from sleep. No stale values may be visible during the new request.
+    const resumed = page.waitForResponse(endpoint);
+    assert.ok(await root.evaluate(el => {
+      const clock = Date.now;
+      Date.now = () => clock() + 20 * 60_000;
+      try {
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        return !el.dataset.model && el.querySelector(".live-telemetry").hidden && !el.querySelector(".chip.live");
+      } finally { Date.now = clock; }
+    }), "old readings visible on resume");
+    await resumed;
+    await root.locator("[data-live-refresh]:enabled").waitFor();
+    await root.locator("[data-orbit]").waitFor();
+    // An otherwise valid fixture can expire in transit, or arrive with the wrong media type.
+    const fixture = await ready.json();
+    for (const [response, label] of [
+      [{ json: { ...fixture, validForMs: 0 } }, /expired/i],
+      [{ contentType: "text/plain", body: JSON.stringify(fixture) }, /offline/i],
+    ]) {
+      await page.route(endpoint, route => route.fulfill(response), { times: 1 });
+      await poll();
+      assert.match(await root.locator(".chip").innerText(), label);
+      assert.ok(await root.locator(".live-telemetry").isHidden());
+      assert.equal(await root.getAttribute("data-model"), null);
+      await poll();
+      await root.locator("[data-orbit]").waitFor();
+    }
+  }
   assert.ok(await root.locator(".live-telemetry").isVisible());
   assert.equal(await root.locator(".chip.live").count(), 1);
   await root.locator("[data-orbit]").waitFor();
@@ -253,6 +294,22 @@ async function auditScene(page, base, width, out) {
     assert.notEqual(captured[0].visit, captured[2].visit);
     assert.ok(captured.every(c => c.consent && Object.keys(c).length === 3));
     stats.consent = "intercepted";
+  }
+  if (!production) {
+    const signal = width === 375 ? "globalPrivacyControl" : "doNotTrack";
+    // A different document keeps this simulated signal out of the subsequent pilot checks.
+    const privatePage = await page.context().browser().newPage({ viewport: { width, height: 810 } });
+    privatePage.setDefaultTimeout(5000);
+    try {
+      await privatePage.addInitScript(key => Object.defineProperty(navigator, key,
+        { value: key === "doNotTrack" ? "1" : true }), signal);
+      await privatePage.route("**/api/live-usage", route => { errors.push("privacy signal ignored"); return route.abort(); });
+      await Promise.all([privatePage.waitForResponse(endpoint), privatePage.goto(base + "/")]);
+      assert.equal(await privatePage.locator("[data-usage]").count(), 1);
+      assert.ok(await privatePage.locator("[data-usage]").isHidden());
+      assert.equal(await privatePage.evaluate(() => localStorage.length + sessionStorage.length), 0);
+      stats.privacy = signal;
+    } finally { await privatePage.close(); }
   }
   assert.deepEqual(errors, []);
   return stats;

@@ -28,7 +28,7 @@ import { handleWebhook } from "./stripe.js";
 import { withSecurity } from "./headers.js";
 import { usageChoice, usage } from "./usage.js";
 import { fieldAccessEnabled, fieldAccess } from "./field-access.js";
-import { publicField } from "./field.js";
+import { publicField, readingsExpireAt } from "./field.js";
 import { forRelease, isFull } from "./release.js";
 
 const applyPage = (kind) => () => ({
@@ -194,7 +194,10 @@ async function api(request, url, env, ctx) {
     const now = Date.now();
     const weather = weatherAt(raw, now);
     const field = publicField(saved, weather, now);
-    return json({ ...feedState("weather", weather, now), field, sources: weather?.sources, via: weather?.via ?? "kv", attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
+    const validForMs = readingsExpireAt(weather?.sources) - now;
+    return json({ ...feedState("weather", weather, now), field, sources: weather?.sources,
+      validForMs: Number.isFinite(validForMs) ? validForMs : null, via: weather?.via ?? "kv",
+      attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
   }
   const feeds = await readAll(env, ctx, request);
   const now = Date.now();

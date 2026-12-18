@@ -408,7 +408,13 @@ test("live telemetry rail stays first-party, labelled and manually refreshable",
   assert.match(client, /data-live-refresh/);
   assert.match(client, /AbortController/);
   assert.match(client, /clearTimeout\(timer\)/);
-  assert.match(client, /space-weather\/view\?live=\$\{Date\.now\(\)\}/);
+  assert.match(client, /const requested = Date\.now\(\);\s*const response = await fetch\(`\/api\/space-weather\/view\?live=\$\{requested\}/);
+  for (const endpoint of ["live-usage", "space-weather/view"]) {
+    const request = client.split("/api/" + endpoint)[1].split(");")[0];
+    assert.match(request, /mode: "same-origin"/);
+    assert.match(request, /credentials: "omit"/);
+    assert.match(request, /redirect: "error"/);
+  }
   assert.match(client, /saveData|deviceMemory/);
   assert.match(read("assets/site.css"), /\.live-refresh\{[^}]*min-height:44px/);
   assert.match(read("assets/site.css"), /\.live-flatpack/);
@@ -767,6 +773,12 @@ test("brand: all four marks are the refined Design System symbols, unchanged, wi
   assert.equal(read("assets/marks/turnstone-badge-colour-dark-v3.svg"), symbol("turnstone-badge-symbol-colour-dark.svg"));
   assert.equal(read("assets/marks/constellation-mark-colour-dark-v2.svg"), symbol("constellation-symbol-colour-dark.svg"));
   assert.equal(read("assets/marks/constellation-icon-colour-dark-v2.svg"), symbol("constellation-icon-symbol-colour-dark.svg"));
+  // Mark assets have a seven-day browser cache. Update every consumer when the artwork changes.
+  for (const page of [...Object.values(html), read("assets/site.css")]) {
+    for (const [, name, version] of page.matchAll(/marks\/(turnstone-(?:mark|badge)-colour-dark-v3\.svg)(?:\?v=([a-f0-9]+))?/g)) {
+      assert.equal(version, createHash("sha256").update(read("assets/marks/" + name)).digest("hex").slice(0, 10), name);
+    }
+  }
   const ts = read("assets/marks/turnstone-mark-colour-dark-v3.svg");
   assert.ok(ts.includes("#318ada") && ts.includes("#f0782a"), "earth-blue feathers and tide, signal-orange legs");
   const cn = read("assets/marks/constellation-mark-colour-dark-v2.svg");
@@ -792,7 +804,7 @@ test("brand: Constellation pages are navy and gold, carry the motto and values, 
 test("brand: Turnstone page shows the v6 mark, wordmark and tagline, and still nothing about what it does", () => {
   const page = html["/turnstone/"];
   assert.match(page, /<body class="page brand-turnstone">/);
-  assert.match(page, /<link rel="icon" href="\/assets\/marks\/turnstone-badge-colour-dark-v3\.svg"/);
+  assert.match(page, /<link rel="icon" href="\/assets\/marks\/turnstone-badge-colour-dark-v3\.svg\?v=[0-9a-f]{10}"/);
   assert.match(text(page), /TURNSTONE A Lightbound company/);
   assert.match(text(page), /TURNING TIDES/);
   assert.match(read("assets/site.css"), /\.brand-turnstone\{--accent:#F0782A;--accent2:#318ADA;/);

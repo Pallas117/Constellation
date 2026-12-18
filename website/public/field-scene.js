@@ -109,8 +109,20 @@ export function mountField(root) {
     const a = latest.arriving;
     root.dataset.arrivalSpeed = a.speed;
     detail.querySelector("strong").textContent = "Estimated at Earth · " + a.arrivedAt.slice(11, 16) + " UTC";
-    detail.querySelector(".field-estimate span").textContent = Math.round(a.speed) + " km/s · Bz " + a.bz.toFixed(1) + " nT · " +
-      a.dynamicPressure.toFixed(2) + " nPa · boundary " + model.r0.toFixed(1) + " Rᴇ";
+    const strip = detail.querySelector(".field-estimate > span");
+    const values = [
+      ["Wind", Math.round(a.speed) + " km/s"], ["Bz", a.bz.toFixed(1) + " nT"],
+      ["Pressure", a.dynamicPressure.toFixed(2) + " nPa"], ["Boundary", model.r0.toFixed(1) + " Rᴇ"],
+    ];
+    for (const [i, [label, value]] of values.entries()) {
+      if (!strip.children[i]) {
+        const cell = document.createElement("span");
+        cell.append(label, document.createElement("b"));
+        strip.append(cell);
+      }
+      const reading = strip.children[i].lastElementChild;
+      if (reading.textContent !== value) reading.textContent = value;
+    }
     const wind = paths.wind.getAnimations?.()[0];
     wind?.updatePlaybackRate?.(Math.max(.5, Math.min(2, a.speed / 450)));
   }

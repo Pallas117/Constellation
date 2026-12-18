@@ -16,6 +16,12 @@ export function modelInputs(wind, mag, now) {
   return { l1: { ...l1, etaEarth: new Date(last.t + travelSeconds(last) * 1000).toISOString() }, arriving };
 }
 
+// Send remaining lifetimes so browser clock skew cannot extend a source's policy.
+export function readingsExpireAt(sources) {
+  return Math.min(...Object.values(sources ?? {}).filter(s => s.state === "live")
+    .map(s => Date.parse(s.observedAt) + s.maxAgeMin * 60_000));
+}
+
 // KV refreshes independently of the summary feed. Expiry applies even after cache hits.
 export function publicField(record, weather, now) {
   const input = record?.data?.field;
@@ -26,9 +32,7 @@ export function publicField(record, weather, now) {
   const { by, bz, dynamicPressure: pdyn, speed, density } = input.arriving;
   if (![by, bz, pdyn, speed, density].every(Number.isFinite) || pdyn <= 0 || speed <= 0 || density <= 0) return null;
   const kp = weather.sources.kp.state === "live" ? weather.data.kp.value : null;
-  const expire = source => Date.parse(source.observedAt) + source.maxAgeMin * 60_000;
-  const expiresAt = Math.min(Math.min(...times) + lifetime, ...Object.values(weather.sources)
-    .filter(source => source.state === "live").map(expire));
+  const expiresAt = Math.min(Math.min(...times) + lifetime, readingsExpireAt(weather.sources));
   if (!(expiresAt > now)) return null;
   return { ...input, drivers: { by, bz, pdyn, kp }, expiresAt, validForMs: expiresAt - now };
 }

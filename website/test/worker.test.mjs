@@ -346,7 +346,11 @@ test("landing live view: live, stale and offline states are explicit", () => {
   const now = RECORDED_AT;
   const weather = { data: normaliseWeather({ scales: fixture("scales"), kp: fixture("kp"), wind: fixture("wind"), mag: fixture("mag"), kyoto: fixture("kyoto") }, now), fetchedAt: new Date(now).toISOString() };
   assert.match(renderLiveView(weather, now), /<svg class="live-svg"[\s\S]*GAUSS LIVE VIEW · NOAA[\s\S]*class="chip live">Live/);
-  assert.match(renderLiveView(weather, now), /class="live-telemetry"[\s\S]*Kp[\s\S]*Solar wind[\s\S]*Dst[\s\S]*Feed age/);
+  const wind = { ...weather.data.wind, at: new Date(now - 2 * MIN).toISOString(), bzAt: new Date(now - 9 * MIN).toISOString() };
+  const render = () => renderLiveView({ ...weather, data: { ...weather.data, wind } }, now);
+  assert.match(render(), /class="live-telemetry"[\s\S]*Kp[\s\S]*Solar wind.*NOAA · 2 min\D*Bz at L1.*NOAA · 9 min[\s\S]*Dst[\s\S]*NOAA scales/);
+  wind.bzAt = new Date(now - 16 * MIN).toISOString();
+  assert.match(render(), /Bz at L1<\/span><strong>—<\/strong><small>NOAA · 16 min · stale/);
   assert.match(renderLiveView(weather, now), /data-live-refresh>Refresh/);
   assert.match(renderLiveView(weather, now + 3 * 60 * MIN), /class="chip stale">Stale/);
   assert.match(renderLiveView(null, now), /class="chip">Offline · fallback frame[\s\S]*NOAA unavailable · retrying automatically[\s\S]*data-live-refresh>Try again/);
@@ -475,6 +479,7 @@ test("routes: API, calendar, health, errors", async () => {
   assert.equal(view.headers.get("cache-control"), "no-store");
   assert.equal(viewBody.data.dst.method, "measured");
   assert.equal(viewBody.sources.dst.state, "live");
+  assert.ok(viewBody.validForMs > 0 && viewBody.validForMs <= viewBody.sources.wind.maxAgeMin * MIN);
   assert.match(viewBody.html, /data-live-view[\s\S]*live-telemetry[\s\S]*Dst<\/span><strong>−8 nT[\s\S]*data-live-refresh/);
   const ics = await call("/api/launches.ics");
   assert.match(ics.headers.get("content-type"), /^text\/calendar/);

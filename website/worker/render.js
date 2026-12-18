@@ -171,9 +171,10 @@ export function renderLiveView(rec, now = Date.now()) {
     </div>
     <div class="live-telemetry" aria-label="NOAA and Kyoto readings">
       ${metric("Kp", current("kp") ? w.kp.value.toFixed(1) : "—", (w.kp?.kind === "estimated-1m" ? "Estimate" : "3-hour") + " · " + age("kp"))}
-      ${metric("Solar wind at L1", wind, age("wind") + " · Bz " + (current("bz") ? signed(w.wind.bz) + " nT" : age("bz")))}
+      ${metric("Solar wind at L1", wind, "NOAA · " + age("wind"))}
+      ${metric("Bz at L1", current("bz") ? signed(w.wind.bz) + " nT" : "—", "NOAA · " + age("bz"))}
       ${metric("Dst", current("dst") ? signed(w.dst.value) + " nT" : "—", "Kyoto · " + age("dst"))}
-      ${metric("Feed age", status.ageMin == null ? "—" : status.ageMin + " min", current("scales") ? levels : age("scales"))}
+      <div class="live-scales"><span>NOAA scales</span><strong>${current("scales") ? esc(levels) : "—"}</strong><span>${age("scales")}</span></div>
     </div>
     <div class="live-frame-status" role="status" aria-live="polite"><span class="chip ${state}">${state === "live" ? "Live" : state === "partial" ? "Partial" : "Stale"} · ${esc(updated)}</span><span class="src">NOAA SWPC · Kyoto Dst<span class="geometry-label"> · Illustrative geometry</span>${rec.error ? " · Cached fallback" : ""}</span><button class="live-refresh" type="button" data-live-motion hidden>Pause motion</button><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
   </div>`;
