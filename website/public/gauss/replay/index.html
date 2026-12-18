@@ -65,15 +65,16 @@
 
 <section id="rows" aria-labelledby="rows-h">
   <div class="wrap">
-    <h2 id="rows-h">Same log. Different sky.</h2>
+    <h2 id="rows-h">Which detections need review?</h2>
+    <p class="note">Open a row to see why. Compare the cloud detections in rows 2 and 4.</p>
     <!--replay:rows--><ol class="run">
-      <li><span class="t">1</span><b>02:10:00Z</b><span class="what">&ldquo;clear&rdquo; 0.94</span><span class="env">S1 · 42 pfu</span><span class="st nominal">Consistent</span></li>
-      <li><span class="t">2</span><b>03:00:00Z</b><span class="what">&ldquo;cloud&rdquo; 0.81</span><span class="env">S1 · 42 pfu</span><span class="st nominal">Consistent</span></li>
-      <li class="back"><span class="t">3</span><b>03:00:00Z</b><span class="what">&ldquo;cloud&rdquo; 0.81</span><span class="env">Same as row 2</span><span class="st blocked">Sent back</span></li>
-      <li><span class="t">4</span><b>04:50:30Z</b><span class="what">&ldquo;cloud&rdquo; 0.88</span><span class="env">S2 · 109 pfu</span><span class="st degraded">Degraded</span></li>
-      <li class="back"><span class="t">5</span><b>05:00:00</b><span class="what">&ldquo;cloud&rdquo; 0.80</span><span class="env">No time zone</span><span class="st blocked">Sent back</span></li>
-      <li><span class="t">6</span><b>05:10:00Z</b><span class="what">&ldquo;vessel&rdquo; 0.91</span><span class="env">S2 · 122 pfu</span><span class="st degraded">Degraded</span></li>
-      <li><span class="t">7</span><b>05:20:00Z</b><span class="what">&ldquo;vessel&rdquo; 0.77</span><span class="env">S2 · 139 pfu</span><span class="st degraded">Degraded</span></li>
+      <li><details class="replay-row" id="row-1"><summary><span class="t">1</span><b>02:10:00Z</b><span class="what">&ldquo;clear&rdquo; 0.94</span><span class="env">S1 · 42 pfu</span><span class="st nominal">Consistent</span></summary><div class="row-proof"><b>cloudmask-v3.2</b><p>Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged</p><p>GOES-18 integral protons · 02:05 UTC · 300 s old at inference</p><a href="#pack">Evidence pack</a> <code>tr_98721adfeadf9f1a90ff</code></div></details></li>
+      <li><details class="replay-row" id="row-2"><summary><span class="t">2</span><b>03:00:00Z</b><span class="what">&ldquo;cloud&rdquo; 0.81</span><span class="env">S1 · 42 pfu</span><span class="st nominal">Consistent</span></summary><div class="row-proof"><b>cloudmask-v3.2</b><p>Radiation S1 and geomagnetic G0, below the policy thresholds (S2, G3); required inputs current and unflagged</p><p>GOES-18 integral protons · 02:55 UTC · 300 s old at inference</p><a href="#pack">Evidence pack</a> <code>tr_b9f4a5a0270861fa3ee7</code></div></details></li>
+      <li class="back"><details class="replay-row" id="row-3"><summary><span class="t">3</span><b>03:00:00Z</b><span class="what">&ldquo;cloud&rdquo; 0.81</span><span class="env">Same as row 2</span><span class="st blocked">Sent back</span></summary><div class="row-proof"><b>cloudmask-v3.2</b><p>Remove the duplicate before replaying this log. No trust record was issued.</p></div></details></li>
+      <li><details class="replay-row" id="row-4"><summary><span class="t">4</span><b>04:50:30Z</b><span class="what">&ldquo;cloud&rdquo; 0.88</span><span class="env">S2 · 109 pfu</span><span class="st degraded">Degraded</span></summary><div class="row-proof"><b>cloudmask-v3.2</b><p>Radiation storm S2 at geostationary orbit when the inference ran</p><p>GOES-18 integral protons · 04:45 UTC · 330 s old at inference</p><a href="#pack">Evidence pack</a> <code>tr_ced2849f1654150cb146</code></div></details></li>
+      <li class="back"><details class="replay-row" id="row-5"><summary><span class="t">5</span><b>05:00:00</b><span class="what">&ldquo;cloud&rdquo; 0.80</span><span class="env">No time zone</span><span class="st blocked">Sent back</span></summary><div class="row-proof"><b>cloudmask-v3.2</b><p>Confirm the time zone before replaying this detection. No trust record was issued.</p></div></details></li>
+      <li><details class="replay-row" id="row-6"><summary><span class="t">6</span><b>05:10:00Z</b><span class="what">&ldquo;vessel&rdquo; 0.91</span><span class="env">S2 · 122 pfu</span><span class="st degraded">Degraded</span></summary><div class="row-proof"><b>ship-detect-v1.4</b><p>Radiation storm S2 at geostationary orbit when the inference ran</p><p>GOES-18 integral protons · 05:05 UTC · 300 s old at inference</p><a href="#pack">Evidence pack</a> <code>tr_ee29c449ce3069e47e43</code></div></details></li>
+      <li><details class="replay-row" id="row-7"><summary><span class="t">7</span><b>05:20:00Z</b><span class="what">&ldquo;vessel&rdquo; 0.77</span><span class="env">S2 · 139 pfu</span><span class="st degraded">Degraded</span></summary><div class="row-proof"><b>ship-detect-v1.4</b><p>Radiation storm S2 at geostationary orbit when the inference ran</p><p>GOES-18 integral protons · 05:15 UTC · 300 s old at inference</p><a href="#pack">Evidence pack</a> <code>tr_748ae0aa10503339045e</code></div></details></li>
     </ol><!--/replay:rows-->
     <p class="note"><strong>Degraded means look again, not wrong.</strong> It is about the conditions, and every state is screening evidence. South Atlantic Anomaly: not checked in this run.</p>
   </div>
@@ -101,7 +102,7 @@
 
 <section id="pack" aria-labelledby="pack-h">
   <div class="wrap">
-    <h2 id="pack-h">Take it away and check it.</h2>
+    <h2 id="pack-h">Check the sample evidence pack.</h2>
     <p class="actions"><a class="btn" href="/gauss/replay/pack/sample-evidence-pack.pdf" download>Evidence pack (PDF)</a> <a class="btn ghost" href="/gauss/replay/pack/sample-evidence-pack.json" download>Pack (JSON)</a> <a class="btn ghost" href="/gauss/sample-inference-log.csv" download>The log (CSV)</a></p>
     <p class="note">This sample is not signed. A pilot&rsquo;s pack is, and you check it offline.</p>
     <details class="log-needs"><summary>Full hashes</summary>
@@ -127,7 +128,7 @@
   <div class="wrap">
     <h2 id="next-h">Next: your own log.</h2>
     <p class="lead">Gauss doesn&rsquo;t say whether an answer was right, or measure your hardware. It shows which answers to check, and your operators decide.</p>
-    <p class="actions"><a class="btn" href="/gauss/apply/?plan=pilot">Start with a pilot</a> <a class="btn ghost" href="/gauss/#how">What a log needs</a></p>
+    <p class="actions"><a class="btn" href="/gauss/apply/?plan=pilot">Start with a pilot</a> <a class="btn ghost" href="/gauss/#how">What a log needs</a> <a class="btn ghost" href="/#enter">Back to the live view</a></p>
   </div>
 </section>
 </main>

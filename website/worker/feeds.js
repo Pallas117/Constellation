@@ -10,6 +10,7 @@
 // For the public funding list on /constellation/, ranked for members in /app/: UKRI's funding opportunities (RSS) and the UK Space Agency's GOV.UK feed (Atom), plus the programmes in the Gauss
 // Funding Tracker, read from the one tab published as CSV (PROGRAMMES_CSV_URL, a secret). Only titles, dates,
 // short summaries and official links are kept, never article text.
+import { modelInputs } from "./field.js";
 import { readCapped } from "./body.js";
 import { isFull } from "./release.js";
 import FRESHNESS from "../../shared/policy/freshness.json" with { type: "json" };
@@ -29,8 +30,11 @@ export const SOURCES = Object.freeze({
   kp: "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",
   // The running estimate for the current 3-hour interval, one row a minute (GAU-293: Kp's "as of" time).
   kp1m: "https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",
+  rtswWind: "https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json",
+  rtswMag: "https://services.swpc.noaa.gov/json/rtsw/rtsw_mag_1m.json",
   wind: "https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json",
   mag: "https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json",
+  kyoto: "https://services.swpc.noaa.gov/products/kyoto-dst.json",
   news: "https://api.spaceflightnewsapi.net/v4/articles/?limit=12&ordering=-published_at",
   ukri: "https://www.ukri.org/opportunity/feed/",
   uksa: "https://www.gov.uk/government/organisations/uk-space-agency.atom",
@@ -127,6 +131,7 @@ export function normaliseRocketLaunch(json) {
 // after its start; a running estimate older than 15 min has stopped updating.
 const KP_3H_MAX_AGE_MS = FRESHNESS.kp_planetary_3h.maxAgeMin * MIN;
 const KP_1M_MAX_AGE_MS = FRESHNESS.kp_estimated_1m.maxAgeMin * MIN;
+const DST_MAX_AGE_MS = FRESHNESS.dst_kyoto.maxAgeMin * MIN;
 
 /** Newest valid running estimate in planetary_k_index_1m.json, or null. */
 function latestKp1m(rows) {
@@ -147,8 +152,8 @@ function latestKp1m(rows) {
  * newest running-estimate minute while that estimate is updating, so a current Kp isn't read as 3 h old (GAU-293).
  */
 export function pickKp(completed, estimate, now) {
-  const recent = completed && now - Date.parse(completed.at) <= KP_3H_MAX_AGE_MS ? completed : null;
-  const updating = estimate && now - Date.parse(estimate.at) <= KP_1M_MAX_AGE_MS ? estimate : null;
+  const recent = completed && Date.parse(completed.at) <= now && now - Date.parse(completed.at) <= KP_3H_MAX_AGE_MS ? completed : null;
+  const updating = estimate && Date.parse(estimate.at) <= now && now - Date.parse(estimate.at) <= KP_1M_MAX_AGE_MS ? estimate : null;
   const asOf = updating?.at ?? null;
   if (!estimate) return completed ? { ...completed, kind: "planetary-3h", asOf: null } : null;
   if (!recent) return { ...estimate, kind: "estimated-1m", asOf };
@@ -172,6 +177,23 @@ function kpHistory(rows, now) {
   return [...byStart.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/** Latest valid Kyoto quicklook Dst. Keep a stale measured value for diagnosis, but never label it live. */
+export function normaliseDst(rows, now = Date.now()) {
+  if (!Array.isArray(rows)) return null;
+  let best = null;
+  for (const row of rows) {
+    const value = num(row?.dst);
+    const at = utc(row?.time_tag);
+    if (value === null || !at) continue;
+    const age = now - Date.parse(at);
+    if (age < 0) continue;
+    if (!best || Date.parse(at) > Date.parse(best.at)) best = { value, at };
+  }
+  if (!best) return null;
+  const ageMin = Math.max(0, Math.round((now - Date.parse(best.at)) / MIN));
+  return { ...best, method: "measured", ageMin, state: now - Date.parse(best.at) <= DST_MAX_AGE_MS ? "live" : "stale" };
+}
+
 /** NOAA's three-day outlook, from the scales file: the highest G level forecast, and the chance (%) of S1+ and R1-R2. */
 function outlook(scales) {
   const pct = (v) => { const n = num(v); return n !== null && n >= 0 && n <= 100 ? n : null; };
@@ -183,7 +205,7 @@ function outlook(scales) {
   });
 }
 
-export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = Date.now()) {
+export function normaliseWeather({ scales, kp, kp1m = null, wind, mag, kyoto = null }, now = Date.now()) {
   const current = scales?.["0"];
   if (!current?.G || !current?.S || !current?.R) throw new Error("NOAA scales: no current entry");
   const level = (o) => {
@@ -191,7 +213,7 @@ export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = D
     return Number.isInteger(n) && n >= 0 && n <= 5 ? n : null;
   };
   const scale = (o) => ({ level: level(o), text: clean(o?.Text, 20) || null });
-  const out = { at: utc(`${current.DateStamp}T${current.TimeStamp}`), G: scale(current.G), S: scale(current.S), R: scale(current.R), kp: null, wind: null };
+  const out = { at: utc(`${current.DateStamp}T${current.TimeStamp}`), G: scale(current.G), S: scale(current.S), R: scale(current.R), kp: null, wind: null, dst: normaliseDst(kyoto, now) };
   const last = Array.isArray(kp) ? kp.at(-1) : null;
   const kpValue = num(Array.isArray(last) ? last[1] : last?.Kp);
   const kpAt = utc(Array.isArray(last) ? last[0] : last?.time_tag);
@@ -201,7 +223,7 @@ export function normaliseWeather({ scales, kp, kp1m = null, wind, mag }, now = D
   const m = Array.isArray(mag) ? mag[0] : null;
   const speed = num(w?.proton_speed);
   const bz = num(m?.bz_gsm);
-  if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag ?? m?.time_tag) };
+  if (speed !== null || bz !== null) out.wind = { speed, bz, bt: num(m?.bt), at: utc(w?.time_tag), bzAt: utc(m?.time_tag) };
   out.kpHistory = kpHistory(kp, now);
   out.outlook = outlook(scales);
   return out;
@@ -387,7 +409,8 @@ async function fetchText(url, fetchImpl, timeoutMs = 10_000, accept = "text/cale
   if (auth) init.redirect = "manual";
   const res = await fetchImpl(url, init);
   if (!res.ok) throw new Error(`${new URL(url).host} HTTP ${res.status}`);
-  const text = await readCapped(res, MAX_FEED_BYTES);
+  const series = url === SOURCES.rtswWind || url === SOURCES.rtswMag;
+  const text = await readCapped(res, series ? 4 * 1024 * 1024 : MAX_FEED_BYTES);
   if (text === null) throw new Error(`${new URL(url).host} response too large`);
   return text;
 }
@@ -417,11 +440,11 @@ const LOADERS = {
   },
   weather: async (f, env, prev, now = Date.now(), timeoutMs = 10_000) => {
     // The storm scales are required; Kp and solar wind are extras that may be missing.
-    const names = ["scales", "kp", "kp1m", "wind", "mag"];
+    const names = ["scales", "kp", "kp1m", "wind", "mag", "kyoto"];
     const got = await Promise.allSettled(names.map((k) => fetchJson(SOURCES[k], f, timeoutMs)));
     if (got[0].status === "rejected") throw got[0].reason;
-    const [scales, kp, kp1m, wind, mag] = got.map((r) => (r.status === "fulfilled" ? r.value : null));
-    return normaliseWeather({ scales, kp, kp1m, wind, mag }, now);
+    const [scales, kp, kp1m, wind, mag, kyoto] = got.map((r) => (r.status === "fulfilled" ? r.value : null));
+    return normaliseWeather({ scales, kp, kp1m, wind, mag, kyoto }, now);
   },
 };
 
@@ -528,7 +551,12 @@ export async function refreshFeeds(env, { fetchImpl = fetch, now = Date.now(), f
       continue;
     }
     try {
+      // Only the scheduled refresh downloads RTSW. Never block an edge view on the history.
+      const history = name === "weather" && Promise.all([SOURCES.rtswWind, SOURCES.rtswMag]
+        .map(url => fetchJson(url, fetchImpl)))
+        .then(([wind, mag]) => modelInputs(wind, mag, now)).catch(() => null);
       const data = await LOADERS[name](fetchImpl, env, prev?.data ?? null, now);
+      if (history) data.field = await history;
       await env.LIVE.put(feed.key, JSON.stringify({ data, fetchedAt: iso(now), attemptAt: iso(now), error: null }));
       results[name] = "updated";
     } catch (err) {
@@ -541,11 +569,49 @@ export async function refreshFeeds(env, { fetchImpl = fetch, now = Date.now(), f
 }
 
 /** live = fresh data; stale = older than staleMin (still shown, labelled); offline = nothing to show. */
+// GAU-212 / GAU-353. Re-evaluate each clock on every read, including memo and KV hits.
+// Kp.asOf dates the comparison with an estimate, not the selected observation.
+export function weatherSources(w, now = Date.now()) {
+  const measure = (value, at, policy) => {
+    const age = now - Date.parse(at ?? "");
+    const valid = Number.isFinite(value) && Number.isFinite(age) && age >= 0;
+    const maxAgeMin = FRESHNESS[policy].maxAgeMin;
+    return { observedAt: at ?? null, ageMin: valid ? Math.round(age / MIN) : null, maxAgeMin,
+      state: !valid ? "offline" : age > maxAgeMin * MIN ? "stale" : "live" };
+  };
+  return {
+    scales: measure(["G", "S", "R"].every(k => Number.isInteger(w?.[k]?.level)) ? 1 : null, w?.at, "noaa_scales"),
+    wind: measure(w?.wind?.speed > 0 ? w.wind.speed : null, w?.wind?.at, "l1_solar_wind"),
+    bz: measure(w?.wind?.bz, w?.wind?.bzAt, "l1_solar_wind"),
+    kp: measure(["estimated-1m", "planetary-3h"].includes(w?.kp?.kind) && w.kp.value >= 0 && w.kp.value <= 9 ? w.kp.value : null,
+      w?.kp?.at, w?.kp?.kind === "estimated-1m" ? "kp_estimated_1m" : "kp_planetary_3h"),
+    dst: measure(w?.dst?.method === "measured" ? w.dst.value : null, w?.dst?.at, "dst_kyoto"),
+  };
+}
+
+export function weatherAt(rec, now) {
+  const w = rec?.data;
+  if (!w) return rec;
+  const sources = weatherSources(w, now);
+  const dst = w.dst ? { ...w.dst, state: sources.dst.state, ageMin: sources.dst.ageMin } : null;
+  // Only /view exposes projected inputs, through publicField's independent clock checks.
+  const { field, ...summary } = w;
+  return { ...rec, data: { ...summary, dst }, sources };
+}
+
 export function feedState(name, rec, now = Date.now()) {
   const fetched = rec?.fetchedAt ? Date.parse(rec.fetchedAt) : NaN;
-  const ageMin = Number.isFinite(fetched) ? Math.round((now - fetched) / MIN) : null;
-  const state = !rec?.data ? "offline" : ageMin > FEEDS[name].staleMin ? "stale" : "live";
-  return { state, ageMin, fetchedAt: rec?.fetchedAt ?? null, attemptAt: rec?.attemptAt ?? null, error: rec?.error ?? null };
+  // A successful fetch can still contain an old upstream observation (for example a static NOAA file during an
+  // outage). Weather must be judged by the observation timestamps inside the record, not only by when KV was written.
+  const weather = name === "weather" && rec?.data;
+  const observed = weather ? Date.parse(weather.at ?? "") : NaN;
+  // The required scales anchor the feed. Faster or optional readings cannot refresh that clock.
+  const boundaries = [fetched, observed].filter(Number.isFinite);
+  const basis = boundaries.length ? Math.min(...boundaries) : NaN;
+  const ageMin = Number.isFinite(basis) ? Math.round((now - basis) / MIN) : null;
+  const invalid = !Number.isFinite(fetched) || fetched > now || (weather && (!Number.isFinite(observed) || observed > now));
+  const state = !rec?.data ? "offline" : invalid || ageMin > FEEDS[name].staleMin ? "stale" : "live";
+  return { state, ageMin, fetchedAt: rec?.fetchedAt ?? null, observedAt: Number.isFinite(observed) ? iso(observed) : null, effectiveAt: Number.isFinite(basis) ? iso(basis) : null, attemptAt: rec?.attemptAt ?? null, error: rec?.error ?? null };
 }
 
 /** Where a launches record's items came from: "ll2" (default) or "rocketlaunch". */

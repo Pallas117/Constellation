@@ -16,8 +16,8 @@
 // RELEASE (release.js) decides how much of this is open: a public release answers 404 for /app/*, /argo/, POST apply
 // and the webhook, and its apply pages show an email route.
 import { FILM, FILM_HINTS, filmWanted, stillOnly } from "./film.js";
-import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds } from "./feeds.js";
-import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
+import { FEEDS, configured, feedState, liveWeather, readFeed, refreshFeeds, weatherAt } from "./feeds.js";
+import { renderEduActions, renderEduPlans, renderEvents, renderConstellationDoor, renderEventIcs, renderGaussDoor, renderGaussNow, renderIcs, renderLaunches, renderLiveView, renderPlans, renderStormsIcs, renderStormsRss, renderSupport, renderWeather } from "./render.js";
 import { renderFunding } from "./opportunities.js";
 import { eduMode, eduStaffLabel } from "./tiers.js";
 import { pickedZone, plannerParams, renderPlanner } from "./timezones.js";
@@ -26,6 +26,9 @@ import { handleApp } from "./app.js";
 import { handleFeedback, renderFeedbackCard } from "./feedback.js";
 import { handleWebhook } from "./stripe.js";
 import { withSecurity } from "./headers.js";
+import { usageChoice, usage } from "./usage.js";
+import { fieldAccessEnabled, fieldAccess } from "./field-access.js";
+import { publicField, readingsExpireAt } from "./field.js";
 import { forRelease, isFull } from "./release.js";
 
 const applyPage = (kind) => () => ({
@@ -39,7 +42,12 @@ const applyPage = (kind) => () => ({
 // The feedback card (feedback.js): full release only; a public release leaves the slot empty.
 const feedbackCard = (page) => (f, t, url, env) => (isFull(env) ? renderFeedbackCard(page, {}, {}, url.searchParams.get("feedback") === "sent") : "");
 const LIVE_PAGES = {
-  "/": () => ({}), // the landing page carries no readouts (they live on /gauss/ and /constellation/); filled for the release blocks
+  "/": () => ({
+    "live-view": (f, t) => renderLiveView(f.weather, t),
+    "usage": (f, t, url, env) => usageChoice(env),
+    "verified-access": (f, t, url, env) => fieldAccessEnabled(env)
+      ? '<a href="/app/live/">Verify email to request access</a>' : "",
+  }),
   "/gauss/": () => ({ plans: (f, t, url, env) => renderPlans(isFull(env)), "gauss-now": (f, t) => renderGaussNow(f.weather, t), "constellation-door": (f, t) => renderConstellationDoor(f.launches, t), feedback: feedbackCard("gauss") }),
   "/gauss/evidence/": () => ({ feedback: feedbackCard("evidence") }),
   "/constellation/": () => ({
@@ -59,19 +67,20 @@ const LIVE_PAGES = {
   "/education/": () => ({ "edu-actions": (f, t, url, env) => renderEduActions(eduMode(isFull(env) ? env : {})),
     "edu-plans": (f, t, url, env) => renderEduPlans(eduMode(isFull(env) ? env : {}), eduStaffLabel(env)) }),
 };
-const NEEDS_FEEDS = new Set(["/gauss/", "/constellation/"]);
+const NEEDS_FEEDS = new Set(["/", "/gauss/", "/constellation/"]);
 const ATTRIBUTION = {
   launches: "Data: The Space Devs Launch Library 2 (thespacedevs.com); when LL2 is unavailable, Data by RocketLaunch.Live (rocketlaunch.live)",
   events: "Events: Constellation on Luma (luma.com/constellation)",
-  weather: "Data: NOAA Space Weather Prediction Center (swpc.noaa.gov)",
+  weather: "Data: NOAA Space Weather Prediction Center (swpc.noaa.gov); Kyoto WDC Dst via NOAA SWPC",
 };
 
 let bootstrapping = false;
 
 async function readAll(env, ctx, request) {
-  // Space weather comes through the edge cache, at most WEATHER_EDGE_TTL_S old (GAU-293); the rest from KV.
+  // The landing shell reads KV without waiting on NOAA; the client refreshes the bounded SVG asynchronously.
   const origin = new URL(request.url).origin;
-  const [launches, weather, events] = await Promise.all([readFeed(env, "launches"), liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
+  const [launches, rawWeather, events] = await Promise.all([readFeed(env, "launches"), new URL(request.url).pathname === "/" ? readFeed(env, "weather") : liveWeather(env, { origin, ctx }), readFeed(env, "events")]);
+  const weather = weatherAt(rawWeather, Date.now());
   // First request after a fresh deploy, before the cron has run: fetch once in the background.
   if ((!launches || !weather) && !bootstrapping) {
     bootstrapping = true;
@@ -124,7 +133,8 @@ function fill(html, name, render) {
 
 /** Fetch a static page and fill its live sections. */
 function pageFiller(request, env) {
-  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=30" }) => {
+  // Keep the edge from injecting beacons that violate our first-party script policy.
+  return async (path, renders, status = 200, extra = { "cache-control": "public, max-age=30, no-transform" }) => {
     const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: "GET" }));
     if (!asset.ok || !(asset.headers.get("content-type") ?? "").includes("text/html")) return asset;
     let html = await asset.text();
@@ -175,6 +185,20 @@ async function api(request, url, env, ctx) {
     return handleFeedback(request, env, respond, pageFiller(request, env));
   }
   if (request.method === "POST") return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD" });
+  if (url.pathname === "/api/space-weather/view") {
+    // The live-view client is the public landing page's refresh path. Use the same bounded NOAA request as the
+    // space-weather API, rather than reading KV directly; the Workers Cache API still limits upstream traffic and
+    // the cron copy remains the honest fallback when NOAA is unavailable.
+    const origin = new URL(request.url).origin;
+    const [raw, saved] = await Promise.all([liveWeather(env, { origin, ctx }), readFeed(env, "weather").catch(() => null)]);
+    const now = Date.now();
+    const weather = weatherAt(raw, now);
+    const field = publicField(saved, weather, now);
+    const validForMs = readingsExpireAt(weather?.sources) - now;
+    return json({ ...feedState("weather", weather, now), field, sources: weather?.sources,
+      validForMs: Number.isFinite(validForMs) ? validForMs : null, via: weather?.via ?? "kv",
+      attribution: ATTRIBUTION.weather, data: weather?.data ?? null, html: renderLiveView(weather, now) }, 200, "no-store");
+  }
   const feeds = await readAll(env, ctx, request);
   const now = Date.now();
   const envelope = (name) => ({ ...feedState(name, feeds[name], now), attribution: ATTRIBUTION[name] });
@@ -204,7 +228,7 @@ async function api(request, url, env, ctx) {
     case "/api/space-weather":
       // via: "live" (NOAA through the edge cache) or "kv" (the cron's copy, when NOAA failed just now). max-age 30 s
       // keeps the browser hop inside GAU-293's ~90 s budget.
-      return json({ ...envelope("weather"), via: feeds.weather?.via ?? "kv", data: feeds.weather?.data ?? null }, 200, "public, max-age=30");
+      return json({ ...envelope("weather"), sources: feeds.weather?.sources, via: feeds.weather?.via ?? "kv", data: feeds.weather?.data ?? null }, 200, "public, max-age=30");
     case "/api/health": {
       // Pages read only the feeds they show; health reads the rest this release uses too, and says which wait on a
       // setting. source is the commit deployed (wrangler deploy --var SOURCE_SHA:...), so a URL can be matched to its code.
@@ -212,6 +236,7 @@ async function api(request, url, env, ctx) {
       const rest = await Promise.all(names.filter((n) => !(n in feeds)).map(async (n) => [n, await readFeed(env, n)]));
       const all = { ...feeds, ...Object.fromEntries(rest) };
       const status = Object.fromEntries(names.map((n) => [n, configured(env, n) ? feedState(n, all[n], now) : { state: "not configured" }]));
+      if (feeds.weather?.sources) status.weather.sources = feeds.weather.sources;
       const ok = Object.entries(status).every(([n, s]) => FEEDS[n].optional || s.state === "live");
       const source = /^[0-9a-f]{40}$/.test(env.SOURCE_SHA ?? "") ? env.SOURCE_SHA : null;
       return json({ ok, release: isFull(env) ? "full" : "public", source, feeds: status, checkedAt: new Date(now).toISOString() }, ok ? 200 : 503, "no-store");
@@ -230,6 +255,14 @@ export default {
     const canonical = canonicalRedirect(url);
     if (canonical) return respond(null, 301, "text/plain; charset=utf-8", { location: canonical, "cache-control": "public, max-age=3600" });
     if (pathname === "/.well-known/security.txt") return securityTxt();
+    if (pathname === "/api/live-usage") {
+      const status = await usage(request, env, ctx);
+      return respond(null, status, "text/plain", { "cache-control": "no-store" });
+    }
+    if (pathname === "/app/live/") {
+      if (!fieldAccessEnabled(env)) return closed(request, env);
+      return fieldAccess(request, env, respond);
+    }
     if (pathname.startsWith("/api/")) {
       if (!ALLOWED.has(request.method)) return respond("Method not allowed\n", 405, "text/plain; charset=utf-8", { allow: "GET, HEAD, POST" });
       return api(request, url, env, ctx);
@@ -249,7 +282,7 @@ export default {
       const feeds = NEEDS_FEEDS.has(pathname) ? await readAll(env, ctx, request) : {};
       const now = Date.now();
       const renders = Object.fromEntries(Object.entries(LIVE_PAGES[pathname]()).map(([k, r]) => [k, () => r(feeds, now, url, env)]));
-      const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store" } : undefined;
+      const extra = pathname.endsWith("/apply/") || url.searchParams.has("feedback") ? { "cache-control": "no-store, no-transform" } : undefined;
       return pageFiller(request, env)(pathname, renders, 200, extra);
     }
     if (/^\/assets\/media\/storms\/[\w-]+\.mp4$/.test(pathname)) return film(request, env);

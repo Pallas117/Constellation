@@ -9,7 +9,7 @@ import { SOURCES } from "../../worker/feeds.js";
 import { PROGRAMMES_URL, newsJson, programmesCsv, ukriXml, uksaAtom } from "./opportunities.mjs";
 
 const dir = dirname(fileURLToPath(import.meta.url));
-const FILES = { launches: "ll-upcoming.json", launchesFallback: "rl-next5.json", scales: "swpc-scales.json", kp: "swpc-kp.json", kp1m: "swpc-kp1m.json", wind: "swpc-wind.json", mag: "swpc-mag.json", events: "luma-constellation.ics" };
+const FILES = { launches: "ll-upcoming.json", launchesFallback: "rl-next5.json", scales: "swpc-scales.json", kp: "swpc-kp.json", kp1m: "swpc-kp1m.json", wind: "swpc-wind.json", mag: "swpc-mag.json", kyoto: "swpc-kyoto.json", events: "luma-constellation.ics" };
 export const RECORDED_AT = Date.parse("2026-10-17T13:00:00Z");
 
 export const fixture = (name) => (name === "events" ? readFileSync(join(dir, FILES[name]), "utf8") : JSON.parse(readFileSync(join(dir, FILES[name]), "utf8")));
@@ -28,6 +28,32 @@ function shiftLaunches(json, to) {
   return json;
 }
 
+function shiftWeather(name, json, to) {
+  const d = to - RECORDED_AT;
+  const move = (v) => {
+    const raw = String(v ?? "");
+    const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw}Z`);
+    return Number.isFinite(t) ? new Date(t + d).toISOString() : v;
+  };
+  if (name === "scales") {
+    const out = structuredClone(json);
+    for (const row of Object.values(out)) {
+      if (!row?.DateStamp || !row?.TimeStamp) continue;
+      const t = Date.parse(`${row.DateStamp}T${row.TimeStamp}Z`);
+      if (!Number.isFinite(t)) continue;
+      const iso = new Date(t + d).toISOString();
+      row.DateStamp = iso.slice(0, 10);
+      row.TimeStamp = iso.slice(11, 19);
+    }
+    return out;
+  }
+  if (!Array.isArray(json)) return json;
+  return json.map((row, i) => {
+    if (Array.isArray(row)) return i === 0 ? row : [move(row[0]), ...row.slice(1)];
+    return row?.time_tag ? { ...row, time_tag: move(row.time_tag) } : row;
+  });
+}
+
 /**
  * makeFetch({ launches: 429 }) makes that upstream fail with the status;
  * makeFetch({}, { shiftTo: Date.now() }) replays the launches as if recorded now.
@@ -42,11 +68,24 @@ export function makeFetch(failures = {}, { shiftTo } = {}) {
     if (!name) return new Response("unexpected URL", { status: 599 });
     if (failures[name]) return new Response("upstream error", { status: failures[name] });
     const now = shiftTo ?? RECORDED_AT;
+    if (name === "rtswWind" || name === "rtswMag") {
+      // Synthetic paired records. At 500 km/s the first five samples reach Earth now.
+      const rows = [54, 53, 52, 51, 50, 2].map(age => ({
+        active: true, source: "fixture", time_tag: new Date(now - age * 60_000).toISOString(),
+        ...(name === "rtswWind" ? { proton_speed: 500, proton_density: 6 } :
+          { bx_gse: 1, by_gse: 3, bz_gse: -4, bx_gsm: 1, by_gsm: 3, bz_gsm: age === 2 ? 2 : -4 }),
+      }));
+      return Response.json(rows);
+    }
     const made = { news: () => JSON.stringify(newsJson(now)), ukri: () => ukriXml(now), uksa: () => uksaAtom(now), programmes: () => programmesCsv(now) }[name];
     if (made) return new Response(made());
     if (name === "events") return new Response(shiftTo ? shiftEvents(fixture(name), shiftTo) : fixture(name), { headers: { "content-type": "text/calendar; charset=utf-8" } });
     let body = fixture(name);
     if (name === "launches" && shiftTo) body = shiftLaunches(body, shiftTo);
+    // The recorded wind is exactly at expiry. Give the running preview a fresh sample, with room for browser startup.
+    if (shiftTo && ["scales", "kp", "kp1m", "wind", "mag", "kyoto"].includes(name)) {
+      body = shiftWeather(name, body, shiftTo + (["wind", "mag"].includes(name) ? 12 * 60_000 : 0));
+    }
     return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   };
   f.calls = calls;

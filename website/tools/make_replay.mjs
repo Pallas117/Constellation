@@ -91,9 +91,21 @@ function rowsList({ pack, rows }) {
   return `<ol class="run">\n` + rows.map((c, i) => {
     const row = i + 1, r = judged.get(row), [time, , , label, score] = c;
     const said = `<span class="t">${row}</span><b>${esc(time.slice(11))}</b><span class="what">&ldquo;${esc(label)}&rdquo; ${esc(score)}</span>`;
-    if (!r) return `      <li class="back">${said}<span class="env">${back.get(row).map(plain).map(esc).join("; ")}</span><span class="st blocked">Sent back</span></li>`;
-    const e = r.environment, [cls, word] = STATE[r.verdict.value];
-    return `      <li>${said}<span class="env">${e.radiation.value.label} · ${Math.round(e.particleFlux.value.value)} pfu</span><span class="st ${cls}">${word}</span></li>`;
+    const line = (context, cls, word, detail) =>
+      `      <li${r ? "" : ' class="back"'}><details class="replay-row" id="row-${row}"><summary>${said}<span class="env">${esc(context)}</span><span class="st ${cls}">${word}</span></summary><div class="row-proof"><b>${esc(c[2])}</b>${detail}</div></details></li>`;
+    if (!r) {
+      const errors = back.get(row).map(plain);
+      const action = errors.map(reason => reason === "No time zone"
+        ? "Confirm the time zone before replaying this detection."
+        : reason.startsWith("Same as row ") ? "Remove the duplicate before replaying this log."
+        : "Correct the input before replaying this log.");
+      return line(errors.join(" · "), "blocked", "Sent back", `<p>${esc(action.join(" "))} No trust record was issued.</p>`);
+    }
+    const e = r.environment, flux = e.particleFlux, [cls, word] = STATE[r.verdict.value];
+    const reason = r.verdict.reasons.filter(s => !ORBIT.test(s)).map(esc).join(". ");
+    const source = `${flux.source} · ${hhmm(flux.observedAt)} UTC · ${flux.ageSeconds} s old at inference`;
+    return line(`${e.radiation.value.label} · ${Math.round(flux.value.value)} pfu`, cls, word,
+      `<p>${reason}</p><p>${esc(source)}</p><a href="#pack">Evidence pack</a> <code>${esc(r.recordId)}</code>`);
   }).join("\n") + `\n    </ol>`;
 }
 

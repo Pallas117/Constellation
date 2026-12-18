@@ -1,8 +1,8 @@
 # lightbound.space
 
 The Lightbound site: a black-hole landing ("Carry hope, go beyond.") with three doors, Gauss,
-Constellation and Turnstone. It is one Cloudflare Worker with static assets. There is no client-side
-JavaScript, no third-party requests, and no secrets.
+Constellation and Turnstone. It is one Cloudflare Worker with static assets. The landing page has one
+small first-party module for the bounded live SVG refresh; there are no third-party requests or secrets.
 
 **It launches as the public release** (GAU-178, `RELEASE: "public"`): the pages and live feeds, with an email
 route instead of forms. Sign-in, payments and the members' and operators' pages below are built and tested, but
@@ -29,7 +29,7 @@ closed until `RELEASE: "full"`. See "Launch" and "Opening accounts later".
 | `/constellation/time/` | Public time-zone planner. Pick a date and up to 8 zones to see the local hour everywhere, with the hours that suit everyone outlined. A picked hour comes with a calendar file, names each zone's offset and says where it is an unsocial hour (22:00–07:00 local). No data is stored. |
 | `/privacy/` | What is kept, why, for how long, and how to have it deleted. |
 | `/pilot`, `/sales` | Redirects into the Gauss flow (the entry points named in the sales plan), via `public/_redirects`. |
-| `/api/launches`, `/api/launches.ics`, `/api/space-weather`, `/api/health` | JSON, a calendar feed and a health check. |
+| `/api/launches`, `/api/launches.ics`, `/api/space-weather`, `/api/space-weather/view`, `/api/health` | JSON, a calendar feed, the cached live-view fragment and a health check. |
 
 Flow, all in CSS:
 - The header sticks on every page. On the landing page it starts clear over the film and turns solid
@@ -43,16 +43,16 @@ Flow, all in CSS:
 ```
 cron every 1 min ──► worker/feeds.js ──► KV (feed:launches, feed:weather)
                        │  Launch Library 2 (every 30 min)          ▲
-                       │  NOAA SWPC scales, Kp, solar wind         │ read only
+                       │  NOAA SWPC scales, Kp, solar wind, Kyoto Dst │ read only
 visitor ──► Cloudflare ─┬─ static file (free, no Worker run) ──────┘
-                        └─ /, /gauss/, /constellation/, /api/* ──► worker/index.js fills the live sections
+                        └─ /, /gauss/, /constellation/, /api/* ──► worker/index.js fills live sections
+                                                                   └─ landing /api/space-weather/view refreshes SVG async
 ```
 
-- **No visitor ever triggers an upstream call.** Pages only read KV. Launch Library 2 allows 15
-  anonymous calls an hour ([thespacedevs.com/llapi](https://thespacedevs.com/llapi)); the cron makes 2.
-- **Failures are safe.** If a feed fails, the last good data stays up. After 45 minutes (weather) or
-  2 hours (launches), the page labels it "Stale · as of …". With no data at all, the section says
-  so plainly. Nothing is ever invented.
+- The landing page starts from KV. The live view refreshes through the same bounded edge cache as
+  the weather API. Launch Library 2 stays on cron. A failed weather fetch can use the last KV record.
+- The weather feed uses a 20-minute cache/scales window. Check each observation separately against
+  `shared/policy/freshness.json`. The scene stops on stale, missing or future data and on loss of contact.
 - **One URL to watch:** `https://lightbound.space/api/health` returns 200 when both feeds are fresh and
   503 otherwise, with each feed's age and last error. Point any uptime monitor at it. Worker logs are
   in the Cloudflare dashboard (observability is on).
@@ -353,16 +353,11 @@ animations, and anyone with reduced motion, get the final frame beside all five 
 calls it a sketch, not a model. Belt facts follow NASA Earth Observatory ("Probing the Electric Space
 Around Earth", image 78985).
 
-**Scrolling into Gauss** (landing, after the descent, `#enter`): the screen pins and a captured frame of
-the Gauss live view opens between two pairs of dark planes (a sliver first, then the whole scene). Then
-three things arrive in order: a plate naming what the live view reads before sign-in (magnetopause,
-solar wind, IMF Bz, Kp; names only, because a still has no numbers), three veiled panels for what is
-past the sign-in (Field model, Operator console, Mesh: a name and "Members only", never blurred or
-invented data), and the one door, "Sign in with Argo". Scroll-driven CSS (`view-timeline: --gate`),
-no script, no new downloads (the frame was already on the page). Without scroll-driven animations, with
-reduced motion, or on a screen under 660 px tall, all three are simply there. Copy rules, enforced by
-a test: nothing about how sign-in works, no security or cryptography claims, no readings from a still.
-The panel names must match routes that really need an account in the app (`frontend/src/Cybertiger.tsx`).
+**Scrolling into Gauss** (landing, after the descent, `#enter`). The Worker draws a single illustrative
+SVG and per-source readings. Wind speed selects the flow rate, Bz tilts the tail, Kp widens the polar
+bands. The client updates measurements in place. Reduced motion keeps a static diagram. A missing feed
+gets a labelled still with a retry button. The public action opens a recorded storm. Only the original
+static asset fallback retains the scroll-driven member preview.
 
 ## Change things
 
@@ -382,12 +377,35 @@ The panel names must match routes that really need an account in the app (`front
 | How live sections look | `worker/render.js` |
 | Security headers | `worker/headers.js` **and** `public/_headers` (a test keeps them identical) |
 
+## Interactive field on the homepage
+
+The cinematic and descent remain available. The first-screen link jumps to `/#enter`.
+Only the scheduled weather refresh (and cache bootstrap) downloads the two NOAA RTSW histories.
+The website uses the hub's spacecraft pairing and propagation in `backend/adapters/rtsw-series.ts`.
+The view endpoint separates the latest upstream sample from the estimated Earth arrival.
+The field is a model with compressed distances. Labels distinguish it from the measured NOAA and Kyoto values.
+
+The SVG is usable before JavaScript loads. A same-origin worker traces the 3D field when in view.
+Save Data, low memory, expired observations or unavailable history leave the lightweight view in place.
+The public access request opens an email draft. It creates no accounts and accepts no passwords.
+The paid pilot goes to the existing brief. Visitors can optionally allow three usage events on the current page.
+
+Use Node with native TypeScript stripping for preview and tests. After changes to the tracer or
+worker entry run `node website/tools/build-field.mjs` from the repository root with esbuild available.
+Commit the generated worker with the source. The website tests check the source fingerprint.
+The objective runner samples 30 animation-frame intervals during rotation. Its 375 px touch
+profile is emulation, not a hardware benchmark.
+
 ## Preview and test locally
 
 ```bash
 npm run site:dev            # http://127.0.0.1:8788, live feeds, the real Worker code
 npm run site:dev:offline    # same, with recorded feed data (no network)
-npm run test:website        # pages, claims, Turnstone secrecy, headers, budgets, feeds, routes
+npm run test:website        # includes source-age and incident replay tests
+npm run check:website       # public fixture preview, no external analytics or model calls
+npm run check:website -- --production   # read-only lightbound.space check against clean HEAD
+node website/tools/objectives.mjs fixture  # replay latest saved source checks, optional run UUID
+node website/tools/objectives.mjs production
 RELEASE=public npm run site:dev:offline      # the launch: no sign-in, email routes, closed pages answer 404
 RELEASE=public npm run audit:website         # contrast, tap targets, overflow, headings on the launch pages
 npm run smoke:website -- http://127.0.0.1:8788   # the deployed-site smoke check, against a public preview
@@ -539,7 +557,50 @@ Settings > Domains & Routes.
 - lightbound.space has no SPF and no DKIM (GAU-177), so replies from jzwnathan@lightbound.uk may land in spam. Add
   them before sharing the link widely.
 
-After launch, every change is `npm run test:website`, then the deploy and smoke check above.
+### Website evidence for the next operator or local reviewer
+
+Use the existing Playwright installation and Chromium. Run one check per checkout at a time.
+The harness fails if any objective fails. It keeps the last 30 runs per mode in ignored
+`website/logs/{fixture,production}-objectives.json`. Each run includes a UUID, revision, dirty flag,
+observation times, transport, input hash, failures and recoveries. Fixture timestamps are shifted.
+Screenshots go to the audit output directory. Peak RSS covers the Node runner only.
+
+| Check | Evidence | Still needs separate evidence |
+| --- | --- | --- |
+| GAU-212, GAU-293, GAU-301 | Health, deployed revision, source ages, API labels and fallback | GAU-295 hub status and paired hub/edge timing |
+| GAU-12, GAU-137, GAU-353 | Mobile and desktop refresh, motion continuity, reduced motion, forced request failure and recovery | Real-device performance and sustained uptime |
+| P-GAU-18, GAU-73 | Sitemap, robots, canonical URLs, pilot link and public email route | Search impressions, qualified enquiries and GAU-72 signed paid pilot |
+
+For GAU-353, replay the run at its original time before proposing a fix. Separate source expiry,
+transport errors, deployment differences and rendering errors. Use only the allowlisted snapshot,
+record expected vs observed states and propose a minimal regression fixture. Abstain when evidence
+is incomplete. Keep model review advisory and local. No automatic memory promotion or production
+changes. ASEP remains unconfirmed. The replay checks the recorded input hash and source decisions,
+without re-running the browser or asserting that an upstream issue has recovered.
+
+### Optional website measurement
+
+The homepage offers per-page consent only with both Worker settings configured. Set
+`POSTHOG_PROJECT_TOKEN` and `POSTHOG_HOST` as Worker secrets for the approved EU project 404220.
+Omitting either disables the control and returns 404 from the usage endpoint. Never commit a token.
+The same-origin handler accepts exactly three actions. It builds a fresh Capture API request in
+the background with a random per-page ID and no person profiles, browser headers or input fields.
+The site records `live_view_opted_in`, `live_field_rotated` and `pilot_brief_clicked` once each per
+opt-in. Compare click counts only within the consenting cohort. Verify sales separately.
+The audit intercepts analytics requests in Chromium, including in production.
+
+### Verified live access requests
+
+The independent route `/app/live/` stays closed unless a separate `FIELD_REQUESTS` KV binding,
+`FIELD_ACCESS_AUD` audience and `ACCESS_TEAM_DOMAIN` are configured. Protect this route with
+a dedicated Cloudflare Access email PIN application before adding bindings. Keep the full
+workspace audience separate. The existing public release and paid entitlements stay unchanged.
+Submitting a request stores the verified email and request time for up to 30 days. Users can
+withdraw their own request. The public email link remains available if Access is unavailable.
+Use `node website/dev.mjs --offline --field-preview` for the local sign-in stand-in. The preview
+intercepts all usage submissions without contacting PostHog.
+
+After launch, run the fixture check before deployment and the production check and smoke suite afterwards.
 
 ## Opening accounts later (`RELEASE: "full"`)
 

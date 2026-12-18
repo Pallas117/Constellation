@@ -129,6 +129,22 @@ test("the first Tab on the console reaches the page, not a toast", async ({ page
   expect(inMain).toBe(true);
 });
 
+test("public HUD links to the same sample and evidence as Lightbound", async ({ page }) => {
+  await mockUiApis(page, { auth: false });
+  await page.setViewportSize({ width: 375, height: 810 });
+  await page.goto("/?e2e=1");
+  const panel = page.getByRole("region", { name: "Available on pilot" });
+  for (const [name, fragment] of [["Replay sample log", ""], ["Evidence pack", "#pack"]]) {
+    const link = panel.getByRole("link", { name });
+    await expect(link).toHaveAttribute("href", "https://lightbound.space/gauss/replay/" + fragment);
+    await expect(link).toBeInViewport();
+  }
+  await panel.locator("summary").press("Enter");
+  await expect(panel.getByRole("link", { name: "Jetson example" })).toHaveAttribute("href", "https://lightbound.space/gauss/replay/#orin");
+  await expect(panel.getByRole("link", { name: "Start a paid pilot" })).toBeInViewport();
+  await expect(panel.getByRole("button", { name: /Refined Data API/ })).toBeVisible();
+});
+
 test("landing fades in with CSS, and reduced motion shows it at once", async ({ browser }) => {
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
     const context = await browser.newContext({ reducedMotion });

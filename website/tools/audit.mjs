@@ -29,6 +29,12 @@ const PAGES = [
   ["admin", "/app/admin/", "jzwnathan@lightbound.uk"],
 ];
 // The public release (worker/release.js) has no sign-in to emulate, and its closed pages are checked as 404s.
+const objectives = process.argv[2] === "--objectives";
+const production = objectives && process.argv[3] === "--production";
+if (objectives) {
+  if (process.env.BASE || process.argv.length > (production ? 4 : 3)) throw Error("Use check:website [-- --production] without BASE");
+  process.env.RELEASE = "public";
+}
 const PUBLIC = process.env.RELEASE === "public";
 const pages = PUBLIC
   ? [...PAGES.filter(([, , who]) => !who).map(([n, p, w, s]) => (n === "argo" ? [n, p, w, 404] : [n, p, w, s])), ["app-closed", "/app/", null, 404], ["brief-closed", "/app/brief/", null, 404]]
@@ -37,7 +43,7 @@ const only = process.argv[2] ? process.argv[2].split(",") : null;
 
 async function startPreview() {
   const port = 8790 + Math.floor(Math.random() * 100);
-  const dev = spawn(process.execPath, [fileURLToPath(new URL("../dev.mjs", import.meta.url)), "--port", String(port), "--offline"], { stdio: ["ignore", "pipe", "inherit"] });
+  const dev = spawn(process.execPath, [fileURLToPath(new URL("../dev.mjs", import.meta.url)), "--port", String(port), "--offline", ...(objectives ? ["--field-preview"] : [])], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("preview did not start in 20 s")), 20_000);
     dev.stdout.on("data", (d) => String(d).includes("preview on") && (clearTimeout(timer), resolve()));
@@ -86,11 +92,16 @@ function audit() {
   return issues;
 }
 
-const preview = process.env.BASE ? { base: process.env.BASE, stop() {} } : await startPreview();
-const browser = await chromium.launch({ channel: "chromium" });
+const preview = production ? { base: "https://lightbound.space", stop() {} }
+  : process.env.BASE ? { base: process.env.BASE, stop() {} } : await startPreview();
+let browser;
 let bad = 0;
 try {
-  for (const [w, h] of [[375, 812], [1280, 800]]) {
+  browser = await chromium.launch({ channel: "chromium" });
+  if (objectives) {
+    const { checkObjectives } = await import("./objectives.mjs");
+    bad = await checkObjectives(browser, preview.base, production, OUT);
+  } else for (const [w, h] of [[375, 812], [1280, 800]]) {
     for (const [name, path, who, status = 200] of pages) {
       if (only && !only.includes(name)) continue;
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: "reduce" });
@@ -113,8 +124,8 @@ try {
     }
   }
 } finally {
-  await browser.close();
+  await browser?.close();
   preview.stop();
 }
-console.log(bad ? `${bad} page views with issues (screenshots in ${OUT})` : `all clean (screenshots in ${OUT})`);
+if (!objectives) console.log(bad ? `${bad} page views with issues (screenshots in ${OUT})` : `all clean (screenshots in ${OUT})`);
 process.exit(bad ? 1 : 0);

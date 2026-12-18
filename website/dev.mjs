@@ -107,10 +107,13 @@ const ASSETS = {
 
 // ---- Cloudflare Access, emulated: a dev key pair signs the JWT the Worker verifies ----
 const access = await makeAccess();
+const fieldPreview = offline && args.includes("--field-preview");
 const env = {
   ASSETS, LIVE: memoryKV(), DATA: memoryKV(),
   ...config.vars,
   ...access.env,
+  ...(fieldPreview ? { FIELD_REQUESTS: memoryKV(), FIELD_ACCESS_AUD: "field-preview",
+    POSTHOG_HOST: "https://eu.i.posthog.com", POSTHOG_PROJECT_TOKEN: "fixture" } : {}),
   STRIPE_API_BASE: `http://127.0.0.1:${port}/__stripe`,
   STRIPE_SECRET_KEY: "dev-local-placeholder",
   STRIPE_WEBHOOK_SECRET: "dev-local-webhook-placeholder",
@@ -290,10 +293,13 @@ createServer(async (req, res) => {
 
     const headers = new Headers(Object.entries(req.headers).filter(([, v]) => typeof v === "string"));
     // Access sits in front of /app/* only once accounts open; in a public release the Worker answers 404 itself.
-    if ((url.pathname === "/app" || url.pathname.startsWith("/app/")) && isFull(env)) {
+    // No external deliveries from the UI preview.
+    if (url.pathname === "/api/live-usage") return send(204, {});
+    const fieldRoute = fieldPreview && url.pathname === "/app/live/";
+    if (fieldRoute || ((url.pathname === "/app" || url.pathname.startsWith("/app/")) && isFull(env))) {
       const who = cookie(req, "dev_access");
       if (!who) return send(302, { location: `/__dev/login?redirect=${encodeURIComponent(url.pathname)}` });
-      headers.set("cf-access-jwt-assertion", await access.sign(decodeURIComponent(who)));
+      headers.set("cf-access-jwt-assertion", await access.sign(decodeURIComponent(who), fieldRoute ? { aud: env.FIELD_ACCESS_AUD } : {}));
     }
     headers.set("cf-connecting-ip", req.socket.remoteAddress ?? "127.0.0.1");
     const chunks = [];

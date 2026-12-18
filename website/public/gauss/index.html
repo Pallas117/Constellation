@@ -45,10 +45,10 @@
     <img class="lockup vt-gauss" src="/assets/marks/gauss-aurora-horizontal-colour-dark-v2.svg" alt="Gauss Aurora" width="480" height="96">
     <p class="k">01_GAUSS · FLEET INTEGRATION</p>
     <h1 id="hero-h">Know which satellite data and onboard-AI outputs you can trust.</h1>
-    <p class="lead">A corrupted output looks the same as a good one. Gauss shows which held up, which didn&rsquo;t, and what is unknown.</p>
+    <p class="lead">Replay an onboard AI log against measured space weather. See which detections need review, what evidence supports each decision and where the data falls short.</p>
     <p class="who"><strong>Built for</strong> mission-data, ground-segment and mission-operations teams, and onboard-AI and orbital-compute teams. Fleet Integration is a ground-first mission-data assurance and protection layer.</p>
     <p class="actions"><a class="btn" href="/gauss/apply/?plan=pilot">Start with a pilot</a> <a class="btn ghost" href="#replay">Watch a replay</a></p>
-    <nav class="subnav" aria-label="On this page"><a href="#replay">Replay demo</a><a href="#how">How it works</a><a href="#plans">Plans and prices</a><a href="#fit">Where it fits</a><a href="#connectivity">Connectivity</a><a href="#team">Team</a><a href="#contact">Contact</a></nav>
+    <nav class="subnav" aria-label="On this page"><a href="#replay">Replay demo</a><a href="#plans">Plans</a><a href="#api">Data API</a><a href="#connectivity">Argo</a><a href="#how">How it works</a><a href="#fit">Where it fits</a><a href="#team">Team</a><a href="#contact">Contact</a></nav>
     <!--live:gauss-now--><!--/live:gauss-now-->
   </div>
 </section>
@@ -157,6 +157,17 @@
   </div>
 </section>
 
+<section id="api" class="api-preview" aria-labelledby="api-h">
+  <div class="wrap">
+      <h2 id="api-h">Space weather API</h2>
+      <p>Inspect NOAA and Kyoto readings before you integrate. Check each source’s age and status. Missing values can be null.</p>
+      <code>GET /api/space-weather</code>
+      <p class="actions"><a class="btn" href="/api/space-weather">View public JSON</a>
+        <a class="btn ghost" href="mailto:jzwnathan@lightbound.uk?subject=Gauss%20API%20pilot&amp;body=Team%3A%20%0AData%20needed%3A%20%0ARequests%20per%20day%3A%20%0ATarget%20start%3A%20">Request API pilot by email</a></p>
+      <p class="note">Include your expected usage. Leave out keys and mission logs.</p>
+  </div>
+</section>
+
 <section id="fit" aria-labelledby="fit-h">
   <div class="wrap">
     <p class="k">05_FIT</p>
@@ -184,7 +195,7 @@
       <li><strong>Mac and Linux</strong> Laptops and ground hosts.</li>
     </ul>
     <p class="note">Running today on Lightbound's own laptops. Offered to pilot teams, scoped per team.</p>
-    <p class="actions"><a class="btn" href="mailto:jzwnathan@lightbound.uk?subject=Assured%20Connectivity%20pilot">Ask about a connectivity pilot</a></p>
+    <p class="actions"><a class="btn" href="mailto:jzwnathan@lightbound.uk?subject=Assured%20Connectivity%20pilot">Request Argo pilot by email</a></p>
   </div>
 </section>
 
@@ -197,6 +208,7 @@
       <li><strong>Shubham Hule</strong> CTO. Space-systems engineering (MSc, University of Southampton); working on a LEO satellite.</li>
       <li><strong>Merve Nur Yaşar</strong> Chief Strategist. PhD researcher in astropolitics; space policy and regulation.</li>
       <li><strong>Ashwin Sriramoju</strong> Applied AI and multi-agent systems; edge compute.</li>
+      <li><strong>Taj</strong> Project contributor.</li>
       <li><strong>Aatish Patel</strong> AI systems and revenue operations.</li>
     </ul>
   </div>
@@ -225,7 +237,7 @@
         <span class="go">Visit Constellation</span>
       </a></li>
       <li><a class="door" href="/turnstone/">
-        <img class="mark vt-turnstone" src="/assets/marks/turnstone-mark-colour-dark-v3.svg" alt="" width="72" height="72" loading="lazy" decoding="async">
+        <img class="mark vt-turnstone" src="/assets/marks/turnstone-mark-colour-dark-v3.svg?v=5f20c955aa" alt="" width="72" height="72" loading="lazy" decoding="async">
         <span class="label">03_TURNSTONE</span>
         <h3>Turnstone</h3>
         <span class="redact" aria-hidden="true"><span></span><span></span></span>

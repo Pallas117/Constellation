@@ -25,7 +25,6 @@ R = 40.0  # Earth radius in SVG units; the view box is 640 x 400 around Earth's 
 LINES = [1.6, 2.4, 3.4, 4.6, 6.0, 7.5]
 INNER, OUTER = (1.25, 2.2, 45), (3.2, 6.2, 55)  # (L from, L to, latitude cap in degrees)
 AURORA = (5.5, 9.0)
-POSTER_RING = 177 / 1280  # the photon ring's radius as a share of the poster's width (blackhole-poster.jpg)
 RING = 150.0              # the ring's starting radius in SVG units
 
 
@@ -82,8 +81,6 @@ def svg() -> str:
         f'keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" '
         f'path="{d(run(L, -math.radians(m), math.radians(m), s, 24))}"/></circle>'
         for L, m, s, dur, k in bounce)
-    w = RING / POSTER_RING
-    h = w * 720 / 1280
     tags = (f'<text x="{f(1.75 * R)}" y="-6" text-anchor="middle">INNER · PROTONS</text>'
             f'<text x="{f(-4.3 * R)}" y="-6" text-anchor="middle">OUTER · ELECTRONS</text>'
             f'<text x="{f(2.7 * R)}" y="14" text-anchor="middle">SLOT</text>'
@@ -101,12 +98,8 @@ def svg() -> str:
         f'<g class="d-aurora">{aurora}<ellipse class="d-halo" cx="0" cy="{f(-hy)}" rx="{f(hx)}" ry="{f(hx * .3)}"/></g>'
         f'<g class="d-particles">{particles}</g>'
         f'<g class="d-tags">{tags}</g>'
-        # The black hole: the hero's poster, placed so its photon ring sits on the ring, then both shrink into the halo.
-        # A radial mask fades the poster out past its disk, so it floats on black with no rectangle edge.
-        f'<defs><radialGradient id="d-fade" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="{f(RING * 2.6)}">'
-        '<stop offset=".6" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
-        f'<mask id="d-mask"><rect x="{f(-w / 2)}" y="{f(-h / 2)}" width="{f(w)}" height="{f(h)}" fill="url(#d-fade)"/></mask></defs>'
-        f'<g class="d-bh"><image href="/assets/media/blackhole-poster.jpg" x="{f(-w / 2)}" y="{f(-h / 2)}" width="{f(w)}" height="{f(h)}" preserveAspectRatio="none" mask="url(#d-mask)"/>'
+        # Only the vector ring continues the cinematic into the aurora.
+        '<g class="d-bh">'
         f'<ellipse class="d-ring" cx="0" cy="0" rx="{f(RING)}" ry="{f(RING)}"/></g>'
         '</svg>'
     ), (hx, hy)

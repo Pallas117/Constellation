@@ -1,6 +1,6 @@
 // Server-side HTML for the live sections, plus the launch calendar (.ics). Everything is escaped;
 // the pages stay script-free. Times are always UTC, and every view says how old its data is.
-import { LAUNCH_CREDIT, LUMA, feedState, launchesSource } from "./feeds.js";
+import { LAUNCH_CREDIT, LUMA, feedState, launchesSource, weatherAt } from "./feeds.js";
 import { FEATURES, priceLabel, TIERS } from "./tiers.js";
 import { isZone, offsetLabel, wallClock, zoneLabel, zonePicker } from "./timezones.js";
 
@@ -42,10 +42,11 @@ export function countdown(netIso, precision, now) {
 const signed = (v) => (v > 0 ? `+${v}` : v < 0 ? `${MINUS}${Math.abs(v)}` : "0");
 const at = (iso) => (iso ? `${dayMon(new Date(iso))} ${hhmm(new Date(iso))} UTC` : "never");
 
-export function chip({ state, fetchedAt }) {
+export function chip({ state, fetchedAt, observedAt, effectiveAt }) {
   if (state === "offline") return '<span class="chip">Offline</span>';
-  const t = fetchedAt ? new Date(fetchedAt) : null;
-  if (state === "stale") return `<span class="chip stale">Stale · as of ${esc(t ? at(fetchedAt) : "unknown")}</span>`;
+  const displayAt = state === "stale" ? effectiveAt ?? observedAt ?? fetchedAt : fetchedAt;
+  const t = displayAt ? new Date(displayAt) : null;
+  if (state === "stale") return `<span class="chip stale">Stale · as of ${esc(t ? at(displayAt) : "unknown")}</span>`;
   return `<span class="chip live">Live · ${esc(t ? hhmm(t) : "")} UTC</span>`;
 }
 
@@ -73,11 +74,13 @@ const scaleText = (w) =>
 
 const NB = "\u00a0"; // keep numbers with their units on one line
 
-function windLine(w) {
+function windLine(w, sources) {
   const parts = [];
-  if (w.kp) parts.push(`Kp${NB}${w.kp.value.toFixed(1)}`);
-  if (w.wind?.speed !== null && w.wind?.speed !== undefined) parts.push(`solar wind ${Math.round(w.wind.speed)}${NB}km/s`);
-  if (w.wind?.bz !== null && w.wind?.bz !== undefined) parts.push(`Bz${NB}${signed(w.wind.bz)}${NB}nT`);
+  const suffix = key => sources[key].state === "live" ? "" : " · " + sources[key].state;
+  if (w.kp) parts.push(`Kp${NB}${w.kp.value.toFixed(1)}${suffix("kp")}`);
+  if (w.wind?.speed != null) parts.push(`solar wind ${Math.round(w.wind.speed)}${NB}km/s${suffix("wind")}`);
+  if (w.wind?.bz != null) parts.push(`Bz${NB}${signed(w.wind.bz)}${NB}nT${suffix("bz")}`);
+  if (w.dst?.value != null) parts.push(`Dst${NB}${signed(w.dst.value)}${NB}nT${suffix("dst")}`);
   return parts.join(" · ");
 }
 
@@ -90,14 +93,91 @@ function readout(label, big, line, s) {
 
 export function renderGaussDoor(rec, now = Date.now()) {
   const w = rec?.data;
-  return w ? readout("Space weather now", scaleText(w), windLine(w), feedState("weather", rec, now)) : "";
+  return w ? readout("Space weather now", scaleText(w), windLine(w, weatherAt(rec, now).sources), feedState("weather", rec, now)) : "";
 }
 
 /** The Gauss page's live strip: the sky right now, with its age. Nothing to show = nothing drawn, never a guess. */
 export function renderGaussNow(rec, now = Date.now()) {
   const w = rec?.data;
   if (!w) return "";
-  return `<div class="sky-now"><span class="label">Space weather now</span><span class="door-big">${scaleText(w)}</span><span class="door-line">${esc(windLine(w))}</span>${chip(feedState("weather", rec, now))}<span class="src">Source: NOAA</span></div>`;
+  return `<div class="sky-now"><span class="label">Space weather now</span><span class="door-big">${scaleText(w)}</span><span class="door-line">${esc(windLine(w, weatherAt(rec, now).sources))}</span>${chip(feedState("weather", rec, now))}<span class="src">Source: NOAA</span></div>`;
+}
+
+/** A bounded, server-rendered live view for the public landing page. The geometry is illustrative; the readouts are NOAA data. */
+export function renderLiveView(rec, now = Date.now()) {
+  const w = rec?.data;
+  if (!w) {
+    return `<div class="live-frame live-frame-fallback" data-live-view><picture><source media="(max-aspect-ratio: 1/1)" srcset="/assets/media/gauss-live-tall.webp" width="750" height="1300"><img src="/assets/media/gauss-live-wide.webp" alt="Gauss live-view fallback: Earth, field lines and radiation belts." width="2000" height="1250" loading="lazy" decoding="async" fetchpriority="low"></picture><div class="live-frame-status" role="status" aria-live="polite"><span class="chip">Offline · fallback frame</span><span class="src">NOAA unavailable · retrying automatically</span><button class="live-refresh" type="button" data-live-refresh>Try again</button></div></div>`;
+  }
+  const status = feedState("weather", rec, now);
+  const { sources } = weatherAt(rec, now);
+  const current = key => sources[key].state === "live";
+  const complete = Object.keys(sources).every(current);
+  const state = status.state !== "live" ? "stale" : !complete || rec.error ? "partial" : "live";
+  const motion = state !== "live" ? "still" : w.wind.speed < 400 ? "slow" : w.wind.speed < 600 ? "steady" : "fast";
+  // Illustrative encodings only. Kp spreads the polar bands, Bz tilts the tail.
+  const band = current("kp") ? 3 + Math.round(w.kp.value * 1.5) : 0;
+  const tilt = current("bz") ? Math.max(-10, Math.min(10, Math.round(w.wind.bz))) : 0;
+  const age = key => sources[key].ageMin == null ? "unavailable" : `${sources[key].ageMin} min${current(key) ? "" : " · stale"}`;
+  const metric = (label, value, note) => `<div class="live-metric"><span class="label">${label}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`;
+  const levels = ["G", "S", "R"].map(k => k + (w[k]?.level ?? "?")).join(" · ");
+  const updated = status.effectiveAt ? at(status.effectiveAt) : "unknown";
+  const wind = current("wind") ? Math.round(w.wind.speed) + " km/s" : "—";
+  const speed = state === "live" ? Math.round(w.wind.speed) : 0;
+  return `<div class="live-frame live-frame-data" data-live-view data-flow="${motion}" data-speed="${speed}">
+    <svg class="live-svg" viewBox="0 0 960 380" role="img" aria-labelledby="live-view-title live-view-desc">
+      <title id="live-view-title">GAUSS LIVE VIEW · NOAA</title>
+      <desc id="live-view-desc">Illustrative magnetosphere. Solar wind speed sets the flow, Bz tilts the tail and Kp sets the polar band width. See the readings below.</desc>
+      <defs>
+        <pattern id="live-grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M24 20v8m-4-4h8" stroke="currentColor" opacity=".24"/></pattern>
+        <path id="wind-path" d="M-20 164C165 164 218 182 272 109S363 21 465 19S735 67 970 67M-53 116C166 116 215 131 264 74S372 0 442 -10M-15 71C210 71 202 80 292 -8"/>
+        <path id="field-arc" d="M453 148C321 -39 210 250 446 226M466 144C335 14 282 223 448 223M480 143C635 5 854 91 494 225M493 150C635 55 713 136 498 217"/>
+      </defs>
+      <rect width="960" height="380" fill="url(#live-grid)"/>
+      <g class="live-flatpack" fill="none" stroke="currentColor">
+        <g class="wind-stream" stroke-dasharray="24 72" stroke-width="3" stroke-linecap="round">
+          <use href="#wind-path"/>
+          <use href="#wind-path" transform="translate(0 380) scale(1 -1)"/>
+          <path d="M-65 190H266"/>
+          <path class="trace" stroke-dasharray="6 90" d="M-48 140Q222 156 245 119M-18 240Q222 224 245 261M-37 96H190M-37 284H190"/>
+        </g>
+        <g class="field-tail" transform="rotate(${tilt} 470 190)">
+          <path fill="var(--sim)" fill-opacity=".12" stroke-width="3" d="M970 86C758 86 594 10 412 45C257 75 257 305 412 335C594 370 758 294 970 294"/>
+          <path class="trace" d="M970 112C742 112 427 -62 331 190C427 442 742 268 970 268M970 150L567 190L970 230"/>
+          <use href="#field-arc" stroke-width="2"/>
+          <use class="field-current" href="#field-arc" stroke="var(--lime)" stroke-width="3" stroke-dasharray="12 180" stroke-linecap="round"/>
+          <use href="#field-arc" transform="translate(0 380) scale(1 -1)" opacity=".5"/>
+        </g>
+        <g transform="translate(470 190) rotate(-15)" stroke="var(--warm)">
+          <circle r="54" fill="var(--black)" stroke-width="3"/>
+          <path fill="var(--warm)" stroke="none" d="M0 -53A53 53 0 0 0 0 53Q-46 0 0 -53"/>
+          <path opacity=".6" d="M-54 0H54M-44 -30Q0 -17 44 -30M-44 30Q0 17 44 30M0 -54V54M0 -54C43 -40 43 40 0 54"/>
+          <path class="polar-band" stroke-width="${band}" stroke="var(--lime)" d="M-32 -44Q0 -32 32 -44M-32 44Q0 32 32 44"/>
+        </g>
+      </g>
+    </svg>
+    <div data-orbit hidden role="group" aria-label="Rotate the magnetosphere with the buttons or arrow keys">
+      <span class="label">Drag or use arrow keys</span>
+      <button type="button" data-turn="-15" aria-label="Rotate left">←</button>
+      <output aria-label="Azimuth and elevation"></output>
+      <button type="button" data-turn="15" aria-label="Rotate right">→</button>
+      <button type="button" data-turn="up" aria-label="Tilt up">↑</button>
+      <button type="button" data-turn="down" aria-label="Tilt down">↓</button>
+      <button type="button" data-turn="reset">Reset</button>
+    </div>
+    <div data-field-detail hidden>
+      <div class="field-key"><span>Closed field</span><span>Open field</span><span>Boundary</span></div>
+      <div class="field-estimate"><strong></strong><span></span></div>
+    </div>
+    <div class="live-telemetry" aria-label="NOAA and Kyoto readings">
+      ${metric("Kp", current("kp") ? w.kp.value.toFixed(1) : "—", (w.kp?.kind === "estimated-1m" ? "Estimate" : "3-hour") + " · " + age("kp"))}
+      ${metric("Solar wind at L1", wind, "NOAA · " + age("wind"))}
+      ${metric("Bz at L1", current("bz") ? signed(w.wind.bz) + " nT" : "—", "NOAA · " + age("bz"))}
+      ${metric("Dst", current("dst") ? signed(w.dst.value) + " nT" : "—", "Kyoto · " + age("dst"))}
+      <div class="live-scales"><span>NOAA scales</span><strong>${current("scales") ? esc(levels) : "—"}</strong><span>${age("scales")}</span></div>
+    </div>
+    <div class="live-frame-status" role="status" aria-live="polite"><span class="chip ${state}">${state === "live" ? "Live" : state === "partial" ? "Partial" : "Stale"} · ${esc(updated)}</span><span class="src">NOAA SWPC · Kyoto Dst<span class="geometry-label"> · Illustrative geometry</span>${rec.error ? " · Cached fallback" : ""}</span><button class="live-refresh" type="button" data-live-motion hidden>Pause motion</button><button class="live-refresh" type="button" data-live-refresh>Refresh</button></div>
+  </div>`;
 }
 
 export function renderConstellationDoor(rec, now = Date.now()) {

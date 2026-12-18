@@ -1,4 +1,5 @@
-import { Database, ShieldCheck } from "lucide-react";
+import { Database, ShieldCheck, ChevronDown, Play } from "lucide-react";
+import journey from "../../../shared/pilot-journey.json";
 import { PilotRequestDialog } from "@/components/PilotRequestDialog";
 import type { PilotInterest } from "@/lib/api/commerce";
 import { HudButton, HudCluster } from "@/components/hud/Hud";
@@ -29,31 +30,49 @@ const OFFERS: Array<{ interest: PilotInterest; icon: typeof Database; title: str
 export function PilotPanels({ className }: { className?: string }) {
   return (
     <HudCluster label="Available on pilot" className={className}>
-      <p className="px-2.5 pt-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-        Available on pilot
-      </p>
-      <div className="flex flex-wrap gap-1.5 p-1.5">
-        {OFFERS.map(({ interest, icon: Icon, title, body, points }) => (
-          <PilotRequestDialog key={interest} interest={interest}>
-            <HudButton
-              label={`Request a pilot: ${title}`}
-              side="top"
-              hint={
-                <>
-                  <span className="block font-medium text-foreground">{title}</span>
-                  <span className="mt-1 block text-muted-foreground">{body}</span>
-                  <span className="mt-1 block text-muted-foreground">{points.join(" · ")}</span>
-                  <span className="mt-1 block text-signal">Click to request a pilot</span>
-                </>
-              }
-              className="text-foreground"
-            >
-              <Icon size={14} aria-hidden="true" />
-              {title}
-            </HudButton>
-          </PilotRequestDialog>
+      <nav aria-label="Explore Gauss" className="flex flex-wrap items-center gap-x-3 px-3 pt-1">
+        <span className="w-full font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+          Synthetic log · measured storm
+        </span>
+        {[journey.replay, journey.pack].map(({ href, label }) => (
+          <a key={href} href={`https://lightbound.space${href}`}
+            className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-signal hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            {href === journey.replay.href && <Play size={14} aria-hidden="true" />}{label}
+          </a>
         ))}
-      </div>
+      </nav>
+      <details className="group border-t border-charcoal">
+        <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring">
+          Pilot options <ChevronDown size={14} aria-hidden="true" className="group-open:rotate-180" />
+        </summary>
+        <div className="flex flex-wrap gap-3 px-3">
+          {[journey.edge, journey.pilot].map(({ href, label }) => (
+            <a key={href} href={`https://lightbound.space${href}`} className="inline-flex min-h-11 items-center text-xs text-signal hover:underline">{label}</a>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5 p-1.5">
+          {OFFERS.map(({ interest, icon: Icon, title, body, points }) => (
+            <PilotRequestDialog key={interest} interest={interest}>
+              <HudButton
+                label={`Request a pilot: ${title}`}
+                side="top"
+                hint={
+                  <>
+                    <span className="block font-medium text-foreground">{title}</span>
+                    <span className="mt-1 block text-muted-foreground">{body}</span>
+                    <span className="mt-1 block text-muted-foreground">{points.join(" · ")}</span>
+                    <span className="mt-1 block text-signal">Click to request a pilot</span>
+                  </>
+                }
+                className="text-foreground"
+              >
+                <Icon size={14} aria-hidden="true" />
+                {title}
+              </HudButton>
+            </PilotRequestDialog>
+          ))}
+        </div>
+      </details>
     </HudCluster>
   );
 }
