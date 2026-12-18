@@ -806,7 +806,7 @@ footer p{margin:0 0 8px;max-width:72ch}
 .field-head h2{font-size:clamp(24px,3vw,38px);line-height:1.12;margin:4px 0}
 .field-head .k{margin:0;color:var(--muted);font:700 11px var(--mono)}
 .field-head .field-pilot{border:1px solid #ccff00;background:#ccff00;color:#050505;border-radius:40px}
-.field-head .field-pilot:hover{background:var(--black);color:var(--lime)}
+.field-head .field-pilot:is(:hover,:focus-visible,:active){background:var(--lime);color:var(--black);outline:1px solid var(--lime);outline-offset:3px}
 .field-actions,.field-samples{display:flex;align-items:center;gap:10px}
 .field-actions a{display:inline-flex;justify-content:center;align-items:center;min-height:46px;padding:0 18px;border-radius:40px;font:600 14px var(--sans);text-decoration:none}
 .field-actions .field-replay{border:1px solid var(--muted);color:var(--warm)}

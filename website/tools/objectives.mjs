@@ -165,6 +165,7 @@ async function auditScene(page, base, width, out) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   // Capture the actual viewport. A tall element screenshot places the fixed header in the middle of the field.
   await page.locator("#enter").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+  assert.equal(await page.locator(".field-pilot").evaluate(el => getComputedStyle(el).color), "rgb(5, 5, 5)", "pilot label must stay dark after hover");
   await page.screenshot({ path: join(out, "live-" + width + ".png") });
   const path = root.locator(".orbit-closed");
   const initial = await path.getAttribute("d");
