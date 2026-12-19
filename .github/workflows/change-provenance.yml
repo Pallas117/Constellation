@@ -1,0 +1,29 @@
+name: Change Provenance
+
+# GAU-370: warning only. Reads the PR description's Change Provenance record and reports problems;
+# it never fails the PR. The local gate stays the primary check (docs/CHANGE_PROVENANCE.md).
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  provenance:
+    name: Change provenance (warning only)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Check the Change Provenance record
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/change-provenance.ts --body-env PR_BODY --head "$HEAD_SHA"

@@ -84,6 +84,7 @@ run() { # run <args...>: gauss-services.sh with the stubs; alerts land in $LOG
     SRC="${SRC:-AC Power}" BATT="${BATT:-80%; charging; present: true}" SD="${SD:-0}" FCC="${FCC:-}" ACW="${ACW:-}" \
     LEAKY="${LEAKY:-}" LEAKFP="${LEAKFP:-12 MB}" AVAIL="${AVAIL:-50}" GAUSS_SWAP_LAST="${SWAPLAST:-/dev/null}" \
     GATEENV="${GATEENV:-}" GATES_PYTHON="${GATES_PYTHON:-}" ${GATELEAK:+ALLOWED_ORIGINS=https://live.example MESH_STORE_PATH=/live/data/mesh/devices.json COMMERCE_DB_PATH=/live/data/commerce/commerce.db GAUSS_BEDROCK_DIR=/live/data/bedrock NODE_ENV=production} \
+    GAUSS_PROVENANCE="${GAUSS_PROVENANCE-warn}" GAUSS_PROVENANCE_CHECKER="${GAUSS_PROVENANCE_CHECKER:-}" GAUSS_PROVENANCE_NODE="${GAUSS_PROVENANCE_NODE:-}" \
     HEALTHJSON="${HEALTHJSON:-}" SWLATEST="${SWLATEST:-}" RTSW="${RTSW:-}" ARGOSTATUS="${ARGOSTATUS:-}" LEVEL="${LEVEL:-1}" FREE="${FREE:-50}" SWAPUSED="${SWAPUSED:-1000}" OLD_ARGO="${OLD_ARGO:-}" ARGOVER="${ARGOVER:-}" bash "$SCRIPT" "$@"
 }
 expect() { # expect <name> <condition-exit-code>
@@ -1079,6 +1080,7 @@ case "\$1 \$2" in
   "pr view") if [[ " \$* " == *" author,isCrossRepository "* ]]; then # VC-003: the caller's own -q runs on pr<N>.who (JSON), else an own non-fork PR
       q=; prev=; for x in "\$@"; do case "\$prev" in -q|--jq) q=\$x ;; esac; prev=\$x; done
       f="$GHD/pr\$3.who"; [ -f "\$f" ] || f="$GHD/who-default"; jq -r "\$q" "\$f"; exit; fi
+    if [[ " \$* " == *" --json body "* ]]; then cat "$GHD/pr\$3.body" 2>/dev/null; exit 0; fi # GAU-370: the PR description
     if [[ " \$* " == *" --json headRefOid "* ]]; then read -r st br _ <"$GHD/pr\$3" || exit 1; git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br"; exit; fi # 11 Dec: enqueue --pr N
     read -r st br base dr ms <"$GHD/pr\$3" || exit 1
     echo "\$st \$(git --git-dir="$ORIGIN" rev-parse "refs/heads/\$br") \$br \$base \$dr \$ms" ;;
@@ -1838,6 +1840,40 @@ bad=0; for f in scripts/ops/vps/bootstrap.sh scripts/ops/vps/migrate-data.sh web
 done; grep -qiE -- "$hold" <<<"website/src/pages/index.html" && bad=1; [ "$bad" = 0 ]
 expect "train (11 Dec sweep): the default hold covers the VPS kit, website routes and funding data, not website pages" $?
 rm -f "$GHD/rules.json" "$GHD/ruleset.json" "$GHD/merge-refused" "$GQ"/*.req
+# GAU-370 (REQ-OPS-055, 19 Dec 2026, Josh: "Ok do both"): the train checks a PR's Change Provenance record before
+# gating it, with the checker from the runner's control revision. enforce (the default) skips a missing or invalid
+# record, so no gauss/gates success is posted; warn gates as before; a pass on an older commit is only noted.
+PCHK="$(cd "$(dirname "$SCRIPT")/../ci" && pwd)/change-provenance.ts"; PNODE=$(command -v node || true)
+prov() { GAUSS_PROVENANCE="$1" GAUSS_PROVENANCE_CHECKER="${2-$PCHK}" GAUSS_PROVENANCE_NODE="${3-$PNODE}" run gates run 2>&1; }
+precord() { # precord <result> [sha]: a PR description with a valid record of one validation result
+  printf '## Summary\n\nx\n\n## Change Provenance\n\n```json\n{"schemaVersion":1,"issues":["GAU-370"],"contributors":[{"role":"generator","kind":"unknown","attribution":"unknown"}],"validation":[{"check":"npm run verify","result":"%s"%s}]}\n```\n' "$1" "${2:+,\"sha\":\"$2\"}"
+}
+g fetch -q origin; rm -f "$GQ"/*.req; PM=$(git --git-dir="$ORIGIN" rev-parse refs/heads/main)
+V1=$(tc "$PM" prov1.txt a); mo "$V1" prov-none 71; out=$(prov enforce)
+grep -q "^[^ ]* $V1 [^ ]* SKIPPED provenance record: missing \"## Change Provenance\" section; fix the PR description, then enqueue it again$" "$GR" \
+  && ! grep -q " $V1 [^ ]* PASSED" "$GR" && ! grep -q "^$V1 success" "$GHD/statuses" && [ -z "$(ls "$GQ")" ]
+expect "[REQ-OPS-055] train: enforce skips a PR without a provenance record before any run and posts no success" $?
+grep -q '"event":"train_provenance","label":"#71","reason":"not gated: missing' "$EV" && grep -q '"result":"problems"' "$EV"
+expect "[REQ-OPS-055] train: a skipped record writes a train_provenance event with its result" $?
+V2=$(tc "$PM" prov2.txt b); precord not-run >"$GHD/pr72.body"; mo "$V2" prov-ok 72; out=$(prov enforce)
+grep -q "^[^ ]* $V2 [^ ]* PASSED" "$GR" && grep -q '"label":"#72","reason":"record OK".*"metrics":{' "$EV"
+expect "[REQ-OPS-055] train: a PR with a valid record is gated, and its metrics are recorded" $?
+V3=$(tc "$PM" prov3.txt c); precord pass "$PM" >"$GHD/pr73.body"; mo "$V3" prov-stale 73; out=$(prov enforce)
+grep -q "^[^ ]* $V3 [^ ]* PASSED" "$GR" && grep -q '"label":"#73","reason":"record OK".*"stale":1' "$EV"
+expect "[REQ-OPS-055] train: a pass recorded on an older commit is counted stale but does not stop the run on the head" $?
+CTL=$(tc "$PM" scripts/ci/change-provenance.ts "$(cat "$PCHK")")
+V4=$(tc "$PM" scripts/ci/change-provenance.ts 'console.log("provenance record OK")' prov4.txt d); mo "$V4" prov-own 74
+printf 'sha=%s\nctl=1\n' "$CTL" >"$WD/gates/runner.src"; out=$(prov enforce "")
+grep -q "^[^ ]* $V4 [^ ]* SKIPPED provenance record: missing" "$GR" && ! grep -q " $V4 [^ ]* PASSED" "$GR"
+expect "[REQ-OPS-055] train: the checker comes from the control revision, never the candidate's own copy" $?
+V5=$(tc "$PM" prov5.txt e); mo "$V5" prov-warn 75; out=$(prov warn)
+grep -q "^[^ ]* $V5 [^ ]* PASSED" "$GR" && [[ "$out" == *"PR #75 provenance, warning only: missing"* ]]
+expect "[REQ-OPS-055] train: warn gates a PR without a record and says why in the runner log" $?
+V6=$(tc "$PM" prov6.txt f); precord not-run >"$GHD/pr76.body"; mo "$V6" prov-nonode 76; out=$(prov "" "$PCHK" /nonexistent/node)
+grep -q "^[^ ]* $V6 [^ ]* SKIPPED provenance record: no Node to run the provenance checker" "$GR" && ! grep -q " $V6 [^ ]* PASSED" "$GR"
+expect "[REQ-OPS-055] train: enforce is the default and fails closed when the check can't run" $?
+rm -f "$GQ"/*.req "$WD/gates/runner.src"
+
 g checkout -q --detach "$prevhead"; g remote remove origin; rm -f "$T/bin/gh" "$T/home/.gitconfig"
 
 # Fleet memory watch (GAU-240): the guard texts when another mesh device's memory is at risk or

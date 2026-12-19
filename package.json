@@ -31,6 +31,7 @@
     "release:sbom": "node --import tsx scripts/release/sbom.ts",
     "train:nowcast": "python3 ml/train/train_kp.py",
     "check:changed": "node --import tsx scripts/check-changed.ts",
+    "check:provenance": "node scripts/ci/change-provenance.ts",
     "check:backend-env": "node --env-file-if-exists=.env --import tsx backend/scripts/check-env.ts",
     "env:check": "node --import tsx backend/scripts/env-check.ts",
     "check:security-compliance": "node --env-file-if-exists=.env --import tsx backend/scripts/security-compliance-check.ts",

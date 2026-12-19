@@ -2519,6 +2519,59 @@ train_may_merge() { # train_may_merge <pr>: 0 when Josh's approval is live and n
   if why=$(train_review_hold "$1"); then echo "review says hold ($why)"; return 1; fi
 }
 
+# GAU-370 (19 Dec 2026, Josh: "Ok do both"): a train PR's description carries a Change Provenance record
+# (docs/CHANGE_PROVENANCE.md). The runner checks it before gating, with the checker read from git at the runner's
+# control revision (runner.src), never from the candidate. enforce, the default: a missing or invalid record is
+# SKIPPED before any run, so that head never gets a gauss/gates success and GitHub (ruleset 25709236) refuses its
+# merge, by the train or by hand. What the runner can't settle (no Node, no checker, GitHub silent) also skips:
+# fail closed. warn: problems go to the runner log and events and the PR is gated as before. off: no check.
+# A pass recorded on an earlier commit is only noted here (--stale-ok): this run on the exact head is the evidence.
+# One train_provenance event per check, with the record's metrics, so stale evidence and unverified claims are counted.
+TRAIN_PROVENANCE="${GAUSS_PROVENANCE:-enforce}"
+train_provenance() { # train_provenance <pr> <sha> <repo> <node>: 0 to gate; 1 not gated (prints why)
+  local pr=$1 sha=$2 repo=$3 node=${GAUSS_PROVENANCE_NODE:-${4:-$NODE}} chk=${GAUSS_PROVENANCE_CHECKER:-} ctl d out="" rc=0 why="" kind=unchecked metrics="" n
+  case $TRAIN_PROVENANCE in
+    off) return 0 ;;
+    warn|enforce) ;;
+    *) echo "provenance mode '$TRAIN_PROVENANCE' is not warn, enforce or off"; return 1 ;;
+  esac
+  d=$(mktemp -d "${TMPDIR:-/tmp}/gauss-prov.XXXXXX") || { echo "no scratch folder for the provenance check"; return 1; }
+  if [ -z "$node" ] || [ ! -x "$node" ]; then why="no Node to run the provenance checker"
+  elif [ -z "$chk" ]; then
+    ctl=$(req_get "$GATES_SRC" sha 2>/dev/null) || ctl=""
+    if [[ "$ctl" =~ ^[0-9a-f]{40}$ ]] && git --git-dir="$repo" show "$ctl:scripts/ci/change-provenance.ts" >"$d/check.ts" 2>/dev/null; then chk="$d/check.ts"
+    else why="no provenance checker at the runner's control revision ${ctl:0:7}"; fi
+  elif [ ! -f "$chk" ]; then why="provenance checker $chk is missing"
+  fi
+  if [ -z "$why" ] && ! limited "${GAUSS_GATES_STATUS_S:-30}" gh pr view "$pr" --repo "$TRAIN_REPO" --json body -q .body >"$d/body.md" 2>/dev/null; then
+    why="GitHub didn't return PR #$pr's description"
+  fi
+  if [ -z "$why" ]; then
+    out=$("$node" "$chk" --body-file "$d/body.md" --head "$sha" --stale-ok --enforce 2>&1) || rc=$?
+    metrics=$(sed -n 's/^provenance metrics //p' <<<"$out" | sed -n 1p) || metrics=""
+    case $rc in
+      0) rm -rf "$d"
+         event train_provenance "#$pr" "record OK" pr="$pr" sha="$sha" mode="$TRAIN_PROVENANCE" result=ok ${metrics:+"metrics:=$metrics"}
+         return 0 ;;
+      1) kind=problems
+         why=$(sed -n 's/^FAIL //p' <<<"$out" | sed -n 1p) || why=""
+         n=$(grep -c '^FAIL ' <<<"$out") || n=0
+         [ "$n" -le 1 ] || why="$why (+$((n - 1)) more)"
+         [ -n "$why" ] || why="invalid record" ;;
+      *) why="provenance checker exited $rc" ;;
+    esac
+  fi
+  rm -rf "$d"
+  if [ "$TRAIN_PROVENANCE" = warn ]; then
+    event train_provenance "#$pr" "warning: $why" pr="$pr" sha="$sha" mode=warn result="$kind" ${metrics:+"metrics:=$metrics"}
+    echo "PR #$pr provenance, warning only: $why" >&2
+    return 0
+  fi
+  event train_provenance "#$pr" "not gated: $why" pr="$pr" sha="$sha" mode=enforce result="$kind" ${metrics:+"metrics:=$metrics"}
+  echo "$why"
+  return 1
+}
+
 train_pr() { # train_pr <pr>: "state head branch base draft merge-state" on one line, or fail
   gh pr view "$1" --repo "$TRAIN_REPO" --json state,headRefOid,headRefName,baseRefName,isDraft,mergeStateStatus \
     -q '[.state, .headRefOid, .headRefName, .baseRefName, (.isDraft|tostring), .mergeStateStatus] | join(" ")' 2>/dev/null
@@ -2601,6 +2654,10 @@ train_sync() { # train_sync <request>: merge origin/main into a train PR's head 
   # Not gated while it is a draft; enqueue it again (or the next train pass) once it is ready.
   if [ "$draft" = true ]; then
     gates_result "$sha" "$tree" SKIPPED "draft: mark the PR ready to gate it"; rm -f "$req"; return 1
+  fi
+  local pwhy # GAU-370: no valid Change Provenance record, no run (and so no gauss/gates success)
+  if ! pwhy=$(train_provenance "$pr" "$sha" "$repo" "$(req_get "$req" node)"); then
+    gates_result "$sha" "$tree" SKIPPED "provenance record: $pwhy; fix the PR description, then enqueue it again"; rm -f "$req"; return 1
   fi
   [ "$base" = main ] || return 0 # stacked: gated as it is; it syncs once its base has merged
   train_waits "$req" "$head" "$draft" "$repo" && return 1

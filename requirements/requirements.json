@@ -1,6 +1,6 @@
 {
   "$comment": "Constellation requirements baseline (GAU-120). NASA SP-2016-6105 Rev 2 §6.2/§5.3. Methods: T test, A analysis, I inspection, D demonstration. T evidence = exact test names; A/I/D evidence = repo paths. Verified by `npm run verify`.",
-  "version": "1.31.1",
+  "version": "1.32.0",
   "requirements": [
     {
       "id": "REQ-ING-001",
@@ -2743,6 +2743,18 @@
       ]
     },
     {
+      "id": "REQ-OPS-055",
+      "title": "The train gates only PRs with a valid provenance record",
+      "statement": "Before gating a train PR, the runner shall check its description's Change Provenance record with the checker read from git at the runner's control revision; in enforce mode, the default, it shall skip the request without a run when the record is missing or invalid or the check cannot run, so no gauss/gates success is posted; in warn mode it shall log the problem and gate the PR; and it shall write one train_provenance event per check with the record's metrics.",
+      "rationale": "GAU-370 (Josh, 19 Dec 2026: \"Ok do both\"): ruleset 25709236 requires gauss/gates on main and only the runner posts it, so checking before the run makes the record required for every merge, while the checker from the control revision means a PR cannot weaken its own check.",
+      "parent": "GAU-370",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-OPS-055]"
+      ]
+    },
+    {
       "id": "REQ-SEC-029",
       "title": "No passkey lockout after a host name change",
       "statement": "The ground stack shall give a break-glass way to clear passkeys that can no longer be used: npm run auth:reset-passkeys -- <email> shall delete only that account's passkeys and sessions, print counts only (never credential IDs, public keys or tokens), refuse an unknown email or a missing database without changing or creating anything, and leave the account able to enrol a first passkey again; and migrate-data.sh restore --drop-passkeys shall delete every passkey row from the incoming sign-in database before the swap, while a restore without it shall keep them and report their count with the way to drop them.",
@@ -2844,6 +2856,42 @@
         "org storage: export writes every upload and result of that organisation only, and never over existing files",
         "org storage: log lines and the event log hold ids and counts, never file contents",
         "org storage: the admin command sets an end date, exports and deletes one organisation's data, and records it"
+      ]
+    },
+    {
+      "id": "REQ-PROV-001",
+      "title": "Change provenance record is checked",
+      "statement": "The change-provenance check (scripts/ci/change-provenance.ts) shall validate a PR description's Change Provenance record against schema version 1 (tracked issue identifiers, contributor roles, kinds and attribution levels, validation results and claims), shall report each problem, and shall exit 0 in its default mode and non-zero with --enforce when any problem is found.",
+      "rationale": "GAU-370: prompts, PR descriptions and code drifted apart with no shared record of who or what produced a change and what was actually checked; a warning-only start measures the gap before any merge gate depends on it.",
+      "parent": "GAU-370",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-PROV-001]"
+      ]
+    },
+    {
+      "id": "REQ-PROV-002",
+      "title": "Validation evidence binds to the exact head",
+      "statement": "The change-provenance check shall count a passing validation result as current only when its full 40-character commit equals the PR head commit, and shall count failed, skipped and not-run results separately; any other passing result shall be counted as stale and reported as a problem, or only noted when --stale-ok is given by a caller that runs the gates on that exact head.",
+      "rationale": "GAU-370 and GAU-327: a pass on an earlier commit, a merged PR or a closed issue was being read as evidence for the current revision.",
+      "parent": "GAU-370",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-PROV-002]"
+      ]
+    },
+    {
+      "id": "REQ-PROV-003",
+      "title": "Origin claims stay at their evidence level",
+      "statement": "The change-provenance check shall accept a contributor of unknown origin, shall reject a provider, model or run name under unknown attribution, shall require an evidence link for provider-reported or attested attribution and for a verified claim, shall report every contradicted claim, and shall reject private keys, tokens, credential assignments and email addresses in the record.",
+      "rationale": "GAU-370: a Co-authored-by trailer, branch name or signing account is a claim, not proof of which model produced a change; the record must work for humans, Claude, Codex and unknown producers alike without exposing credentials or personal data.",
+      "parent": "GAU-370",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-PROV-003]"
       ]
     }
   ]
