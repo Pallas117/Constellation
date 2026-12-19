@@ -1,6 +1,6 @@
 # Change provenance
 
-GAU-370 · Requirements REQ-PROV-001 to REQ-PROV-003 · Check: `scripts/ci/change-provenance.ts` · Tests: `scripts/ci/change-provenance.test.ts`
+GAU-370 · Requirements REQ-PROV-001 to REQ-PROV-003 and REQ-OPS-055 · Check: `scripts/ci/change-provenance.ts` · Tests: `scripts/ci/change-provenance.test.ts`, `scripts/ops/gauss-services.test.sh`
 
 Every PR carries a small, provider-neutral record of who or what produced the change and what was actually checked. The same record works for people, Claude, Codex and producers nobody recorded. The shared protocol is in `AGENTS.md`.
 
@@ -80,15 +80,19 @@ Tracked across PRs, stale evidence and unverified or contradicted claims show wh
 
 ## Rollout
 
-1. **Now: warning only.** The PR template carries the record, and the check reports problems without blocking.
-2. **Local gate, still warning.** Run the check from the merge train against the head it is about to merge, and record the metrics with the gate result.
-3. **Required.** After the warnings are understood and PR, merge-queue and local runner coverage is confirmed, a repository admin can require the check with `--enforce`. Unknown origin stays valid at every stage.
+1. **PR check, warning only.** The PR template carries the record. `npm run check:provenance` and `.github/workflows/change-provenance.yml` report problems without blocking.
+2. **Merge train, enforced by default.** Before gating a train PR (`gates enqueue <sha> --pr N`), the runner reads the PR description and checks the record with the checker from its own control revision (`runner.src`), never the candidate's copy. With `GAUSS_PROVENANCE=enforce`, the default, a missing or invalid record is `SKIPPED` before any run. Problems the runner can't settle, such as no Node, no checker at the control revision or no reply from GitHub, also skip: it fails closed.
+3. **Required on main.** Only the runner posts `gauss/gates`, and ruleset 25709236 requires it on `main` with strict current-base. A head the train skipped never gets that status, so GitHub refuses its merge, by the train or by hand.
 
-Stages 2 and 3 need Josh's approval; nothing in this change alters the merge train or branch protection.
+`GAUSS_PROVENANCE=warn` logs problems and gates the PR as before; `off` turns the check off. In the train, a pass recorded on an earlier commit is counted as stale but does not stop the run (`--stale-ok`): the gate run on the exact head is the evidence for that head. Each check writes one `train_provenance` event with its metrics to `events.jsonl`.
+
+The train enforces it once its control revision includes this change: after it merges to `main`, or with `gates pin`. Open PRs need a valid record in their description before the train will gate them.
 
 ## Not covered yet
 
-- Ingesting GitHub and Linear events with idempotent event IDs;
+- A description edited after its gate run is not checked again at merge time;
+- ruleset bypass actors are not visible through the public API (the train only merges while its own login cannot bypass the ruleset);
+- ingesting GitHub and Linear events with idempotent event IDs;
 - recording the source-head to merge-commit mapping for squash and rebase merges;
 - verifying attestations;
 - adapters that read provider run records automatically.

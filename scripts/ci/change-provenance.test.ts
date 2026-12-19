@@ -73,6 +73,14 @@ test("[REQ-PROV-002] a pass recorded on another commit is stale, counted apart f
   assert.ok(summary.problems.some((p) => /passed at bbbbbbbbbbbb, but the head is aaaaaaaaaaaa/.test(p)));
 });
 
+test("[REQ-PROV-002] with staleOk (a run on the exact head) a stale pass is still counted but only noted", () => {
+  const record = { ...base(), validation: [{ check: "npm run verify", result: "pass", sha: older }] };
+  const summary = checkProvenance(body(record), head, { staleOk: true });
+  assert.deepEqual(summary.problems, []);
+  assert.equal(summary.metrics.validation.stale, 1);
+  assert.ok(summary.notes.some((n) => /this run on the head supersedes it/.test(n)));
+});
+
 test("[REQ-PROV-002] pass and fail results need a full commit; not-run and failed results are counted, not hidden", () => {
   assert.ok(problemsFor({ ...base(), validation: [{ check: "npm test", result: "pass", sha: "abc1234" }] }).some((p) => /full 40-character commit/.test(p)));
   const summary = checkProvenance(body({ ...base(), validation: [{ check: "npm test", result: "fail", sha: head }, { check: "npm run build", result: "not-run" }] }), head);

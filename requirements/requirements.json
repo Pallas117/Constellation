@@ -2743,6 +2743,18 @@
       ]
     },
     {
+      "id": "REQ-OPS-055",
+      "title": "The train gates only PRs with a valid provenance record",
+      "statement": "Before gating a train PR, the runner shall check its description's Change Provenance record with the checker read from git at the runner's control revision; in enforce mode, the default, it shall skip the request without a run when the record is missing or invalid or the check cannot run, so no gauss/gates success is posted; in warn mode it shall log the problem and gate the PR; and it shall write one train_provenance event per check with the record's metrics.",
+      "rationale": "GAU-370 (Josh, 19 Dec 2026: \"Ok do both\"): ruleset 25709236 requires gauss/gates on main and only the runner posts it, so checking before the run makes the record required for every merge, while the checker from the control revision means a PR cannot weaken its own check.",
+      "parent": "GAU-370",
+      "method": "T",
+      "owner": "Josh",
+      "verifiedBy": [
+        "[REQ-OPS-055]"
+      ]
+    },
+    {
       "id": "REQ-SEC-029",
       "title": "No passkey lockout after a host name change",
       "statement": "The ground stack shall give a break-glass way to clear passkeys that can no longer be used: npm run auth:reset-passkeys -- <email> shall delete only that account's passkeys and sessions, print counts only (never credential IDs, public keys or tokens), refuse an unknown email or a missing database without changing or creating anything, and leave the account able to enrol a first passkey again; and migrate-data.sh restore --drop-passkeys shall delete every passkey row from the incoming sign-in database before the swap, while a restore without it shall keep them and report their count with the way to drop them.",
@@ -2861,7 +2873,7 @@
     {
       "id": "REQ-PROV-002",
       "title": "Validation evidence binds to the exact head",
-      "statement": "The change-provenance check shall count a passing validation result as current only when its full 40-character commit equals the PR head commit, shall report and count any other passing result as stale, and shall count failed, skipped and not-run results separately.",
+      "statement": "The change-provenance check shall count a passing validation result as current only when its full 40-character commit equals the PR head commit, and shall count failed, skipped and not-run results separately; any other passing result shall be counted as stale and reported as a problem, or only noted when --stale-ok is given by a caller that runs the gates on that exact head.",
       "rationale": "GAU-370 and GAU-327: a pass on an earlier commit, a merged PR or a closed issue was being read as evidence for the current revision.",
       "parent": "GAU-370",
       "method": "T",

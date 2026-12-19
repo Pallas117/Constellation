@@ -61,7 +61,11 @@ function unknownKeys(value: Record<string, unknown>, allowed: string[], where: s
   for (const key of Object.keys(value)) if (!allowed.includes(key)) problems.push(`${where}: unknown field "${key}"`);
 }
 
-export function checkProvenance(body: string, headSha?: string): ProvenanceSummary {
+/**
+ * staleOk: a pass recorded on another commit is noted, not a problem. Only for a caller that is itself running
+ * the gates on the exact head (the merge train), whose own run is then the evidence for that head.
+ */
+export function checkProvenance(body: string, headSha?: string, opts: { staleOk?: boolean } = {}): ProvenanceSummary {
   const summary: ProvenanceSummary = {
     found: false, problems: [], notes: [],
     metrics: {
@@ -127,7 +131,9 @@ export function checkProvenance(body: string, headSha?: string): ProvenanceSumma
     if (v.sha === headSha) metrics.validation.current += 1;
     else {
       metrics.validation.stale += 1;
-      problems.push(`${where}: passed at ${v.sha.slice(0, 12)}, but the head is ${headSha.slice(0, 12)}; rerun on the head or record it as stale evidence`);
+      const stale = `${where}: passed at ${v.sha.slice(0, 12)}, but the head is ${headSha.slice(0, 12)}`;
+      if (opts.staleOk) notes.push(`${stale}; this run on the head supersedes it`);
+      else problems.push(`${stale}; rerun on the head or record it as not-run`);
     }
   });
 
@@ -164,13 +170,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const value = (flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
   const file = value("--body-file"), envName = value("--body-env"), head = value("--head") || undefined;
   if (!file && !envName) {
-    console.error("usage: change-provenance.ts (--body-file <pr.md> | --body-env <VAR>) [--head <sha>] [--enforce] [--json]");
+    console.error("usage: change-provenance.ts (--body-file <pr.md> | --body-env <VAR>) [--head <sha>] [--stale-ok] [--enforce] [--json]");
     process.exit(2);
   }
   if (head !== undefined && !isSha(head)) { console.error("--head must be a full 40-character commit"); process.exit(2); }
   const body = file ? readFileSync(file, "utf8") : process.env[envName!] ?? "";
   const enforce = args.includes("--enforce");
-  const summary = checkProvenance(body, head);
+  const summary = checkProvenance(body, head, { staleOk: args.includes("--stale-ok") });
   console.log(args.includes("--json") ? JSON.stringify(summary, null, 2) : formatReport(summary, enforce));
   if (enforce && summary.problems.length) process.exit(1);
 }

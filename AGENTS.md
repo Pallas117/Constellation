@@ -26,6 +26,7 @@ This protocol applies to every contributor: people, Claude, Codex and any other 
 - Fill in the PR's `## Change Provenance` block. Schema, attribution levels and rollout: `docs/CHANGE_PROVENANCE.md`.
 - Record origin at the level of evidence you have: a `Co-authored-by` trailer, branch name or signing account is `claimed`; a provider's own run record is `provider-reported`. An unknown generator is valid.
 - Never put secrets, tokens, email addresses or machine-specific paths in the record or the PR.
+- The merge train will not gate a PR without a valid record, so it cannot merge to `main` until the record is fixed.
 - Check it before asking for review:
   `npm run check:provenance -- --body-file <pr-body.md> --head "$(git rev-parse HEAD)"`
 
