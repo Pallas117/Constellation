@@ -27,6 +27,25 @@ Explain whether documentation was updated and where.
 
 **Total:** /100
 
+## Change Provenance
+
+Record who or what produced this change and what was checked, at the evidence level you have. Unknown is valid. See `docs/CHANGE_PROVENANCE.md`.
+
+```json
+{
+  "schemaVersion": 1,
+  "issues": ["GAU-000"],
+  "contributors": [
+    { "role": "generator", "kind": "unknown", "attribution": "unknown" }
+  ],
+  "validation": [
+    { "check": "npm run verify", "result": "not-run" }
+  ],
+  "claims": [],
+  "unknowns": []
+}
+```
+
 ## Notes for Reviewers
 
 Add any special review notes, architecture notes, or follow-up items.
